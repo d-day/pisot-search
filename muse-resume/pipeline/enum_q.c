@@ -1229,8 +1229,37 @@ double lat_exact_gram_max=0.0;
 // infinite or LDBL_MAX end point on the safe side. A NaN makes the interval "bad"; every decision is
 // written as a comparison that is false for NaN, so a bad interval can only keep a node.
 typedef struct { long double lo, hi; } iv_t;
+// One representable long double step outward. Same values as nextafterl(x, -/+HUGE_VALL) (checked by
+// analysis/test_elbowroom_margins.py on the bit patterns), without the libm call; elbowroom (A.6) calls
+// these several hundred times per node. Only the x87 80-bit layout is done by hand; elsewhere libm.
+#if defined(__x86_64__) && LDBL_MANT_DIG == 64 && !defined(EQ_NO_FAST_STEP)
+typedef union { long double x; struct { unsigned long long m; unsigned short se; } b; } a6_ldbits_t;
+static inline long double a6_step(long double x, int up){        // up: toward +inf, else toward -inf
+  a6_ldbits_t u; u.x = x;
+  int neg = (u.b.se >> 15) & 1, ex = u.b.se & 0x7fff;
+  if(ex == 0x7fff){                                              // inf or NaN
+    if(u.b.m != 0x8000000000000000ULL) return x;                 // NaN
+    if(neg == !up) return x;                                     // -inf stepping down, +inf stepping up
+    u.b.se = (unsigned short)((neg << 15) | 0x7ffe); u.b.m = ~0ULL; return u.x;   // +-LDBL_MAX
+  }
+  if(u.b.m == 0 && ex == 0){ u.b.m = 1; u.b.se = (unsigned short)(up ? 0 : 0x8000); return u.x; }   // +-0
+  if(neg == !up){                                                // away from zero
+    if(u.b.m == ~0ULL){ u.b.m = 0x8000000000000000ULL; ex++; }   // ex+1 == 0x7fff is +-inf, as nextafterl
+    else { u.b.m++; if(ex == 0 && (u.b.m >> 63)) ex = 1; }
+  } else {                                                       // toward zero
+    if(u.b.m == 0x8000000000000000ULL && ex > 1){ u.b.m = ~0ULL; ex--; }
+    else if(u.b.m == 0x8000000000000000ULL && ex == 1){ u.b.m = 0x7fffffffffffffffULL; ex = 0; }
+    else u.b.m--;
+  }
+  u.b.se = (unsigned short)((neg << 15) | ex);
+  return u.x;
+}
+static inline long double a6_dn(long double x){ return a6_step(x, 0); }
+static inline long double a6_up(long double x){ return a6_step(x, 1); }
+#else
 static inline long double a6_dn(long double x){ return nextafterl(x, -HUGE_VALL); }
 static inline long double a6_up(long double x){ return nextafterl(x, HUGE_VALL); }
+#endif
 static inline iv_t iv_mk(long double lo, long double hi){ iv_t r; r.lo=lo; r.hi=hi; return r; }
 static inline iv_t iv_pt(long double x){ return iv_mk(x, x); }              // an exactly known value
 static inline iv_t iv_bad(void){ return iv_mk((long double)NAN, (long double)NAN); }
@@ -1239,8 +1268,12 @@ static inline iv_t iv_neg(iv_t a){ return iv_mk(-a.hi, -a.lo); }
 static inline iv_t iv_add(iv_t a, iv_t b){ return iv_mk(a6_dn(a.lo+b.lo), a6_up(a.hi+b.hi)); }
 static inline iv_t iv_sub(iv_t a, iv_t b){ return iv_mk(a6_dn(a.lo-b.hi), a6_up(a.hi-b.lo)); }
 static inline iv_t iv_mul(iv_t a, iv_t b){
-  long double p[4]={a.lo*b.lo, a.lo*b.hi, a.hi*b.lo, a.hi*b.hi}, lo=p[0], hi=p[0];
-  for(int i=0;i<4;i++){ if(!(p[i]==p[i])) return iv_bad(); if(p[i]<lo) lo=p[i]; if(p[i]>hi) hi=p[i]; }
+  long double p0=a.lo*b.lo, p1=a.lo*b.hi, p2=a.hi*b.lo, p3=a.hi*b.hi;
+  if(!(p0==p0 && p1==p1 && p2==p2 && p3==p3)) return iv_bad();
+  long double lo = p0, hi = p0;                              // registers, no array: this is the hottest routine
+  if(p1<lo) lo=p1; if(p1>hi) hi=p1;
+  if(p2<lo) lo=p2; if(p2>hi) hi=p2;
+  if(p3<lo) lo=p3; if(p3>hi) hi=p3;
   return iv_mk(a6_dn(lo), a6_up(hi));
 }
 static inline iv_t iv_sqr(iv_t a){
@@ -1276,8 +1309,10 @@ static iv_t iv_atanh_small(iv_t z){
   enum { K = 24 };
   iv_t z2 = iv_sqr(z);
   if(!iv_ok(z2) || !(z2.hi <= 0.12L)) return iv_bad();
-  iv_t P = iv_div_pos(iv_pt(1.0L), iv_pt(2*K+1)), pw = z2;
-  for(int k=K-1;k>=0;k--) P = iv_add(iv_mul(P, z2), iv_div_pos(iv_pt(1.0L), iv_pt(2*k+1)));
+  static iv_t inv_odd[K+1]; static int inv_ok = 0;         // 1/(2k+1) as intervals, the same values every call
+  if(!inv_ok){ for(int k=0;k<=K;k++) inv_odd[k] = iv_div_pos(iv_pt(1.0L), iv_pt(2*k+1)); inv_ok = 1; }
+  iv_t P = inv_odd[K], pw = z2;
+  for(int k=K-1;k>=0;k--) P = iv_add(iv_mul(P, z2), inv_odd[k]);
   for(int k=0;k<K;k++) pw = iv_mul(pw, z2);                 // z^(2K+2)
   iv_t T = iv_div_pos(pw, iv_mul(iv_pt(2*K+3), iv_sub(iv_pt(1.0L), z2)));
   if(!iv_ok(T) || !iv_ok(P)) return iv_bad();
@@ -1285,12 +1320,51 @@ static iv_t iv_atanh_small(iv_t z){
   return iv_mul(z, P);
 }
 // log of an exactly known p > 0:  p = m 2^e with m in [0.707, 1.4143),  log p = e ln 2 + 2 atanh((m-1)/(m+1)).
-static iv_t iv_log_pt(long double p){
+static iv_t iv_log_pt_slow(long double p){
   if(!(p > 0.0L) || !(p <= LDBL_MAX)) return iv_bad();
   int e; long double m = frexpl(p, &e);                    // exact, m in [1/2, 1)
   if(m < 0.70710678L){ m *= 2.0L; e -= 1; }                // exact
   iv_t z = iv_div_pos(iv_sub(iv_pt(m), iv_pt(1.0L)), iv_add(iv_pt(m), iv_pt(1.0L)));
   return iv_add(iv_mul(iv_pt((long double)e), a6_ln2_), iv_mul(iv_pt(2.0L), iv_atanh_small(z)));
+}
+// Fast log for the hot paths (ASTRA #1013 design, section 1): p = 2^e m with m in [1,2), anchor a = 1 + j/128
+// with a <= m < a + 1/128 (j from the significand, exact), z = (m-a)/(m+a) in [0, 1/256),
+//   log p = e ln 2 + log a + 2 atanh(z),  atanh(z) = z (1 + z^2/3 + z^4/5 + z^6/7 + rho),
+//   0 <= rho <= z^8 / (9 (1 - z^2))        (the remaining positive series summed geometrically).
+// The 128 anchor logs come from the slow routine once; both are outward intervals.
+static iv_t a6_loga_[128];
+static int a6_loga_ok_ = 0;
+static iv_t iv_atanh_tiny(iv_t z){                        // z^2 <= 1/65536; 4 terms and the tail bound
+  iv_t z2 = iv_sqr(z);
+  if(!iv_ok(z2) || !(z2.hi <= 1.53e-5L)) return iv_bad();
+  static iv_t i3, i5, i7, i9; static int ok = 0;
+  if(!ok){ i3 = iv_div_pos(iv_pt(1.0L), iv_pt(3.0L)); i5 = iv_div_pos(iv_pt(1.0L), iv_pt(5.0L));
+           i7 = iv_div_pos(iv_pt(1.0L), iv_pt(7.0L)); i9 = iv_div_pos(iv_pt(1.0L), iv_pt(9.0L)); ok = 1; }
+  iv_t P = iv_add(iv_mul(i7, z2), i5);                      // Horner: ((1/7 z2 + 1/5) z2 + 1/3) z2 + 1
+  P = iv_add(iv_mul(P, z2), i3);
+  P = iv_add(iv_mul(P, z2), iv_pt(1.0L));
+  iv_t z4 = iv_sqr(z2), z8 = iv_sqr(z4);
+  iv_t T = iv_mul(i9, iv_div_pos(z8, iv_sub(iv_pt(1.0L), z2)));
+  if(!iv_ok(T) || !iv_ok(P)) return iv_bad();
+  P.hi = a6_up(P.hi + T.hi);
+  return iv_mul(z, P);
+}
+static iv_t iv_log_pt(long double p){
+  if(!(p > 0.0L) || !(p <= LDBL_MAX)) return iv_bad();
+  if(!a6_loga_ok_){
+    for(int j=0;j<128;j++) a6_loga_[j] = iv_log_pt_slow(1.0L + (long double)j / 128.0L);
+    a6_loga_ok_ = 1;
+  }
+  int e; long double m = frexpl(p, &e);                    // exact, m in [1/2, 1)
+  m *= 2.0L; e -= 1;                                       // exact, m in [1, 2)
+  int j = (int)((m - 1.0L) * 128.0L);                      // exact products and differences; 0 <= j <= 127
+  if(j < 0) j = 0;
+  if(j > 127) j = 127;
+  long double a = 1.0L + (long double)j / 128.0L;
+  iv_t z = iv_div_pos(iv_pt(m - a), iv_add(iv_pt(m), iv_pt(a)));
+  iv_t at = iv_atanh_tiny(z);
+  if(!iv_ok(at)) return iv_bad();
+  return iv_add(iv_add(iv_mul(iv_pt((long double)e), a6_ln2_), a6_loga_[j]), iv_mul(iv_pt(2.0L), at));
 }
 static iv_t iv_log(iv_t x){                                // log is increasing
   if(!iv_ok(x) || !(x.lo > 0.0L)) return iv_bad();
@@ -2659,6 +2733,7 @@ typedef struct {
 static a6t_rec_t a6t_[TZX_MAXN+1][4][2];
 static void a6l_reset(int n);
 static long long pm_tail_resets = 0;                    // per-prefix resets of the tail/lattice tables
+static long long pm_tail_builds = 0, pm_tail_parts = 0, pm_tail_parts_ok = 0;   // shared tail rows: built vs used (diagnostics)
 static void a6t_reset(int n){
   if(n < 0 || n > TZX_MAXN) return;
   pm_tail_resets++;
@@ -2673,6 +2748,7 @@ static void a6t_store(int n, int q, int v, __int128 x0, int nr, const int *rows,
 }
 static void a6t_build(a6t_rec_t *r, int n, int q, int ia, int dl){
   int u = t-n, m = tp_mem_[q], kmax = 0;
+  pm_tail_builds++;
   r->built = 1; r->ok = 0; r->ia = ia; r->dl = dl;
   for(int i=1;i<n;i++) r->key[i] = E_[i];
   if(u < 1 || u > TPU || m < 0 || m >= ck_nb) return;
@@ -2711,6 +2787,7 @@ static void a6t_build(a6t_rec_t *r, int n, int q, int ia, int dl){
 // in the box, and *dhi >= sum lam_k^2 / w_k, with lam = lb + X lg. Returns 1 when both are positive.
 static int a6t_parts(int n, int q, int v, int ia, int dl, __int128 *Xout, long double *nl_out, long double *dhi){
   if(n < 2 || n > TZX_MAXN || n >= t || q < 0 || q >= tp_nm || v < 0 || v >= 2) return 0;
+  pm_tail_parts++;
   a6t_rec_t *r = &a6t_[n][q][v];
   if(!r->have || !a6x_sums(n)) return 0;
   int same = r->built && r->ia == ia && r->dl == dl, u = t-n;
@@ -2725,6 +2802,7 @@ static int a6t_parts(int n, int q, int v, int ia, int dl, __int128 *Xout, long d
   iv_t den = iv_add(iv_add(r->D0, iv_mul(iv_mul(iv_pt(2.0L), r->D1), x)), iv_mul(r->D2, x2));
   if(!(nl > 0.0L) || !iv_ok(den) || !(den.hi > 0.0L)) return 0;
   *Xout = X; *nl_out = nl; *dhi = den.hi;
+  pm_tail_parts_ok++;
   return 1;
 }
 // Certified lower bound of the tail energy of member tp_mem_[q] for the candidate in E_[1..n].
@@ -5861,8 +5939,52 @@ void rec(int k,double *g,double *roots,int alive_mask){
 #ifdef LEAF_DISC_SELFTEST
 #define main enum_q_search_main      // the search driver stays compiled but unused; see the end of the file
 #endif
+#ifdef EQ_SELFTEST
+// Test builds only (-DEQ_SELFTEST, for analysis/test_elbowroom_margins.py): `enum_q selftest` checks the outward
+// step against nextafterl on edge and random bit patterns (prints STEP_BAD=<count>) and prints outward log
+// enclosures of fixed and random arguments as hex floats, for an independent check with high precision.
+static int eq_selftest(void){
+  long long bad = 0; unsigned long long st = 88172645463325252ULL;
+  unsigned short exs[] = {0,1,2,3,0x3fff,0x4000,0x7ffd,0x7ffe,0x7fff};
+  unsigned long long ms[] = {0,1,2,0x7fffffffffffffffULL,0x8000000000000000ULL,0x8000000000000001ULL,0xfffffffffffffffeULL,~0ULL,0x4000000000000000ULL};
+  for(long i=0;i<2000000+81*1;i++){
+    a6_ldbits_t u; memset(&u, 0, sizeof u);
+    if(i < 162){ int sg = (int)(i/81), e = (int)((i%81)/9), k = (int)(i%9);
+      u.b.se = (unsigned short)(exs[e] | (sg<<15)); u.b.m = ms[k]; }
+    else {
+      st ^= st<<13; st ^= st>>7; st ^= st<<17; unsigned long long r = st;
+      unsigned e = (i&1) ? (unsigned)((r>>40) % 0x7fff) : (unsigned)((r>>40) % 4);
+      st ^= st<<13; st ^= st>>7; st ^= st<<17;
+      u.b.se = (unsigned short)(e | (((r>>60)&1)<<15)); u.b.m = st;
+      if(e) u.b.m |= 0x8000000000000000ULL; else u.b.m &= 0x7fffffffffffffffULL;
+    }
+    int hi = (u.b.m >> 63) & 1, ex = u.b.se & 0x7fff;
+    if(ex != 0x7fff && ((ex == 0) == hi)) continue;              // not a valid encoding
+    if(ex == 0x7fff && u.b.m != 0x8000000000000000ULL) continue; // NaN
+    for(int up=0;up<2;up++){
+      long double a = a6_step(u.x, up), b = nextafterl(u.x, up ? HUGE_VALL : -HUGE_VALL);
+      if(!(a == b) || (a == 0.0L && signbit(a) != signbit(b))) bad++;
+    }
+  }
+  printf("STEP_BAD=%lld\n", bad);
+  L = 1; if(!a6x_init()){ printf("INIT_FAILED\n"); return 1; }
+  long double args[] = {1.0L, 2.0L, 0.5L, 3.0L, 7.0L, 1.0L/3.0L, 1.0078125L, 1.015625L, 1.9921875L, 1.99999999L,
+                        0.70710678L, 1.4142135L, 1e-300L, 1e300L, 1e-4900L, 1e4900L, 1e-4940L, LDBL_MAX, LDBL_MIN, 123456789.0L};
+  for(int i=0;i<(int)(sizeof args/sizeof args[0]);i++){ iv_t r = iv_log_pt(args[i]); printf("LOG %La %La %La\n", args[i], r.lo, r.hi); }
+  for(int j=0;j<128;j++){ long double p = 1.0L + (long double)j/128.0L;     // each anchor and both of its neighbours
+    long double q[3] = {a6_dn(p), p, a6_up(p)};
+    for(int k=0;k<3;k++){ if(!(q[k] > 0.0L)) continue; iv_t r = iv_log_pt(q[k]); printf("LOG %La %La %La\n", q[k], r.lo, r.hi); } }
+  for(int i=0;i<400;i++){ st ^= st<<13; st ^= st>>7; st ^= st<<17;
+    long double p = ldexpl((long double)(st | 0x8000000000000000ULL), (int)(st % 200) - 263);
+    iv_t r = iv_log_pt(p); printf("LOG %La %La %La\n", p, r.lo, r.hi); }
+  return bad != 0;
+}
+#endif
 int main(int argc,char**argv){
   setvbuf(stdout, NULL, _IOFBF, 1 << 20);
+#ifdef EQ_SELFTEST
+  if(argc == 2 && strcmp(argv[1], "selftest") == 0) return eq_selftest();
+#endif
   leaf_disc_init();
   // B7: validate argv before dereferencing / indexing fixed [64] arrays.
   // argc 5: no ranges; 6: max_nodes; 5+2K (K>=1): K prefix ranges E_1..E_K.
@@ -6505,7 +6627,7 @@ int main(int argc,char**argv){
   if(tzp_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tzp_exact=1 tzp_exact_calls=%lld tzp_exact_confirm=%lld tzp_exact_refuse=%lld tzp_exact_guard=%lld tzp_exact_energy=%lld tzp_exact_split=%lld tzp_exact_joint=%lld",tzp_exact_calls,tzp_exact_confirm,tzp_exact_refuse,tzp_exact_guard,tzp_by_energy,tzp_by_split,tzp_by_joint);
   if(lat_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," lat_exact=1 lat_exact_calls=%lld lat_exact_confirm=%lld lat_exact_refuse=%lld lat_exact_guard=%lld lat_exact_budget=%lld lat_exact_tail=%lld lat_exact_ep_refuse=%lld lat_exact_gram_max_ppm=%lld", lat_exact_calls, lat_exact_confirm, lat_exact_refuse, lat_exact_guard, lat_exact_budget, lat_exact_tail, lat_exact_ep_refuse, (long long)ceil(fmin(lat_exact_gram_max, 9.0e12) * 1.0e6));
   if(rec_sat_hits) fprintf(stderr," rec_sat_hits=%lld", rec_sat_hits);
-  if(em_bypass) fprintf(stderr," pm_cp_bypass=%lld pm_ed_bypass=%lld pm_tail_resets=%lld", pm_cp_bypass, pm_ed_bypass, pm_tail_resets);
+  if(em_bypass) fprintf(stderr," pm_cp_bypass=%lld pm_ed_bypass=%lld pm_tail_resets=%lld pm_tail_builds=%lld pm_tail_parts=%lld pm_tail_parts_ok=%lld", pm_cp_bypass, pm_ed_bypass, pm_tail_resets, pm_tail_builds, pm_tail_parts, pm_tail_parts_ok);
   if(am_exact_on && astra_on && vb_on && mode!=MODE_RAW) fprintf(stderr," am_exact=1 am_exact_calls=%lld am_exact_confirm=%lld am_exact_refuse=%lld am_exact_guard=%lld", am_exact_calls, am_exact_confirm, am_exact_refuse, am_exact_guard);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
