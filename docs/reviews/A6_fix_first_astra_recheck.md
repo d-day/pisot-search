@@ -55,4 +55,16 @@ Outside the set, counting at 922 alone still permits forcing. Under the set the 
 
 Cube-pair has a separate mask (345–362). Neither it nor `ed_cut` sets the forcing flag. Both can still independently eliminate a branch in pruning mode.
 
+## Finding 4 · Closed for active checks, partly closed in the description
+
+At 1656–1670 `a6x_init` first requires `CPC_FP_OK` (593–601), then probes precision and enclosed constants. Failure returns status `2` from `main` (5501–5505).\
+The supported case still assumes the reviewed Linux x86-64 build, project flags and library behavior.
+
+**Low · Qualify the startup promise.** The outer condition at 5352 requires `vb_on` and a non-raw mode.\
+Raw mode and `ENUM_Q_VB=0` bypass the gate (5133–5145). They also bypass the relevant pruning routes.\
+Limit the exit promise in [the design, line 359](https://github.com/d-day/pisot-search/blob/c30f21aa7986a52ab89720247703008a1ccce372/docs/reviews/A6_fix_first_design.md#L359) to active checks in builds that compile.
+
+The macro checks GCC version, architecture, formats and evaluation method 0 or 16. It cannot identify the OS, exclude every mixed instruction sequence or verify library accuracy.\
+The test with `-mfpmath=387` checks preprocessed source only. I verified the link to exit `2` by reading the caller.
+
 <!-- next -->
