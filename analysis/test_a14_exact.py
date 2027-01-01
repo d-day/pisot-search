@@ -358,11 +358,12 @@ class A14Exact(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         return r.stdout.splitlines()
 
-    def run_q(self, exe, t, L, E, **env):
+    def run_q(self, exe, t, L, E, ceiling=None, **env):
         """One pinned polynomial, RAW mode. Returns (stdout, stderr without elapsed, counters)."""
         full = {'PATH': os.environ.get('PATH', ''), 'ENUM_Q_MODE': 'RAW'}
         full.update(env)
-        args = [str(t), str(L), str(4 * t), '1'] + [str(e) for e in E for _ in (0, 1)]
+        cnum, cden = ceiling or (4 * t, 1)
+        args = [str(t), str(L), str(cnum), str(cden)] + [str(e) for e in E for _ in (0, 1)]
         r = subprocess.run([os.path.join(self.dir, exe)] + args, capture_output=True, text=True, env=full, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         return r.stdout, ELAPSED.sub('', r.stderr), {k: int(v) for k, v in COUNTER.findall(r.stderr)}
@@ -966,6 +967,8 @@ class A14Exact(unittest.TestCase):
                       f'l {n} 1 {box} {float(true_ew) - 2.5!r} {umag!r}',      # a cap below the true EW_n
                       f'l {n} 1 {box} {ew_max!r} {(true_au - 1.5) / L!r}']      # a magnitude below the true |AU_n|
             want += [(n, 'honest'), (n, 'cap'), (n, 'mag')]
+            lines.append(f'l {n} 1 {box} 1e300 1e300')                          # no proposal: EW_n >= 1 alone
+            want.append((n, 'ew'))
         out, q, rec = self.drive_q('lift', lines)
         self.assertEqual(len(out), len(want))
         for (n, kind), line in zip(want, out):
@@ -987,6 +990,9 @@ class A14Exact(unittest.TestCase):
                     self.assertTrue(excluded(x), (n, kind, x))
             if kind == 'honest':
                 self.assertLess(hi - lo, box - 1, n)                            # and the range did narrow
+            if kind == 'ew':                                                    # exactly the integers with EW_n >= 1
+                w0 = rp.shifted(t, L, pre + [0], n, 4)
+                self.assertEqual((lo, hi), (1, min(box, w0 - 1)) if n % 2 else (max(1, 1 - w0), box), n)
         lift = [f for f in q if f[5] == 'lift']
         self.assertEqual(len(lift), len(q))
         self.assertGreaterEqual(sum(f[7] == 'c' for f in lift), 12)
@@ -1015,18 +1021,18 @@ class A14Exact(unittest.TestCase):
                 return a, b
             got = edge(2, 1, e)                       # the |Q(0)| sum grows with E_n: small E_n fails
             if got:
-                for d, kind in ((0.5, 'c'), (3.5, 'r')):
+                for d, kind in ((0.5, 'c'), (1.5, 'r'), (3.5, 'r')):
                     lines.append(f'k {n} 1 {box} {(got[1] + d + aub) / scale + 1e-7!r} {off!r} 2 2')
-                    want.append((n, '2', kind, got[1] if kind == 'c' else 1, box, got[0] if kind == 'c' else got[1] + 2))
+                    want.append((n, '2', kind, got[1] if kind == 'c' else 1, box, got[0] if kind == 'c' else got[1] + int(d - 1.5)))
             got = edge(4, box, e) if n % 2 else edge(4, 1, e)
             if got and n % 2:                         # the Q(4) sum falls as E_n grows: large E_n fails
-                for d, kind in ((-0.5, 'c'), (-3.5, 'r')):
+                for d, kind in ((-0.5, 'c'), (-1.5, 'r'), (-3.5, 'r')):
                     lines.append(f'k {n} 1 {box} {off!r} {-(got[1] + d + aub) / scale + 1e-7!r} 2 2')
-                    want.append((n, '4', kind, 1, got[1] if kind == 'c' else box, got[0] if kind == 'c' else got[1] - 2))
+                    want.append((n, '4', kind, 1, got[1] if kind == 'c' else box, got[0] if kind == 'c' else got[1] + int(d + 1.5)))
             elif got:
-                for d, kind in ((0.5, 'c'), (3.5, 'r')):
+                for d, kind in ((0.5, 'c'), (1.5, 'r'), (3.5, 'r')):
                     lines.append(f'k {n} 1 {box} {off!r} {(got[1] + d + aub) / scale + 1e-7!r} 2 2')
-                    want.append((n, '4', kind, got[1] if kind == 'c' else 1, box, got[0] if kind == 'c' else got[1] + 2))
+                    want.append((n, '4', kind, got[1] if kind == 'c' else 1, box, got[0] if kind == 'c' else got[1] + int(d - 1.5)))
         out, q, rec = self.drive_q('liftb', lines)
         self.assertEqual(len(q), len(want))
         self.assertGreaterEqual(len(want), 8)
@@ -1064,6 +1070,22 @@ class A14Exact(unittest.TestCase):
         self.assertEqual(got['failures'], [])
         self.assertGreater(got['q_refused'], 40)
         self.assertEqual(got['uncertified'] + got['q_undecided'], 0)
+
+    def test_l_raw_ceiling(self):
+        """The stop of the E_1 loop at the ceiling. E_1 / L = 45/2 is below the ceiling 45/2 + 5e-14, but the
+        double test (with its 1e-12) stops before it: the default loses the polynomial, the switch keeps it.
+        At a ceiling of exactly 45/2 the stop is right and is confirmed."""
+        t, E = 14, self.fix[14]
+        ref = self.run_q('plain', t, 2, E)
+        near = (45 * 10 ** 13 + 1, 2 * 10 ** 13)
+        self.assertEqual(self.run_q('plain', t, 2, E, ceiling=near)[0], '')
+        got = self.run_q('plain', t, 2, E, ceiling=near, **{SWITCH: '1'})
+        self.assertEqual(got[0], ref[0])
+        self.assertEqual((got[2]['a14x_e1_refu'], got[2]['a14x_e1_unc'], got[2]['a14x_e1_unde']), (1, 0, 0), got[2])
+        got = self.run_q('plain', t, 2, E, ceiling=(45, 2), **{SWITCH: '1'})
+        self.assertEqual(got[0], '')
+        self.assertEqual((got[2]['a14x_e1_refu'], got[2]['a14x_e1_unc']), (0, 0), got[2])
+        self.assertGreater(got[2]['a14x_e1_conf'], 0)
 
     def test_m_fixed_factor_mode_is_uncertified(self):
         """Fixed-factor mode (ENUM_Q_F / ENUM_Q_S) is outside the second part: every proposal stands as the
@@ -1166,24 +1188,25 @@ class Pipeline(unittest.TestCase):
         # in the proof's range the float bounds are already at or above the exact ones: the switch changes nothing
         base = dict(q.A14X_SPLIT)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+
+        def grid():
+            got = []
             for t in (9, 12, 14):
                 for L in (1, 2, 37, 120):
                     for c2 in range(4 * t - 6, 4 * t + 2):
                         cl = Fraction(c2, 2)
                         for k in range(1, 8):
-                            with off:
-                                a = q._emax(t, L, cl, k)
-                            with on:
-                                b = q._emax(t, L, cl, k)
-                            self.assertEqual(a, b)
+                            a = q._emax(t, L, cl, k)
+                            got.append(a)
                             if k >= 2:
-                                spec = [[1, a]] * (k - 2) + [[3, a // 2]]
-                                with off:
-                                    a2 = q._emax_prefix(t, L, cl, k, spec)
-                                with on:
-                                    b2 = q._emax_prefix(t, L, cl, k, spec)
-                                self.assertEqual(a2, b2)
+                                got.append(q._emax_prefix(t, L, cl, k, [[1, a]] * (k - 2) + [[3, a // 2]]))
+            return got
+        with contextlib.redirect_stdout(out):
+            with off:
+                floats = grid()
+            with on:
+                self.assertEqual(grid(), floats)
+            self.assertEqual(len(floats), 3 * 4 * 8 * 13)
             self.assertEqual(q.A14X_SPLIT, base)
             # outside it the float bound can fall short: t = 30, L = 100000, E_12. Off keeps the old value.
             big = (30, 100000, Fraction(103, 2), 12)
