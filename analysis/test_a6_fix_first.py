@@ -21,8 +21,8 @@ cells go through the test harness (docs/TEST_RUNS.md).
       on real rows a rejection is never confirmed when an integer completion fits under the slack;
 - (g) Toeplitz product: the certified bound is above the exact log determinant of a real lift, and
       the split and joint forms are above the exact log D;
-- (h) range conversions: saturation, the NaN side, and exit code 3 for a range top at 2^62 unless the
-      prefix cap brings it below (then Emax is the cap, as on main);
+- (h) range conversions: saturation, the NaN side, and exit code 3 for a NaN range top and for a top at
+      2^62 unless the prefix cap brings it below (then Emax is the cap, as on main);
 - (i) the four switches refuse S-mode at start-up, and the pipeline treats them as research switches;
 - (j) after ASTRA's review (#972): any one switch turns on all four and the direct guard; endpoint-first
       and the Phi_3 forcing test do not run; a lost A1/B0 mask bit, a plain-mode case and a moment-search
@@ -205,6 +205,10 @@ int main(int argc, char **argv){
       int n=(int)rll(); long long cap=rll(); long double x=rld();
       npre=n; ehi[n]=cap;
       printf("%%lld", rec_top(n, (double)x));
+    } else if(!strcmp(op,"rectopn")){                          // a NaN top at level n with the prefix cap
+      int n=(int)rll(); long long cap=rll();
+      npre=n; ehi[n]=cap;
+      printf("%%lld", rec_top(n, (double)NAN));
     } else if(!strcmp(op,"noslice")){                          // no slice: every certified check is left open
       a6_F0_ok_=0; printf("ok");
     } else if(!strcmp(op,"mix")){                              // give back the mask bits that are not proven dead
@@ -861,7 +865,8 @@ class A6FixFirst(unittest.TestCase):
         self.assertEqual([int(o[0]) for o in out[:8]], [5, -7, big - 1, big, big, -big, -big, big])
         self.assertEqual([int(o[1]) for o in out[:8]], [0, 0, 0, 1, 2, 3, 4, 5])    # saturations are counted
         self.assertEqual(out[8], ['100'])
-        for top in ('rectop 1 62', 'rectop 1 200', 'rectopc 1 0 1 62', f'rectopc 1 {big - 1} 1 62'):
+        # no cap, a cap at the limit, and a NaN top with or without a cap
+        for top in ('rectop 1 62', 'rectop 1 200', 'rectopc 1 0 1 62', f'rectopc 1 {big - 1} 1 62', 'rectopn 1 0', 'rectopn 1 100'):
             r = subprocess.run([self.exe], input=top + '\n', capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 3, top)
             self.assertIn('not below 2^62', r.stderr)

@@ -1,7 +1,7 @@
 # A.6 "fix first": certified re-checks of the float rejections
 
 > [!NOTE]
-> **TL;DR:** Four new research switches make `enum_q.c` check a floating-point rejection again with exact integers and outward-rounded intervals. The rejection stands only when that check proves it. Anything else keeps the node. All four are off by default, and none may be used for proof work until ASTRA has reviewed this note and the code.
+> **TL;DR:** Four new research switches make `enum_q.c` check a floating-point rejection again with exact integers and outward-rounded intervals. The rejection stands only when that check proves it. Anything else keeps the node. They cover four families of tests, not a whole run. All four are off by default, and none may be used for proof work until ASTRA has reviewed this note and the code.
 
 > [!CAUTION]
 > The author of this note also wrote the code. Under `MATH-ROLE` the author cannot be the reviewer. Every "proven" below means "derived here, and not yet reviewed". Nothing here is approved for the proof.
@@ -76,6 +76,24 @@ A correctly rounded result `r` of an exact value `x` satisfies `pred(r) < x < su
 At start-up the code checks that `long double` carries 64 mantissa bits and that the enclosures of π and ln 2 are narrow and contain the known values. If not, the run stops with exit code 2.
 
 **Assumption to review:** the basic operations `+ − × ÷` and `sqrtl` on `long double` are correctly rounded (IEEE 754 on x87). No libm function other than `sqrtl`, `frexpl`, `ldexpl`, `floorl`, `ceill`, `rintl` and `nextafterl` enters a certified bound.
+
+The comparisons also need ordinary NaN behaviour, a correct `nextafterl`, gradual underflow and a precision that does not change during a call.
+
+**Supported build** (#972, finding 4). The argument is made for one case only.
+
+- **Platform:** Linux x86-64, GCC 13 or newer.
+- **Formats:** SSE2 or AVX for `double`; x87 extended precision for `long double`, with a 64-bit significand.
+- **Evaluation:** `FLT_EVAL_METHOD` 0, or GCC's 16 on AVX512-FP16 targets. Both leave the two types at their own precision.
+- **Flags:** the project's `-O3 -fno-math-errno`. `-fno-math-errno` permits an inline square root, which the premise allows.
+- **Forbidden:** fast math, reassociation, reciprocal approximations, reduced x87 precision and mixed x87/SSE evaluation.
+
+`cluster/enum_q_flags.sh` refuses the forbidden flags. This change leaves those restrictions as they are.
+
+Three guards stand in the code: the compile-time width check, the `CPC_FP_OK` gate in `a6x_init` and the run-time probe of the x87 precision.
+
+- **Not proved by them:** that the library functions are correct, or which instructions the compiler chose. The macro alone does not establish the instruction mix.
+- **Not checked by them:** the operating system. `CPC_FP_OK` tests the compiler, the target and the formats only.
+- **binary128:** a wider `long double` is not supported. The width check alone would let it compile; `CPC_FP_OK` refuses it.
 
 ## Premise: what a case needs
 
@@ -226,11 +244,17 @@ Since #972 the switch is on whenever any of the four is, so the float moment sea
 These were unproved for every command-line input (#950, item 4). The fix is in the default path, because the old code was undefined there.
 
 - **Range conversions:** `rec_ll(x, side)` equals the cast for `|x| < 2⁶²`. Outside, it saturates at `±2⁶²`. A NaN takes the side that cuts nothing.
-- **Range top:** the prefix cap `E_n <= ehi[n]` is applied first. If the top is still not below `2⁶²`, or is a NaN, the range cannot be listed. The run stops with exit code 3 and writes no result row.
+- **Range top:** a prefix cap `E_n <= ehi[n]` with `0 < ehi[n] < 2⁶² − 1` is applied first. If the top is still not below `2⁶²`, or is a NaN, the range cannot be listed. The run stops with exit code 3 and writes no result row.
 - **Forced alternating sum:** uses checked 64-bit `long long` arithmetic, including the final negation for even `t`. On overflow the whole range is kept.
 - **Loop increments:** after the checks `Emax < 2⁶²`, and the range is only narrowed afterwards. So `Emax + 1`, `E++` and the cut counts of one range cannot overflow. This does not bound a cumulative counter such as `ck_range_cut` over many calls.
 
 `rec_sat_hits` counts saturations and is printed only when nonzero. Since #972 the pipeline keeps a positive count on ordinary runs too.
+
+**A stop with exit code 3 is an incomplete run.** `enum_q` flushes its output before it stops, so partial output can exist. Both pipeline callers in `q_search.py` raise `EnumError` on a nonzero exit code before they accept any result.
+
+**Completed work.** Where `main` converted a NaN or a value outside the 64-bit range, the C standard left the result undefined. This change does not show that no completed row met such a conversion, so reuse of those rows needs its own review.
+
+**Cache.** `ENUM_Q_VERSION` stays 7 and the ordinary cache key is unchanged. So a cache hit returns the old binary's answer and cannot check the new binary.
 
 > [!WARNING]
 > This part is not behind a switch. It is not identical to `main` in one case (#972, finding 5): a range top in `[2⁶², 2⁶³)` that no prefix cap brings below `2⁶²`. `main` converted it and went on; this code stops with exit code 3. With a cap below `2⁶² − 1`, both give `Emax = ehi[n]`. No grid cell is known to reach that top. For ordinary finite inputs inside these limits the values are the same. The old out-of-range sentinel casts (`1e150`, `1e300`) were undefined, so there is no portable old answer to keep for them. Identical output against `main` on cells is shown below only outside the test harness.
@@ -260,7 +284,7 @@ This is the condition of #950 on #906. No code of that switch changed.
 
 ## What was run
 
-**Computer-assisted, synthetic only.** `analysis/test_a6_fix_first.py`: 20 tests, about 3 s here, no grid cell.
+**Computer-assisted, synthetic only.** `analysis/test_a6_fix_first.py`: 22 tests, about 7 s on the laptop. Two of them run `enum_q` briefly on one slice each (`B1 7 2 26 2`, `A0 7 3 23 2`); none runs a whole grid cell.
 
 - **Exact:** the integer and fraction checks.
 - **60 digits:** the transcendental references.
@@ -291,11 +315,16 @@ This is the condition of #950 on #906. No code of that switch changed.
 
 Examples of the defects: no joint factor, the box term dropped, the wrong sign of the offset at `−1`, the range side condition dropped.
 
-For the #972 changes, seven more defects were planted, one per change, and each made a test fail.
+For the #972 changes, seven more defects were planted for the first commit, and each made a test fail. That script was not kept.
 
-- **Switches:** the set not turned on; endpoint-first not skipped; the `Φ₃` forcing left on.
-- **Proofs:** the float Toeplitz part accepted again; the float moment search accepted alone; one lost mask bit never given back.
-- **Range:** no prefix cap before the top check.
+**Mutation check on the final code.** All twelve first defects were planted again, with seventeen for the #972 changes: 12 of 12 and 17 of 17 made a test fail. The unchanged source passed.
+
+One of the seventeen was missed at first: a NaN range top accepted under a prefix cap. A test was added for it.
+
+- **Switches:** the set not turned on; the direct guard or the moment check left off; endpoint-first not skipped; the `Φ₃` forcing left on.
+- **Proofs:** the float Toeplitz part accepted again; the float moment search accepted alone; a lost mask bit never given back (energy and Toeplitz); the direct guard confirming a non-negative form.
+- **Range:** no prefix cap before the top check; the cap off by one; a NaN top accepted; the cap's own limit not checked.
+- **Gates:** the platform gate removed; S-mode not refused; the saturation count dropped on ordinary runs.
 
 **Not run.** No run over grid cells counts for this note.
 
@@ -312,10 +341,11 @@ For the #972 changes, seven more defects were planted, one per change, and each 
 | High 1 | One switch turns on all | `j_one_switch` |
 | High 1 | Each mask bit proven | `j_mask_bits` |
 | High 1 | Moment search proven | `j_moment_search` |
+| High 1 | Direct test, then moment search | `j_direct_check` |
 | High 2 | Endpoint-first skipped | `j_one_switch` |
 | High 3 | No float Toeplitz part | `j_mask_bits` |
 | High 3 | `Φ₃` forcing off | `j_one_switch` |
-| Finding 4 | Platform check | start-up |
+| Finding 4 | Platform check | `k_start_up` |
 | Finding 5 | Cap before top check | `h_range` |
 | Finding 5 | Keep `rec_sat_hits` | `i_research` |
 
@@ -328,12 +358,80 @@ For the #972 changes, seven more defects were planted, one per change, and each 
 - **Forcing test.** The `Φ₃` test (`phi3_forces_q1_zero`) is a float decision outside A.6 that can fix `E_t` on a whole `E_1` slice. No certified form exists, so the set turns it off. The endpoint-dual cut itself is not changed.
 - **Platform.** `a6x_init` now needs `CPC_FP_OK`: x86-64 GCC 13 or newer, binary64 doubles evaluated as doubles, and the 64-bit x87 `long double`. Elsewhere the switches stop the run with exit code 2.
 - **Wording.** The threshold, the listing budget, the range contract, the 64-bit forced sum and the test scope above are corrected. So is [A6_tz_exact_design.md](A6_tz_exact_design.md) on the margin.
+- **Sequence test.** `j_direct_check` runs the order of the search on one node: the float direct test proposes, the exact guard keeps, and the moment search that follows is kept too.
+- **Not covered.** [What the switches do not cover](#what-the-switches-do-not-cover) lists the other float decisions and what each needs.
 
-**Checked, outside the test harness.** These runs break `DASHBOARD-TESTS` and count for nothing as measurements.
+**Checked, outside the test harness.** These runs break `DASHBOARD-TESTS` and count for nothing as measurements. They were made for the first #972 commit (`fdaef447`) and were not repeated after it.
 
 - **Builds:** local `gcc 13.3` at `-O1` to `-O3 -march=native`, no warnings.
 - **Switch off:** unset, empty, `0`, `2` or `yes` gave byte-identical output to `main` on 9 small inputs, 153 pairs, at `-O2`.
 - **Switch on:** 7 of those inputs gave the same solutions as `main`. Node counts rose up to 2.6×, and run time rose a lot on the `B1` inputs.
+
+## What the switches do not cover
+
+The set re-checks four families of float rejections and nothing else.
+
+> [!WARNING]
+> A run with the set on is not a certified run. Every other float decision in `enum_q.c` rejects as before.
+
+The tables list those other decisions (#972, "Other conditions for proof use"). The "Needs" column is the author's proposal, not a reviewed result.
+
+- **Own review:** a proof of the error bound of the float test as it stands.
+- **Keep path:** an exact or outward-rounded second decision that keeps the case when undecided.
+
+### Other cuts
+
+These are the cuts outside A.6.
+
+| Decision | Reviewed as | Needs |
+|---|---|---|
+| Cube-pair cuts | `CUBE_PAIR_A_astra.md` | Own review |
+| Endpoint-dual cut | `A.3` | Own review |
+| `Φ₃` forcing | `A.7` | Keep path |
+| Endpoint-first cut | `A.11` | Keep path |
+| Moment search | `A.8` | Keep path |
+
+- **Cube-pair:** the `A1B0` cut has an error budget and ASTRA's review. The plain cut is still listed for review in `docs/FABLE_REVIEW.md`.
+- **Endpoint-dual:** `A.3` measured the rounding error far below the margin. That is measured, not proved.
+- **`Φ₃` forcing:** off under the set. Without the set it is a float test, also with `ENUM_Q_ENDPOINT_DUAL=1`.
+- **Endpoint-first:** skipped under the set. Its margins are measured, not proved.
+- **Moment search:** under the set only the fail-open wrapper acts. A certified search is open.
+
+### Ranges
+
+These tests narrow the range of `E_n` or drop one candidate.
+
+| Decision | Reviewed as | Needs |
+|---|---|---|
+| Slice tests | `A.14` | Keep path |
+| Interlacing range | `A.14` | Keep path |
+| Endpoint maxima | `A.14` | Own review |
+| Shifted coefficients | `A.14` | Own review |
+| Whole-polynomial bound | `A.14` | Own review |
+
+- **Slice tests:** `F0 > 0`, the endpoint floors from `F0` and the least `E_1`. The exact integer `f0num` is at hand, so an exact test is cheap.
+- **Interlacing range:** the range of `E_n` from the float roots of the level before, with the Newton and Maclaurin caps and a `1e-7` allowance.
+- **Endpoint maxima:** `Q0_max` and `Q4_max` against the floors, and the cap on `W(4)`, with a `1e-12` allowance.
+- **Shifted coefficients:** the magnitude and tail bounds in `u = 2 − y`, and the variance test at level 2.
+- **Whole-polynomial bound:** `calc_whole_lb` and `mode_whole_lb` below the leaf, with a relative margin of `1e-9`.
+
+`A.14` found no gap in the mathematics of these. It left the double-precision guards as measured, not proved. The guard band is an open item in [ASTRA_REVIEW_QUEUE.md](../ASTRA_REVIEW_QUEUE.md).
+
+### Roots, leaves and S-mode
+
+These decide at the leaf, or belong to the factored search.
+
+| Decision | Reviewed as | Needs |
+|---|---|---|
+| Leaf sign alternation | `A.14` | Keep path |
+| Leaf bound | `A.12` | Has a keep path |
+| Leaf-factor rejection | `A.15` | Has a keep path |
+| S-mode | none | Own review |
+
+- **Leaf sign alternation:** decided from float values with a `1e-13` guard. ASTRA proposes exact root isolation when the sign is uncertain.
+- **Leaf bound:** a float rejection at the leaf is decided again with the certified discriminant bound of `A.12`.
+- **Leaf-factor rejection:** `ENUM_Q_LF_EXACT=1` (#951) confirms it exactly. That switch is off by default and is not part of this set.
+- **S-mode:** the set refuses it. The factored search needs a review of its own.
 
 ## Open gaps
 
@@ -342,8 +440,8 @@ These are known and not solved by this change.
 - **Moment search:** no certified form; `ENUM_Q_AM_EXACT` only fails open.
 - **Endpoint-first cut:** no certified form; skipped under `ENUM_Q_LAT_EXACT`.
 - **`Φ₃` forcing test:** no certified form; off under the set.
-- **Other float rejections in `rec`:** the cube-pair cuts, the endpoint-dual cut, the whole-polynomial and leaf decisions, the endpoint floors, the initial mass and mean tests, the `Q0_max`/`Q4_max` comparisons, the shifted coefficient and tail bounds and the interlacing and sign decisions are not covered by any of these switches (#972, "Other conditions for proof use"). S-mode is refused.
-- **Default path against `main`:** needs a comparison of both binaries on fresh inputs through the dashboard before parity is relied on. `ENUM_Q_VERSION` and the ordinary cache key are unchanged, so a cache hit cannot check the new binary.
+- **Other float decisions:** not covered by any of these switches. See [What the switches do not cover](#what-the-switches-do-not-cover).
+- **Default path against `main`:** needs a comparison of both binaries on fresh inputs through the dashboard before parity is relied on. The run must not reuse cached results: a cache hit cannot check the new binary.
 - **Review's Toeplitz stress input** (`α₀ = √0.998999, …`): its moments are not rational, so it is not in the tests.
 - **Cost:** not measured through the harness. The lattice listing is capped at 4,096 coordinate attempts per call.
 - **Sizes:** `n <= 31`, `t <= 30`, at most 8 unknown coefficients, bank size `3 <= M <= 500`. Outside these the check does not run and the node is kept.
