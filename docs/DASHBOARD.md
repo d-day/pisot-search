@@ -201,7 +201,6 @@ The proof's rows and each test run's rows are drawn by the same function, so a c
 * **A view:** each kind of row has a view that says which cells it shows, which nodes are working for it, and its own marks.\
   The proof is one view and each test run is another.
 * **Node marks:** one per node that is online and whose box is on, in a fixed order, lit only for nodes working for that row's view.\
-  The tick box "only working nodes' marks" draws only the lit ones (kept in `localStorage`).\
   The rule for test runs is in [TEST_RUNS.md](TEST_RUNS.md), "The shared visuals".
 * **A new kind of row:** add a view and call `heatRowHtml`; do not copy the row markup.
 * **Sampled cells:** a run whose `stages.json` says `sampled: true` (`analysis/sampler_feed.py`) draws its cells as dots, active or done, never solid.\\
