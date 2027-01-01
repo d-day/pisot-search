@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T08:40:28Z",
+ "generated_at": "2027-01-01T08:41:04Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,104 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/record-astra-reviews-2027-01-01",
-   "conclusion": "success",
-   "created": "2027-01-01T06:44:36Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53102382349,
-   "jobs": 19,
-   "longest_job": 93.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 1000,
-   "slowest_checkout": 4.0,
-   "start_spread": 173.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     81.9,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     77.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     68.7,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     67.7,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     65.0,
-     60.0
-    ],
-    [
-     "analysis.test_certsearch_claims [1/3]",
-     62.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 98.0,
-    "changes": 2.5,
-    "checks": 8.5,
-    "cluster": 24.0,
-    "fleet": 15.0,
-    "gap": 25.0,
-    "turnstile": 2.0,
-    "wait": 7.0
-   },
-   "wall": 183.0,
-   "warn_sec": 200.0
-  },
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2027-01-01T06:47:46Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53102718131,
-   "jobs": 21,
-   "longest_job": 101.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 999,
-   "slowest_checkout": 5.0,
-   "start_spread": 171.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     90.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     63.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 88.0,
-    "changes": 6.5,
-    "checks": 6.0,
-    "cluster": 24.2,
-    "enum": 2.0,
-    "fleet": 15.5,
-    "gap": 5.0,
-    "rust": 23.7,
-    "turnstile": 2.0,
-    "wait": 24.0
-   },
-   "wall": 198.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "claude/bench-registry-price940",
    "conclusion": "success",
@@ -1170,6 +1072,51 @@
   {
    "branch": "main",
    "conclusion": "success",
+   "created": "2027-01-01T08:36:56Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53114072407,
+   "jobs": 21,
+   "longest_job": 104.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 1008,
+   "slowest_checkout": 4.0,
+   "start_spread": 213.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     87.0,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     81.1,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     75.1,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 103.3,
+    "changes": 6.0,
+    "checks": 3.1,
+    "cluster": 34.0,
+    "enum": 2.5,
+    "fleet": 17.0,
+    "gap": 21.0,
+    "rust": 26.3,
+    "turnstile": 5.0,
+    "wait": 2.0
+   },
+   "wall": 220.0,
+   "warn_sec": 320.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
    "created": "2027-01-01T08:37:08Z",
    "event": "push",
    "failed_jobs": [],
@@ -1194,6 +1141,51 @@
     "wait": 2.0
    },
    "wall": 175.0,
+   "warn_sec": 320.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-01T08:37:16Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53114107644,
+   "jobs": 21,
+   "longest_job": 100.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 1010,
+   "slowest_checkout": 10.0,
+   "start_spread": 206.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     84.3,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [1/3]",
+     72.7,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     70.7,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 88.5,
+    "changes": 2.0,
+    "checks": 14.0,
+    "cluster": 30.2,
+    "enum": 3.7,
+    "fleet": 13.9,
+    "gap": 19.0,
+    "rust": 34.7,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 211.0,
    "warn_sec": 320.0
   }
  ],
