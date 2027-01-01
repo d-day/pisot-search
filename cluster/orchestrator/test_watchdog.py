@@ -993,6 +993,46 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(docs[2]['republished'], 1)      # uploads made before this one
 
 
+class LiveBudgetTest(unittest.TestCase):
+    """A live PISOT_BUDGET_USD replaces the cluster file's budget (docs/LIVE_SETTINGS.md)."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import watchdog
+        self.wd = watchdog
+        self.logged = []
+        p = mock.patch.object(self.wd, 'log', self.logged.append)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def make(self, settings=None, broken=False, uri='s3://b/queue/jobs'):
+        class Store:
+            def live_read(self, name):
+                if broken:
+                    raise OSError('bucket unreachable')
+                doc = {'v': 1, 'settings': {'PISOT_BUDGET_USD': settings}}
+                return (doc if settings is not None and name == 'node-a1' else None), 'tag'
+        w = self.wd.Watchdog({'ORCH_JOBS_URI': uri})
+        w.job_store = Store()
+        return w
+
+    def budget(self, w, **info):
+        return w.live_budget('a1', dict({'budget': 8.0, 'node_name': 'a1'}, **info))['budget']
+
+    def test_the_live_value_is_used_and_nothing_else_changes_it(self):
+        self.assertEqual(self.budget(self.make(90)), 90.0)
+        self.assertEqual(self.budget(self.make()), 8.0)
+        self.assertEqual(self.budget(self.make(90), live_off=True), 8.0)
+        self.assertEqual(self.budget(self.make(90), budget=0.0), 0.0)
+        self.assertEqual(self.budget(self.make(90, uri='')), 8.0)
+        self.assertEqual(self.logged, [])
+
+    def test_an_unreachable_bucket_keeps_the_cluster_files_and_is_logged_once(self):
+        w = self.make(broken=True)
+        self.assertEqual((self.budget(w), self.budget(w)), (8.0, 8.0))
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("using the cluster file's $8", self.logged[0])
+
+
 class FleetStatusTest(unittest.TestCase):
     """PR 1 (FULL-ORCHESTRATION): secret-free status_fleet.json, off by default."""
 

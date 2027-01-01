@@ -918,6 +918,9 @@ def config(store, a, now):
         fleet_wide = sorted(k for k in new if k in LS.NODE_ONLY) if not a.node else []
         if fleet_wide:
             sys.exit(f'error: nothing was written. {", ".join(fleet_wide)} is for one node (nodes have 2 to 32 cores): add --node NAME')
+        if LS.BUDGET in new and not a.node and not getattr(a, 'every_node', False):
+            sys.exit(f'error: nothing was written. {LS.BUDGET} is a dollar cap: add --node NAME, '
+                     'or --every-node to give every node this cap')
         before, after = config_write(store, obj, lambda cur: dict(cur, **new), now, by=a.by, note=a.note)
         if before == after:
             print(f'{obj}: already set that way; nothing written')
@@ -1629,6 +1632,7 @@ def parser():
     p.add_argument('words', nargs='*', metavar='NAME[=VALUE]', help='set: NAME=VALUE; clear: NAME')
     p.add_argument('--node', help='only this node (its file wins over the fleet\'s); default: every node')
     p.add_argument('--all', action='store_true', help='clear: everything in this file')
+    p.add_argument('--every-node', action='store_true', help='set: allow PISOT_BUDGET_USD without --node (every node gets that cap)')
     p.add_argument('--force', action='store_true', help='--node: allow a name that has not reported yet')
     p.add_argument('--note', default='', help='set or clear: why, kept in the file')
     p.add_argument('--by', help='who asked, for the notice')
@@ -1701,13 +1705,14 @@ def resolve_fleet(a, now, pre_fleet=None):
             stale_rows, stale_meta = rows, meta
             print(f"note: status_fleet.json is stale ({meta['check_age_sec']} s old); falling back to live check",
                   file=sys.stderr)
-    reports, uri = {}, ''
+    reports, uri, store = {}, '', None
     try:
         uri = jobs_uri(a.jobs)
-        reports = J.JobStore(uri, cache_dir=J.default_cache_dir()).nodes()
+        store = J.JobStore(uri, cache_dir=J.default_cache_dir())
+        reports = store.nodes()
     except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
         pass
-    rows = wake.fleet_snapshot(reports=reports)
+    rows = wake.fleet_snapshot(reports=reports, store=store)
     if rows:
         return rows, {'source': 'live', 'stale': False, 'age_sec': 0, 'check_age_sec': 0,
                       'includes_local': any(r.get('provider') == 'local' for r in rows)}

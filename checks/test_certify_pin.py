@@ -34,7 +34,8 @@ SHAS = {'a/ledger.jsonl': 'a' * 40, 'b/recert.jsonl': 'b' * 40}
 
 def pin_file(shas):
     f = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8')
-    json.dump({'inputs': [{'path': p, 'blob_sha': s} for p, s in sorted(shas.items())]}, f)
+    json.dump({'inputs': [{'path': p, 'blob_sha': s} for p, s in sorted(shas.items())],
+               'store_records': P.store_records()}, f)
     f.close()
     return f.name
 
@@ -61,6 +62,71 @@ class Check(unittest.TestCase):
     def test_the_committed_pin_matches_this_tree(self):
         ok, problems = P.check()
         self.assertTrue(ok, problems)
+
+
+def manifest_file(records):
+    path = os.path.join(tempfile.mkdtemp(), 'store_manifest.json')
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump({'records': records}, f)
+    return path
+
+
+def record(name, sha='1' * 64, line='2' * 64, stores=()):
+    return {'file': 't14/' + name, 'key': 'ledger/t14/' + name, 'bytes': 5, 'sha256': sha, 'line_sha256': line,
+            'stores': list(stores)}
+
+
+WITH_VERIFIER = dict(SHAS, **{'cluster/certify_rows.py': 'd' * 40})
+
+
+class StoreRecords(unittest.TestCase):
+    """Manifest entries are pinned like committed files: by their sha256, in the pin itself."""
+
+    def pin(self, records, shas=WITH_VERIFIER):
+        m = manifest_file(records)
+        path = os.path.join(tempfile.mkdtemp(), 'pin.json')
+        old = P.pinned_paths
+        P.pinned_paths = lambda: sorted(shas)
+        try:
+            P.write(path, runner=Fake(shas), manifest_path=m)
+        finally:
+            P.pinned_paths = old
+        return path
+
+    def test_unchanged_entries_pass_without_the_bytes(self):
+        recs = [record('B_14_d1_L5.json.gz')]
+        path = self.pin(recs)
+        ok, problems = P.check(path, runner=Fake(WITH_VERIFIER), manifest_path=manifest_file(recs))
+        self.assertTrue(ok, problems)
+
+    def test_a_changed_entry_fails(self):
+        path = self.pin([record('B_14_d1_L5.json.gz')])
+        ok, problems = P.check(path, runner=Fake(WITH_VERIFIER), manifest_path=manifest_file([record('B_14_d1_L5.json.gz', sha='3' * 64)]))
+        self.assertFalse(ok)
+        self.assertIn('changed', problems[0])
+
+    def test_a_removed_entry_fails(self):
+        path = self.pin([record('B_14_d1_L5.json.gz'), record('B_14_d1_L6.json.gz')])
+        ok, problems = P.check(path, runner=Fake(WITH_VERIFIER), manifest_path=manifest_file([record('B_14_d1_L6.json.gz')]))
+        self.assertFalse(ok)
+        self.assertIn('B_14_d1_L5.json.gz: store manifest entry removed', problems[0])
+
+    def test_a_new_entry_needs_the_pin_refreshed(self):
+        path = self.pin([record('B_14_d1_L5.json.gz')])
+        ok, problems = P.check(path, runner=Fake(WITH_VERIFIER), manifest_path=manifest_file(
+            [record('B_14_d1_L5.json.gz'), record('B_14_d1_L6.json.gz')]))
+        self.assertFalse(ok)
+        self.assertIn('not in the pin', problems[0])
+
+    def test_a_store_alias_added_later_is_not_an_identity_change(self):
+        # `stores` is outside the pinned identity, so uploading a record later does not break the pin
+        path = self.pin([record('B_14_d1_L5.json.gz')])
+        ok, problems = P.check(path, runner=Fake(WITH_VERIFIER), manifest_path=manifest_file(
+            [record('B_14_d1_L5.json.gz', stores=['ledger-store-s3'])]))
+        self.assertTrue(ok, problems)
+
+    def test_no_manifest_means_no_records(self):
+        self.assertEqual(P.store_records(os.path.join(tempfile.mkdtemp(), 'none.json')), [])
 
 
 class Main(unittest.TestCase):

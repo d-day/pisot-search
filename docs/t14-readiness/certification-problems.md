@@ -73,7 +73,13 @@ Drew ruled that no more result data goes into GitHub (Git LFS included). Git kee
 - **Compact encoding:** deferred until after `t = 14` (#957). ASTRA rejected the first design as the certified form; see below.
 - **Splitting:** not needed once records are off GitHub.
 - **Long term:** one Zenodo record with a DOI per finished `t`.
-- **Still to do:** one PR that moves readers, checks and pins to a manifest, then deletes the committed cell file (needs Drew's go).
+- **Done (PR "ledger: read records through a store manifest"):** readers, checks and pins go through `muse-resume/pipeline/ledger/store_manifest.json`. No cell file left git.
+  - **Manifest:** one entry per cell record: path, object key, byte size, `sha256` of the gzip bytes, `line_sha256`, and the stores that hold it. `B_14_d1_L5` lists both stores; the 18 `t13` files are listed with no store (not uploaded yet).
+  - **Readers:** `committed_ledger.py` finds a record in git, else in a gitignored local cache, and checks `sha256` on every read. A missing or wrong record raises `StoreError`; nothing falls back.
+  - **Fetch:** `cluster/ledger_store.py fetch <file>` reads the private settings, prints the size first, downloads and verifies. Without the settings it says so and exits 2.
+  - **Guards:** `check_results.py` refuses to change or remove an entry (`stores` only grows) and prints which records it checked by hash only. `certify_pin.py` pins each entry's `sha256`.
+  - **New records:** `ledger_archive.py add --to-store` writes the manifest and the cache, not git. The default is still git.
+- **Still to do:** (1) upload the `t13` files to both stores and list them; (2) give nodes write access to the store, a credentials change Drew must approve, then make `--to-store` the default; (3) delete the committed cell files in a separate PR with Drew's go, and make `check_results.py`, `check_survivors.py` and the pins read them through the manifest when they are gone. CI then checks those records by hash only.
 
 ### Compact encoding review (ASTRA, 2026-12-31)
 
@@ -120,7 +126,7 @@ These are code and policy changes. None needs node time.
 
 1. **Stamp rows:** add `ENUM_Q_VERSION` and `caps_version` to every new row.
 2. **Refuse mixed rows:** make `certify_rows.py` check them per row.
-3. **Storage:** move readers, checks and pins to a manifest of the external store, then remove cell files from git.
+3. **Storage:** move readers, checks and pins to a manifest of the external store (done); then remove cell files from git (needs Drew's go).
 4. **B14.1.5:** decide count or rerun.
 5. **Claim text:** done (issue #942): the scope limits are written by `cluster/certify_rows.py` into `docs/certified_rows.json` (`scope_limits`).
 
