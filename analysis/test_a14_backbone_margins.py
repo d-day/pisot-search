@@ -723,7 +723,7 @@ class A14Exact(unittest.TestCase):
     def test_t_trial_point_equals_exact_only(self):
         for args in ((5, 2, 20, 1), (6, 2, 20, 1), (7, 2, 28, 1)):
             ex = self.run_cell(args, **{SWITCH: '1', SWITCH + '_KERNEL': '0'})
-            tp = self.run_cell(args, **{SWITCH: '1'})
+            tp = self.run_cell(args, **{SWITCH: '1', SWITCH + '_TUP': '0', SWITCH + '_EDGE': '0'})   # the Horner trial point alone (tuples have test_u_*)
             self.assertEqual(tp[0], ex[0], args)                                # the same survivors
             c = self.counters(tp[1])
             self.assertEqual(c['a14x_trialpoint'], 1)
