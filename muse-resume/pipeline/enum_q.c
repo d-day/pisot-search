@@ -3653,11 +3653,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
           }
           // ENUM_Q_LASTLOOK_EXACT (default on): either floating-point rejection is a proposal; an unconfirmed one keeps the leaf
           if(bad){
-            if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }
+            if(__builtin_expect(!lf_exact_on,0) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }
           } else {
             lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));
             if(lbx > cur_F0*(1.0 + 1e-7) &&
-               (__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(1, E, ew_int))){ sm_leaf_rej++; continue; }
+               (__builtin_expect(!lf_exact_on,0) || lf_exact_sm_confirm(1, E, ew_int))){ sm_leaf_rej++; continue; }
           }
         }
       }
@@ -3742,7 +3742,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
         if(ok_leaf && lf_on && leaf_ld_ok && lf_reject(leaf_ld, E, ew_int, 0, cm)){
           if(leaf_cert_get(&leaf_cert, &leaf_ldx) && lf_reject(leaf_ldx, E, ew_int, 1, cm)){
             // ENUM_Q_LASTLOOK_EXACT (default on): the floating-point rejection is a proposal; an unconfirmed one keeps the leaf
-            if(__builtin_expect(!lf_exact_on,1) || lf_exact_confirm(E, ew_int, cm)){ lf_rejects++; ok_leaf = 0; }
+            if(__builtin_expect(!lf_exact_on,0) || lf_exact_confirm(E, ew_int, cm)){ lf_rejects++; ok_leaf = 0; }
           }
           else if(leaf_cert > 0) leaf_cert_overturned++;
         }

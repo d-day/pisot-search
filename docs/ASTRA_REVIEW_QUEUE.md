@@ -23,7 +23,8 @@ These rules are specific to this list.
 - **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/no-fly-zone_A10_astra_review.md](reviews/no-fly-zone_A10_astra_review.md). Two small checker findings in `caps_check.py`.
 - **`A.9`:** wanted. See below.
 - **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).
-- **Item 15, exact re-check:** wanted. Fable wrote the integer decision behind `ENUM_Q_LF_EXACT` (off by default) to meet the conditions: [reviews/last-look_A15_lf_exact_design.md](reviews/last-look_A15_lf_exact_design.md). Review the derivation and `lfx_decide` in `enum_q.c` before any proof use.
+- **Item 15, exact re-check (`ENUM_Q_LASTLOOK_EXACT`, old name `ENUM_Q_LF_EXACT`):** reviewed by ASTRA: ordinary exit approved with conditions ([reviews/last-look_A15_951_astra_review.md](reviews/last-look_A15_951_astra_review.md)), both fixed-factor exits approved for research ([reviews/last-look_A15_lf_exact_astra_recheck.md](reviews/last-look_A15_lf_exact_astra_recheck.md)).\
+  Promotion to default at `ENUM_Q_VERSION = 8` (`PR #1002`): ASTRA sign-off wanted.
 
 ## C.1: the degree-9 conditions
 
