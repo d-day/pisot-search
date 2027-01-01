@@ -1,6 +1,6 @@
 {
  "ledger": "muse-resume/pipeline/q_search_results.jsonl + muse-resume/pipeline/ledger/**",
- "date_verified": "2026-12-31",
+ "date_verified": "2027-01-01",
  "verifier": {
   "path": "cluster/certify_rows.py",
   "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0",
@@ -201,7 +201,7 @@
   },
   {
    "path": "muse-resume/pipeline/watch_status.py",
-   "blob_sha": "82fd366cd92689dd65ffd6fe33f16f8bde400b7a"
+   "blob_sha": "5f9b2e3aebfb7eaf2461811f094b9cd86c903d89"
   }
  ]
 }

@@ -2,19 +2,19 @@
 
 *Future home: `pisot-fleet`*
 
-One Cloudflare Worker and one Durable Object fan out each feed's newest 1 s pulse in memory to open dashboards; nothing is stored per pulse.
+One Cloudflare Worker and one Durable Object fan out each feed's newest 0.5 s pulse in memory to open dashboards; nothing is stored per pulse.
 
 Usage counters persist once per minute per UTC day (`GET /stats`) for `analysis/feed_meter.py`.
 If the relay is down or a node lacks a token, the dashboard falls back to the 30 s full feed and never shows STALE because of the relay.
 
-- **Pulse stream:** KPIs, rates, active tasks, FOUND cells, last 8 actions; ~1.7 KB (0.6 KB gzip) every 1 s via node → relay WebSocket → dashboards.
+- **Pulse stream:** KPIs, rates, active tasks, FOUND cells, last 8 actions (up to 24 in a burst), each with its exact time; ~1.7 KB (0.6 KB gzip) every 0.5 s via node → relay WebSocket → dashboards.
 - **Full stream:** everything incl. heatmap, certificate, coverage maps; ~30 KB (3.5 KB gzip) every 30 s and on cell finish (≤1 upload / 2 s) via node → gzipped S3/GCS object.
 
 ## Cost
 
-Workers Free covers 4 nodes at 1 pulse/s and ≤100 viewers (no card; over-limit calls fail until 00:00 UTC, unbilled):
+Workers Free covers 4 nodes at 2 pulses/s and ≤100 viewers (no card; over-limit calls fail until 00:00 UTC, unbilled):
 
-- **Requests:** 100k/day free; incoming WebSocket messages count 20:1 (`4 × 86,400 ≈ 17k`); viewer fan-out is free.
+- **Requests:** 100k/day free; incoming WebSocket messages count 20:1 (`4 × 172,800 ≈ 35k`; about 11 nodes on all day would reach the limit); viewer fan-out is free.
 - **Duration:** 13,000 GB-s/day free; one awake object ≈ 10,800 GB-s (83%), capping ~1 relay per account.
 - **Bandwidth:** free.
 - **Orchestrator summary (`ORCH_PULSE_NODES=1`, off by default):** `{n, s, c, j}` (no parked hold) on the same WebSocket: `~4,320` req/day (`4.3%`) at 1 s or `~144`/day (`0.14%`) at 30 s.

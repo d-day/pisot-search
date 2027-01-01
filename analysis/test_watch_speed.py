@@ -12,6 +12,7 @@ Run: python3 analysis/test_watch_speed.py
 - dashboard poll default/floor, per-feed stale window and heartbeat beat
   (JS, skipped if node is unavailable).
 """
+import datetime
 import gzip
 import json
 import os
@@ -542,7 +543,21 @@ def test_pulse_payload_and_feed_id():
     assert ws._feed_id('s3://b/status_aws_east2.json') == 'status_aws_east2'
     assert ws._feed_id('', 'gs://b/x/status_gcs_cent1.json') == 'status_gcs_cent1'
     assert ws._feed_id('', '', 'gcs-cent1') == 'gcs-cent1'
-    print('[ok] pulse carries the per-second fields only; feed id = status object name')
+    # A burst travels whole with its exact times; older events keep the small pulse.
+    now = 1_800_000_000.5
+    def at(i, back):
+        ts = datetime.datetime.fromtimestamp(now - back, datetime.timezone.utc)
+        return {'id': str(i), 'action': 'split', 'ts': ts.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}
+    def sent(recent):
+        return ws.pulse_payload(dict(full, updated_ms=int(now * 1000), action_feed={'recent': recent}),
+                                'f', 0.5, None)['action_feed']['recent']
+    old = [at(i, 60 - i / 10) for i in range(30)]
+    burst = [at(100 + i, 1.5 - i / 10) for i in range(15)]
+    assert sent(old) == old[-ws.PULSE_RECENT:]
+    assert sent(old + burst) == burst, 'every event of a burst is sent, in order, with its own time'
+    assert len(sent([at(i, 0.5) for i in range(64)])) == ws.PULSE_BURST
+    assert len(sent([dict(at(i, 0.5), ts=None) for i in range(64)])) == ws.PULSE_RECENT
+    print('[ok] pulse carries the fast-changing fields only, a burst with exact times; feed id = status object name')
 
 
 def test_gzip_upload_commands():
@@ -828,6 +843,8 @@ def test_feed_meter_report():
     assert abs(c['split_now']['puts'] - 11520) < 1e-6 and abs(c['split_now']['gets'] - 17280) < 1e-6
     assert c['split_now']['usd'] < 0.07 < 1.8 < c['s3_only_1s']['usd'], c
     assert any('saves' in ln for ln in fm.verdict(u, c))
+    half = fm.relay_usage({'days': {yday: {'pulses_in': 8 * 86400, 'delivered': 4 * 86400}}}, 4, now, 0.5)['days'][0]
+    assert abs(half['viewer_hours'] - 12) < 1e-9 and abs(half['requests_pct'] - 34.56) < 1e-9, half
     quiet = fm.relay_usage({'days': {yday: {'pulses_in': 4 * 86400, 'delivered': 0}}}, 4, now)
     assert any('Live viewing is low' in ln for ln in fm.verdict(quiet, fm.costs([r] * 4, 0)))
     assert any('No relay counters' in ln for ln in fm.verdict(fm.relay_usage(None, 1, now), c))
