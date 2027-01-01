@@ -4288,7 +4288,6 @@ async function checkPageFresh() {
   } catch (e) {}
 }
 checkPageFresh(); setInterval(checkPageFresh, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPageFresh(); });
 uiTick();
 setInterval(uiTick, POLL_MS);
 </script>
