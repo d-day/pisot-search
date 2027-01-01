@@ -67,13 +67,21 @@ ENUM_Q_VERSION = 8
 # when integers certify it, and the candidate is kept otherwise (a14x_* counters). enum_q.c turns it on for
 # exact raw "1" only. It can keep candidates the default drops, so the tree differs and proof work refuses it
 # until it is reviewed. Research only.
+# ENUM_Q_ELBOWROOM_MARGINS=1 (default off; same design) turns on the certified re-checks of the energy/tail,
+# Toeplitz-product, lattice and moment-search rejections (ENUM_Q_EN_EXACT, _TZP_EXACT, _LAT_EXACT, _AM_EXACT:
+# any one of them turns on all four, and each also works alone) and keeps the branch where the cube-pair and
+# endpoint-dual float cuts (no certified form) would reject (pm_cp_bypass, pm_ed_bypass). Exact raw "1" only.
+# It can keep nodes the default drops, so proof work refuses it. Research only.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
-                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_BACKBONE_MARGINS')
+                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_BACKBONE_MARGINS', 'ENUM_Q_ELBOWROOM_MARGINS',
+                'ENUM_Q_EN_EXACT', 'ENUM_Q_TZP_EXACT', 'ENUM_Q_LAT_EXACT', 'ENUM_Q_AM_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
                      'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1'}
 RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
-                         'ENUM_Q_BACKBONE_MARGINS': '1'}
+                         'ENUM_Q_BACKBONE_MARGINS': '1', 'ENUM_Q_ELBOWROOM_MARGINS': '1',
+                         'ENUM_Q_EN_EXACT': '1', 'ENUM_Q_TZP_EXACT': '1', 'ENUM_Q_LAT_EXACT': '1',
+                         'ENUM_Q_AM_EXACT': '1'}
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT')
 
 
@@ -149,6 +157,10 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned)'
     r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?'
     r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff|div))?'
+    r'|en_exact(?:_(?:(?:pt_|rng_|tail_)?(?:calls|confirm)|refuse|guard|phi3_off))?'
+    r'|tzp_exact(?:_(?:calls|confirm|refuse|guard|energy|split|joint))?'
+    r'|lat_exact(?:_(?:calls|confirm|refuse|guard|budget|tail|ep_refuse|gram_max_ppm))?'
+    r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits|pm_(?:cp|ed)_bypass|pm_tail_resets'
     r'|a14x(?:_[a-z0-9_]+)?)=(\d+)(?!\S)')
 
 
@@ -175,7 +187,7 @@ def research_counter_fields(stderr, env=None):
     if c and research_settings(env):
         out['research_counters'] = c
     else:
-        kept = {k: c[k] for k in CUBE_PAIR_FAULT_COUNTERS if c.get(k, 0) > 0}
+        kept = {k: c[k] for k in CUBE_PAIR_FAULT_COUNTERS + RANGE_FAULT_COUNTERS if c.get(k, 0) > 0}
         if kept:
             out['research_counters'] = kept
     if cube_pair_cut_faults(c):
@@ -205,6 +217,8 @@ def research_counter_fields(stderr, env=None):
 CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes', 'cpc_fp_unsupported')
 # Kept even without a research switch: all of the fault counters.
 CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS
+# Range-limit saturations (enum_q's rec_ll): kept on ordinary runs too when above zero.
+RANGE_FAULT_COUNTERS = ('rec_sat_hits',)
 # Start of the line enum_q prints once per process when cpc_fp_unsupported begins to count.
 FP_UNSUPPORTED_PREFIX = 'CPC_FP_UNSUPPORTED '
 
@@ -225,7 +239,8 @@ def cube_pair_fault_text(counters):
 # Counters that are a setting, not a count: the cell keeps their largest value, not a sum.
 # The same names as cluster/piece_store.py COUNTER_MAX_KEYS (a test keeps them equal).
 RESEARCH_MAX_COUNTERS = ('a1b0_alive_mode', 'cube_pair_mode', 'cp_probe_mode', 'cp_probe_m2',
-                         'cpa_mode', 'cpc_mode', 'tz_exact', 'lf_exact', 'a14x')
+                         'cpa_mode', 'cpc_mode', 'tz_exact', 'lf_exact', 'a14x', 'en_exact', 'tzp_exact',
+                         'lat_exact', 'am_exact', 'lat_exact_gram_max_ppm')
 
 
 def merge_research_counters(state, counters, env=None):
