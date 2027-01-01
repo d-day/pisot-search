@@ -157,35 +157,11 @@ class Fleet(unittest.TestCase):
         self.assertTrue(any('hourly_basis' in e for e in err))
 
 
-class PacingCap(unittest.TestCase):
-    def test_every_node_that_takes_jobs_has_a_cap_above_zero(self):
+class SpendingLimit(unittest.TestCase):
+    def test_the_page_says_where_the_one_limit_is_and_the_list_holds_none(self):
+        self.assertIn('`PISOT_BUDGET_USD`', cf.render(cf.load()).split('## Spending caps')[1].split('\n## ')[0])
         for n in cf.load()['nodes']:
-            if n.get('takes_jobs') is not False and n['provider'] != 'local':
-                self.assertGreater(n['pacing_cap_usd'], 0, n['name'])
-
-    def test_a_missing_cap_is_refused(self):
-        err, _ = broken(lambda f: node(f, 'oci-e5-ad1').pop('pacing_cap_usd'))
-        self.assertTrue(any('oci-e5-ad1' in e and 'pacing_cap_usd' in e for e in err), err)
-
-    def test_the_orchestrator_host_and_this_pcs_node_need_none(self):
-        fleet = cf.load()
-        self.assertNotIn('pacing_cap_usd', node(fleet, 'oci-free-micro'))
-        self.assertNotIn('pacing_cap_usd', node(fleet, 'local-pc'))
-        err, _ = cf.problems(fleet, ids=None)
-        self.assertEqual(err, [])
-
-    def test_a_cap_that_is_not_a_positive_number_is_refused(self):
-        for bad in (0, -1, True, '30'):
-            err, _ = broken(lambda f: node(f, 'aws-east1').update(pacing_cap_usd=bad))
-            self.assertTrue(any('aws-east1' in e and 'pacing_cap_usd' in e for e in err), (bad, err))
-
-    def test_the_page_shows_each_nodes_cap_and_explains_both_caps(self):
-        page = cf.render(cf.load())
-        self.assertIn('## Spending caps', page)
-        self.assertIn('Hard cap', page)
-        for n in cf.load()['nodes']:
-            if 'pacing_cap_usd' in n:
-                self.assertIn(f"| `{n['name']}` | ${n['pacing_cap_usd']:g} |", page)
+            self.assertNotIn('pacing_cap_usd', n, n['name'])
 
 
 class Disks(unittest.TestCase):
