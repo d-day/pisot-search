@@ -47,6 +47,15 @@ class Facts(unittest.TestCase):
         self.put('x', 'PISOT_HOURLY_USD=0.40\n')
         self.assertIsNone(self.get('x'))
 
+    def test_a_free_machine_costs_0_and_a_missing_price_is_unknown(self):
+        self.put('free', 'PROVIDER=oci\nOCI_SHAPE=VM.Standard.E2.1.Micro\nPISOT_HOURLY_USD=0\n')
+        self.put('pc', 'PROVIDER=local\n')
+        self.put('b', 'PROVIDER=aws\n')
+        self.put('c', 'PROVIDER=aws\nPISOT_HOURLY_USD=-1\n')
+        self.assertEqual((self.get('free')['hourly_usd'], self.get('free')['vcpus'], self.get('pc')['hourly_usd']), (0, 2, 0))
+        self.assertNotIn('hourly_usd', self.get('b'))
+        self.assertNotIn('hourly_usd', self.get('c'))
+
     def test_the_orchestrators_machine_takes_no_jobs_whatever_its_file_says(self):
         for more in ('', 'PISOT_TAKES_JOBS=yes\n'):
             self.put('oci-free-micro', 'PROVIDER=oci\n' + more)

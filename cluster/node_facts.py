@@ -79,6 +79,8 @@ def _vcpus(s):
     if provider == 'oci':
         if s.get('NODE_SHAPE') == 'flex':       # the largest size it may ask for
             return max((int(v) for v in s.get('FLEX_VCPUS', '').split() if v.isdigit()), default=None)
+        if s.get('OCI_SHAPE') == 'VM.Standard.E2.1.Micro':      # a fixed size: 1 OCPU
+            return 2
         ocpus = _positive(s.get('OCI_OCPUS'))
         per = 1 if '.A1.' in s.get('OCI_SHAPE', '') else 2      # only Arm A1 has one thread per OCPU
         return int(ocpus * per) if ocpus else None
@@ -94,7 +96,8 @@ def _from_settings(cluster, s):
     out['spot'] = spot.get(provider) == '1'
     out['place'] = s.get({'aws': 'AWS_REGION', 'gcp': 'GCP_ZONE', 'oci': 'OCI_REGION'}.get(provider)) or None
     out['vcpus'] = _vcpus(s)
-    out['hourly_usd'] = _positive(s.get('PISOT_HOURLY_USD'))
+    price = s.get('PISOT_HOURLY_USD') or ('0' if provider == 'local' else None)      # this computer costs nothing
+    out['hourly_usd'] = 0.0 if price == '0' else _positive(price)                   # a written 0 is a free machine
     if s.get('PISOT_TAKES_JOBS'):
         out['takes_jobs'] = s['PISOT_TAKES_JOBS'].lower() not in NO
     if out['name'] == ORCHESTRATOR_HOST:
