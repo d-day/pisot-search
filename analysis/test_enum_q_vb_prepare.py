@@ -2,7 +2,7 @@
 
   python3 -m unittest analysis.test_enum_q_vb_prepare -v        (needs gcc; about 5 s)
 
-A.6 review (docs/reviews/A6_astra_review.md, finding 5): vb_prepare used to multiply in __int128
+A.6 review (docs/reviews/elbowroom_A6_astra_review.md, finding 5): vb_prepare used to multiply in __int128
 before its magnitude estimates (azm, sm) could reject. Signed overflow is undefined behaviour even
 when the function then returns 0. Now the estimates run first, and every integer step is overflow-
 checked; an overflow that the estimates did not foresee returns 0 (no moment bounds, nothing pruned).

@@ -53,6 +53,7 @@ READ_BY_TESTS = frozenset((
 # never open.  Each one was read by hand.
 MENTIONED_ONLY = frozenset((
     'docs/ASTRA_WALK_FAST.md',        # docstrings in analysis/test_walk_*.py
+    'docs/CODENAMES.md',              # docstring in analysis/test_switch_names.py
     'README.md',                      # cluster/node/test_update.py writes its own README.md in a temporary repository
     'docs/BILLED_COST.md',            # cluster/test_cost.py expects its name in an error message
     'docs/DASHBOARD_SPEED_PLAN.md',   # docstring in analysis/test_watch_speed.py
@@ -62,11 +63,11 @@ MENTIONED_ONLY = frozenset((
     'docs/SHARED_WORK_LIST.md',       # docstring in cluster/test_work_list.py
     'docs/SNAPSHOT_INSPECT.md',       # docstring in cluster/node/test_snapshot_mount.py
     'docs/WORK_LIST_JOBS.md',         # docstring in cluster/node/test_jobs.py
-    'docs/reviews/A7_phi3_forced_q1.md',   # docstring in analysis/test_phi3_weight.py
-    'docs/reviews/A6_tz_exact_design.md',   # docstring in analysis/test_tz_exact.py
+    'docs/reviews/bookends_A7_phi3_forced_q1.md',   # docstring in analysis/test_phi3_weight.py
+    'docs/reviews/elbowroom_A6_tz_exact_design.md',   # docstring in analysis/test_tz_exact.py
     'docs/reviews/A6_fix_first_design.md',  # docstring in analysis/test_a6_fix_first.py
-    'docs/reviews/A6_astra_review.md',   # docstring in analysis/test_enum_q_vb_prepare.py
-    'docs/reviews/A15_lf_exact_design.md',   # docstring in analysis/test_lf_exact.py
+    'docs/reviews/elbowroom_A6_astra_review.md',   # docstring in analysis/test_enum_q_vb_prepare.py
+    'docs/reviews/last-look_A15_lf_exact_design.md',   # docstring in analysis/test_lf_exact.py
     'docs/reviews/STEP0_root_coordinate_signoff.md',   # docstring in analysis/test_coord_caps.py
     'cluster/node/README.md',         # docstring in cluster/node/test_grace_commitment.py
     'docs/t14-readiness/certification-problems.md',   # comment in analysis/test_fast_drain.py

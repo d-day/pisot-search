@@ -57,7 +57,7 @@ d=N+2+a+\delta,\qquad
 F_0=\frac{2(N+\delta-k-a-S)}{L}-1>0.
 $$
 
-Thus A1 and B0 have the same strict ceiling $S<N-k-L/2$ and mass, despite different degrees. This is independent of the trace choice. I use the positive residue identity $r_\zeta=|P^*(\zeta)|/|D'(\zeta)|$, $\sum r_\zeta=F_0$ at nonzero roots of $D$. See `stage1.py:41–57` and the [derivation of the mass](A6_astra_review.md#proven--the-whole-polynomial-premise).
+Thus A1 and B0 have the same strict ceiling $S<N-k-L/2$ and mass, despite different degrees. This is independent of the trace choice. I use the positive residue identity $r_\zeta=|P^*(\zeta)|/|D'(\zeta)|$, $\sum r_\zeta=F_0$ at nonzero roots of $D$. See `stage1.py:41–57` and the [derivation of the mass](elbowroom_A6_astra_review.md#proven--the-whole-polynomial-premise).
 
 ## 15 — Approve with conditions
 
@@ -199,9 +199,9 @@ None supplied a reason to impose A1 alone on B0.
 A valid union argument cannot repair an incorrect deletion by an individual bound.\
 These are failure scenarios, not observed lost solutions.
 
-- **Derivative ranges** — `2557–2563` round inward. If a true strict upper bound is $m+5\cdot10^{-8}$ for an integer $m$, the code caps it at $m-1$. Near-zero extrema at `3137–3141` or near-coincident derivative roots at `3262–3265` can also fail before a certified discriminant helps. Use outward intervals and exact sign or root isolation on ambiguity. See [A.14](A14_derivative_chain_prunes_review.md).
+- **Derivative ranges** — `2557–2563` round inward. If a true strict upper bound is $m+5\cdot10^{-8}$ for an integer $m$, the code caps it at $m-1$. Near-zero extrema at `3137–3141` or near-coincident derivative roots at `3262–3265` can also fail before a certified discriminant helps. Use outward intervals and exact sign or root isolation on ambiguity. See [A.14](backbone_A14_derivative_chain_prunes_review.md).
 - **Energy and Toeplitz** — `1496–1504` can drop a case on a rounded negative budget before interval padding. At `1032–1039` an accumulated error making $1-\alpha^2<-10^{-9}$ rejects before the small-pivot fallback. Enclose the running sums and pivots, including previous recursion errors. Keep ambiguous cases. The generic signed products at `1003–1009` also precede the size check. Use checked multiplication for all modes.
-- **Tail and lattice** — `1780–1810,1832–1839,2118–2125,2150–2169` charge both a boxed residual and projected integer costs. If the residual direction overlaps the projection, the same energy can be charged twice. Bound their joint Gram matrix or use a checked quadratic completion. The separate Newton test at `2055–2076` needs propagated rounding bounds. See [A.6](A6_astra_review.md) for a concrete overlapping-direction example and the scope of the signed-integer analysis.
+- **Tail and lattice** — `1780–1810,1832–1839,2118–2125,2150–2169` charge both a boxed residual and projected integer costs. If the residual direction overlaps the projection, the same energy can be charged twice. Bound their joint Gram matrix or use a checked quadratic completion. The separate Newton test at `2055–2076` needs propagated rounding bounds. See [A.6](elbowroom_A6_astra_review.md) for a concrete overlapping-direction example and the scope of the signed-integer analysis.
 - **Mass and whole bounds** — Cancellation in `1299–1307` can move the last feasible integer outside the rounded moment interval. At `1359–1368` an overestimated endpoint charge can leave an apparently nonpositive budget. Propagate intervals through the moment recurrence, logarithms and exponentials. Retry uncertain comparisons exactly or keep the branch. The Python prefilter at `q_search.py:437–456` uses exact powers only inside its relative margin. Extend that comparison to every tentative rejection unless a library error bound is established.
 
 ## Evidence and next checks

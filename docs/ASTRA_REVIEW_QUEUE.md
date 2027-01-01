@@ -17,14 +17,14 @@ These rules are specific to this list.
 
 ## Queue
 
-- **`A.13`:** done. Reviewed by ASTRA on 2026-12-26, no gap found: [reviews/A13_root_caps.md](reviews/A13_root_caps.md).
+- **`A.13`:** done. Reviewed by ASTRA on 2026-12-26, no gap found: [reviews/no-fly-zone_A13_root_caps.md](reviews/no-fly-zone_A13_root_caps.md).
 - **`C.1`:** wanted. See below.
-- **`A.6`:** reviewed by ASTRA on 2026-12-31, gaps found: [reviews/A6_astra_review.md](reviews/A6_astra_review.md). See below.
+- **`A.6`:** reviewed by ASTRA on 2026-12-31, gaps found: [reviews/elbowroom_A6_astra_review.md](reviews/elbowroom_A6_astra_review.md). See below.
 - **`A.6`, fix first, second round:** wanted. ASTRA reviewed the first version of the four switches `ENUM_Q_EN_EXACT`, `ENUM_Q_TZP_EXACT`, `ENUM_Q_LAT_EXACT` and `ENUM_Q_AM_EXACT` (#958) in #972. Its conditions are answered on #958; see "Changes after ASTRA's review (#972)" in [reviews/A6_fix_first_design.md](reviews/A6_fix_first_design.md). Review the switch set in `main`, the skipped endpoint-first cut, `a6_toep_case_ok`, the `Φ₃` forcing guard, `rec_top` and the platform check in `a6x_init`. The other float cuts in `rec` are still open.
-- **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/A10_astra_review.md](reviews/A10_astra_review.md). Two small checker findings in `caps_check.py`.
+- **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/no-fly-zone_A10_astra_review.md](reviews/no-fly-zone_A10_astra_review.md). Two small checker findings in `caps_check.py`.
 - **`A.9`:** wanted. See below.
 - **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).
-- **Item 15, exact re-check:** wanted. Fable wrote the integer decision behind `ENUM_Q_LF_EXACT` (off by default) to meet the conditions: [reviews/A15_lf_exact_design.md](reviews/A15_lf_exact_design.md). Review the derivation and `lfx_decide` in `enum_q.c` before any proof use.
+- **Item 15, exact re-check:** wanted. Fable wrote the integer decision behind `ENUM_Q_LF_EXACT` (off by default) to meet the conditions: [reviews/last-look_A15_lf_exact_design.md](reviews/last-look_A15_lf_exact_design.md). Review the derivation and `lfx_decide` in `enum_q.c` before any proof use.
 
 ## C.1: the degree-9 conditions
 
@@ -32,7 +32,7 @@ The item shows that a Pisot number of negative trace and degree at most 17 gives
 A finite exclusion run over committed lists then leaves two survivors.
 Details are in item `C.1` of [FABLE_REVIEW.md](FABLE_REVIEW.md).
 
-- **Reviewed so far:** Fable, the same family as the author: [reviews/C1_degree9_conditions_review.md](reviews/C1_degree9_conditions_review.md). It found no gap in the five conditions and corrected two wording errors.
+- **Reviewed so far:** Fable, the same family as the author: [reviews/plus-one_C1_degree9_conditions_review.md](reviews/plus-one_C1_degree9_conditions_review.md). It found no gap in the five conditions and corrected two wording errors.
 - **Task 1:** rederive the degree-9 conditions from the paper, without reading the derivation in `C.1` first.
 - **Task 2:** write an independent pair test, not a copy of `pairsN.py`. Exact Sturm sequences are one option. Run it on the committed lists in `analysis/degree16-extension/lists/`.
 - **Task 3:** re-enumerate the lists for `S_a = 16` and for the `b` lists. Fable re-enumerated only the `a` lists for `S_a ≤ 15`.
@@ -49,7 +49,7 @@ They are on by default in every non-RAW mode of `enum_q.c`, so an error would re
 - **Open point 2:** the energy and tail float tests rest on an estimate, not a proof, and nothing compares the C binary with exact arithmetic.
 - **Open point 3:** the tail penalty hard-codes the x87 epsilon without a `LDBL_MANT_DIG` guard.
 - **Not covered by the first review:** the `vb_whole_lb` premise, `ENUM_Q_TP_FAST=1`, `lat_prune` and the C binary itself.
-- **ASTRA review, 2026-12-31:** reject the claim that the C decisions are certified: [reviews/A6_astra_review.md](reviews/A6_astra_review.md).
+- **ASTRA review, 2026-12-31:** reject the claim that the C decisions are certified: [reviews/elbowroom_A6_astra_review.md](reviews/elbowroom_A6_astra_review.md).
   - **Proven:** the real-arithmetic bounds and the `vb_whole_lb` premise, for both traces and all four cases.
   - **High:** the Toeplitz tolerance is asserted, not propagated through the recursion; the joint `lat_prune` projection lacks a proof; the energy and tail decisions have no end-to-end enclosure.
   - **Medium:** the slow tail penalty can overstate on a binary64 `long double` (a constructed input gives `0.805` against an exact `0.710`); signed products in `enum_q.c:992-1009` come before the size check.

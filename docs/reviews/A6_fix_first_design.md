@@ -6,7 +6,7 @@
 > [!CAUTION]
 > The author of this note also wrote the code. Under `MATH-ROLE` the author cannot be the reviewer. Every "proven" below means "derived here, and not yet reviewed". Nothing here is approved for the proof.
 
-Issue #940, step 3. Reviews this answers: [A6_astra_review.md](A6_astra_review.md) (findings 1, 2 and 3) and `A6_903_906_astra_recheck.md` (PR #950). The first switch of this family, `ENUM_Q_TZ_EXACT`, is described in [A6_tz_exact_design.md](A6_tz_exact_design.md).
+Issue #940, step 3. Reviews this answers: [elbowroom_A6_astra_review.md](elbowroom_A6_astra_review.md) (findings 1, 2 and 3) and `A6_903_906_astra_recheck.md` (PR #950). The first switch of this family, `ENUM_Q_TZ_EXACT`, is described in [elbowroom_A6_tz_exact_design.md](elbowroom_A6_tz_exact_design.md).
 
 ## The switches
 
@@ -280,7 +280,7 @@ This is the condition of #950 on #906. No code of that switch changed.
 
 - **Description:** `ENUM_Q_TZ_EXACT` certifies one decision, the direct power-sum infeasibility test in `vb_levinson`.
 - **Comment:** the `vb_levinson` comment no longer calls the float threshold "rigorous".
-- **Design note:** [A6_tz_exact_design.md](A6_tz_exact_design.md) no longer assumes a margin that the float proposal cannot guarantee.
+- **Design note:** [elbowroom_A6_tz_exact_design.md](elbowroom_A6_tz_exact_design.md) no longer assumes a margin that the float proposal cannot guarantee.
 
 ## What was run
 
@@ -357,7 +357,7 @@ One of the seventeen was missed at first: a NaN range top accepted under a prefi
 
 - **Forcing test.** The `Φ₃` test (`phi3_forces_q1_zero`) is a float decision outside A.6 that can fix `E_t` on a whole `E_1` slice. No certified form exists, so the set turns it off. The endpoint-dual cut itself is not changed.
 - **Platform.** `a6x_init` now needs `CPC_FP_OK`: x86-64 GCC 13 or newer, binary64 doubles evaluated as doubles, and the 64-bit x87 `long double`. Elsewhere the switches stop the run with exit code 2.
-- **Wording.** The threshold, the listing budget, the range contract, the 64-bit forced sum and the test scope above are corrected. So is [A6_tz_exact_design.md](A6_tz_exact_design.md) on the margin.
+- **Wording.** The threshold, the listing budget, the range contract, the 64-bit forced sum and the test scope above are corrected. So is [elbowroom_A6_tz_exact_design.md](elbowroom_A6_tz_exact_design.md) on the margin.
 - **Sequence test.** `j_direct_check` runs the order of the search on one node: the float direct test proposes, the exact guard keeps, and the moment search that follows is kept too.
 - **Not covered.** [What the switches do not cover](#what-the-switches-do-not-cover) lists the other float decisions and what each needs.
 

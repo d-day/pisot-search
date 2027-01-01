@@ -6,7 +6,7 @@ Without a certificate that test does not reject. Other float tests can still rej
 > The decision rule is proven. The code is tested, not yet independently reviewed.\
 > On five small cells all 222,593 float rejections were confirmed, so the tree did not change.
 
-This answers finding 1 ("High — Toeplitz rejection") of [A6_astra_review.md](A6_astra_review.md).\
+This answers finding 1 ("High — Toeplitz rejection") of [elbowroom_A6_astra_review.md](elbowroom_A6_astra_review.md).\
 The code is in `muse-resume/pipeline/enum_q.c`: `tz_exact_infeasible`, `tzx_power_sums`, `tzx_form_negative`, `tzx_addmul3`, and the changed branch in `vb_levinson`.
 
 ## The problem

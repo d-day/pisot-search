@@ -200,7 +200,7 @@ $$
 
 For $f=0$ we have $Y\ge1$. For $f=1$ the removed cube pair costs at least $2/(\sqrt3Y)$. In both cases $-1$ costs at least $1/X$ by the same evaluation as in `A1`.
 
-The [earlier verifier review](../../../docs/reviews/A2_astra_exact_verifier.md) already gives a short winding and partial fraction argument. In [`enum_q.c`](../../../muse-resume/pipeline/enum_q.c), inside `cp_prepare`, the C locals `a` and `b` equal the mathematical $a/2$ and $b/2$.
+The [earlier verifier review](../../../docs/reviews/deadlift_A2_astra_exact_verifier.md) already gives a short winding and partial fraction argument. In [`enum_q.c`](../../../muse-resume/pipeline/enum_q.c), inside `cp_prepare`, the C locals `a` and `b` equal the mathematical $a/2$ and $b/2$.
 
 $$
 \begin{aligned}

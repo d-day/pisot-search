@@ -359,7 +359,7 @@ They are separate from this request.
 
 The audit is older than some reviews:
 
-- **`A.13`:** ASTRA reviewed it on 2026-12-26 and found no gap ([reviews/A13_root_caps.md](reviews/A13_root_caps.md)).
+- **`A.13`:** ASTRA reviewed it on 2026-12-26 and found no gap ([reviews/no-fly-zone_A13_root_caps.md](reviews/no-fly-zone_A13_root_caps.md)).
 - **`A.6` and `A.9`:** waiting for an ASTRA review, listed in [docs/ASTRA_REVIEW_QUEUE.md](ASTRA_REVIEW_QUEUE.md).\
   Fable has reviewed them, which is not an independent review.
 - **`A.10`:** not in the queue; the audit lists it as unreviewed, and no later review was found.
@@ -367,5 +367,5 @@ The audit is older than some reviews:
 ## What to send back
 
 - **A verdict:** no gap found, or a gap with the step, a counterexample if you have one, and which certificates or cells it affects.
-- **A review file** in the style of [reviews/A1_astra_L_caps.md](reviews/A1_astra_L_caps.md), to be saved under `docs/reviews/`, and a line for the review log in [FABLE_REVIEW.md](FABLE_REVIEW.md).
+- **A review file** in the style of [reviews/no-fly-zone_A1_astra_L_caps.md](reviews/no-fly-zone_A1_astra_L_caps.md), to be saved under `docs/reviews/`, and a line for the review log in [FABLE_REVIEW.md](FABLE_REVIEW.md).
 - **If you find a gap:** say so first.

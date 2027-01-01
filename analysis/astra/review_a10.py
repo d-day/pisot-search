@@ -1,4 +1,4 @@
-"""Independent replay of the fixed A.10 inequalities. See docs/reviews/A10_astra_review.md."""
+"""Independent replay of the fixed A.10 inequalities. See docs/reviews/no-fly-zone_A10_astra_review.md."""
 
 import ast
 import json

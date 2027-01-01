@@ -51,12 +51,12 @@ ENUM_Q_VERSION = 7
 # ENUM_Q_LAT_U=4 (default on in v4) runs the integer-lattice tail at up to four unknown
 # coefficients; any nonempty raw value other than exact "4" (including "3" rollback or
 # whitespace-padded values) is refused for proof work and isolated in checkpoints.
-# ENUM_Q_TZ_EXACT=1 (default off; docs/reviews/A6_tz_exact_design.md) certifies one decision: the
+# ENUM_Q_TZ_EXACT=1 (default off; docs/reviews/elbowroom_A6_tz_exact_design.md) certifies one decision: the
 # direct power-sum infeasibility test in vb_levinson rejects only on an exact integer certificate
 # (tz_exact_* counters); enum_q.c activates it only on exact raw "1".
 # ENUM_Q_LF_EXACT=1 (default off) makes the leaf factored rejection (A.15) a proposal that integer
 # arithmetic must confirm; unconfirmed leaves are kept (lf_exact_* counters, design in
-# docs/reviews/A15_lf_exact_design.md). enum_q.c activates it only on exact raw "1".
+# docs/reviews/last-look_A15_lf_exact_design.md). enum_q.c activates it only on exact raw "1".
 # ENUM_Q_EN_EXACT=1, ENUM_Q_TZP_EXACT=1, ENUM_Q_LAT_EXACT=1 and ENUM_Q_AM_EXACT=1 (default off;
 # docs/reviews/A6_fix_first_design.md) make the energy/tail, Toeplitz-product, lattice and
 # moment-search rejections wait for a certified re-check and keep the node or case without one
@@ -73,9 +73,40 @@ RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A')
 
 
+# Codename switch names (docs/CODENAMES.md): new name -> old name. enum_q.c reads the new name first and
+# the old one when the new is unset. The pipeline records and checks switches under their old names, so
+# saved research identities and proof-work refusals are unchanged; canonical_switch_env folds a new name
+# into its old one (the new value wins) before any check.
+ENUM_Q_RENAMED = {'ENUM_Q_ELBOWROOM': 'ENUM_Q_VB', 'ENUM_Q_ELBOWROOM_TAIL': 'ENUM_Q_TAIL',
+                  'ENUM_Q_ELBOWROOM_TAIL_MIN_W': 'ENUM_Q_TP_MIN_W',
+                  'ENUM_Q_ELBOWROOM_TOEP_GATE': 'ENUM_Q_TOEP_GATE', 'ENUM_Q_ELBOWROOM_LAT': 'ENUM_Q_LAT',
+                  'ENUM_Q_ELBOWROOM_LAT_U': 'ENUM_Q_LAT_U', 'ENUM_Q_ELBOWROOM_LAT_QUAD': 'ENUM_Q_LAT_QUAD',
+                  'ENUM_Q_ELBOWROOM_LAT_SLACK': 'ENUM_Q_LAT_SLACK',
+                  'ENUM_Q_ELBOWROOM_LAT_BUDGET': 'ENUM_Q_LAT_BUDGET',
+                  'ENUM_Q_ELBOWROOM_TAIL_FAST': 'ENUM_Q_TP_FAST',
+                  'ENUM_Q_ELBOWROOM_TZ_EXACT': 'ENUM_Q_TZ_EXACT', 'ENUM_Q_WEIGHIN': 'ENUM_Q_ASTRA',
+                  'ENUM_Q_WEIGHIN_BUDGET': 'ENUM_Q_ASTRA_BUDGET',
+                  'ENUM_Q_WEIGHIN_MIN_N': 'ENUM_Q_ASTRA_MIN_N', 'ENUM_Q_WEIGHIN_RATIO': 'ENUM_Q_ASTRA_RATIO',
+                  'ENUM_Q_BOOKENDS_EP_CUT': 'ENUM_Q_EP_CUT', 'ENUM_Q_BOOKENDS_DUAL': 'ENUM_Q_ENDPOINT_DUAL',
+                  'ENUM_Q_TWINPAIR_ALIVE': 'ENUM_Q_A1B0_ALIVE',
+                  'ENUM_Q_LASTLOOK_FACTORED': 'ENUM_Q_LEAF_FACTORED',
+                  'ENUM_Q_LASTLOOK_EXACT': 'ENUM_Q_LF_EXACT'}
+
+
+def canonical_switch_env(env=None):
+    """A copy of env where each renamed switch set under its new name also appears under its old name."""
+    env = os.environ if env is None else env
+    out = dict(env)
+    for new, old in ENUM_Q_RENAMED.items():
+        if new in env:
+            out[old] = env[new]
+    return out
+
+
 def active_research_switches(env=None):
     """List of 'NAME=value' strings for every non-default research switch active in env."""
     env = os.environ if env is None else env
+    env = canonical_switch_env(env)
     out = []
     for k in RESEARCH_ENV:
         if k in RESEARCH_EXACT_ACTIVE:

@@ -4,7 +4,7 @@
 It answers the conditions in [A15_17_astra_review.md](A15_17_astra_review.md), item 15.*
 
 *Fable wrote both the derivation and the code, so a review by Fable is not independent.
-ASTRA reviewed the first version in `A15_951_astra_review.md` (PR #952): approve with conditions.*
+ASTRA reviewed the first version in `last-look_A15_951_astra_review.md` (PR #952): approve with conditions.*
 
 *The [fixed-factor section](#fixed-factor-mode) answers ASTRA's one coverage finding and is new since that review.
 ASTRA must review it before any proof use.*
