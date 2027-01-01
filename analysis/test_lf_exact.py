@@ -175,7 +175,7 @@ BUMP_NEW = ('  static int bump=-1; if(bump<0){ const char *e=getenv("LFX_TEST_BU
 # answers "not coprime" for every leaf. LFX_TEST_SM=bound: the bound test answers "above F0" for every
 # leaf the first test let through. LFX_TEST_SM=none: neither test rejects (the leaves to choose from).
 SM_OLD = ('          if(bad){\n'
-          '            if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)')
+          '            if(__builtin_expect(!lf_exact_on,0) || lf_exact_sm_confirm(0, E, ew_int)')
 SM_NEW = ('          { static int sm=-1; if(sm<0){ const char *e=getenv("LFX_TEST_SM"); sm = !e ? 0 : '
           '!strcmp(e,"bad") ? 1 : !strcmp(e,"bound") ? 2 : !strcmp(e,"none") ? 3 : 0; }\n'
           '            if(sm==1) bad = 1; else if(sm==2){ if(!bad) lbx = 1e300; } '
@@ -184,11 +184,11 @@ SM_NEW = ('          { static int sm=-1; if(sm<0){ const char *e=getenv("LFX_TES
 # (h) a third copy: step 4s with its two exits as they were before the exact check was routed in (the
 # three lines of main at e1713af9). With the switch off the file as it is must print what this copy prints.
 OLD4S_NEW = ('          if(bad){\n'
-             '            if(__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }\n'
+             '            if(__builtin_expect(!lf_exact_on,0) || lf_exact_sm_confirm(0, E, ew_int)){ sm_leaf_rej++; continue; }\n'
              '          } else {\n'
              '            lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));\n'
              '            if(lbx > cur_F0*(1.0 + 1e-7) &&\n'
-             '               (__builtin_expect(!lf_exact_on,1) || lf_exact_sm_confirm(1, E, ew_int))){ sm_leaf_rej++; continue; }\n'
+             '               (__builtin_expect(!lf_exact_on,0) || lf_exact_sm_confirm(1, E, ew_int))){ sm_leaf_rej++; continue; }\n'
              '          }\n')
 OLD4S_OLD = ('          if(bad){ sm_leaf_rej++; continue; }\n'
              '          lbx += (2.0*t)*exp((sm_remc - s_ex)/(2.0*t));\n'
