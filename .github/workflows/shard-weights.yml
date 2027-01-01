@@ -1,0 +1,83 @@
+name: shard-weights
+
+# Self-update for checks/shard_weights.json (checks/update_shard_weights.py).
+# It runs after `tests` finishes, as its own workflow, so it adds no waiting to `tests`.
+# It opens one small pull request per qualifying run when the weights actually moved,
+# and never touches checks/shard_weights_pinned.json. It never fails anything that matters:
+# the refresh job's own failure leaves the old weights in place.
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  refresh:
+    # Only full runs carry every suite's timing: a push to main, the nightly, or a manual
+    # run. A path-filtered pull request log would leave most weights stale, and a cancelled
+    # or failed run's timings are not medians worth keeping.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read          # read the finished run's log
+      contents: write        # push the refresh branch
+      pull-requests: write   # open the refresh pull request
+    steps:
+      # A workflow_run workflow runs the default branch's copy of this file and checks out
+      # the default branch, never the code of the run it reads timings from. Keep it that way:
+      # the log is data (suite labels and seconds), never code to execute.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refresh the weights from the finished run's log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 checks/update_shard_weights.py --repo "$REPO" --run-id "$RUN_ID"
+      - name: Did the weights move?
+        id: moved
+        run: |
+          if git diff --quiet -- checks/shard_weights.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "weights unchanged; no pull request"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- checks/shard_weights.json
+          fi
+      - name: Open the refresh pull request
+        if: steps.moved.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -eu
+          branch="ci/shard-weights-$RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add checks/shard_weights.json
+          git commit -m "CI: refresh analysis shard weights from run $RUN_ID"
+          git push origin "$branch"
+          {
+            echo "Automated refresh of \`checks/shard_weights.json\` from the timed suites in run $RUN_ID."
+            echo
+            echo "- Source run: $RUN_URL"
+            echo "- Method: \`checks/update_shard_weights.py\` (median seconds per suite, as \`run_parallel.py --update-weights\` computes them)."
+            echo "- Guard rails: one weight moves at most 2x per refresh, suites the log never mentions keep their weight, and \`checks/shard_weights_pinned.json\` wins exactly and is untouched."
+            echo "- Evidence for what this buys is in \`docs/TEST_AUDIT.md\` §4 (about 0.7–1.3 CI minutes per full run, from PR #817's shard sums; not a new measurement)."
+            echo
+            echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+          } > "$RUNNER_TEMP/pr-body.md"
+          gh pr create --base main --head "$branch" \
+            --title "CI: refresh analysis shard weights (run $RUN_ID)" \
+            --body-file "$RUNNER_TEMP/pr-body.md"
