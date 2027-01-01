@@ -1056,6 +1056,10 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2, name=None
     if mode:
         env['ENUM_Q_MODE'] = mode
     env['ENUM_Q_TRACE'] = str(trace_k)
+    # A whole-cell run must cover the whole cell: an inherited stop time or start position would give
+    # part of it (_run_enum_q sets both itself, per piece).
+    env.pop('ENUM_Q_RESUME', None)
+    env.pop('ENUM_Q_MAX_SEC', None)
     try:
         proc = _run_child([ENUM_Q, str(t), str(L), str(ceil.numerator),
                            str(ceil.denominator)], env, timeout, name)
@@ -1063,6 +1067,13 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2, name=None
         raise EnumTimeout(t, L, ceil, timeout) from e
     if proc.returncode != 0:
         raise EnumError(t, L, ceil, proc.returncode, proc.stderr.strip())
+    if re.search(r'^RESUME_CURSOR\b', proc.stderr, re.M):
+        # enum_q stopped early and exited 0: these lines are only part of the cell. Never cache or return them.
+        print(f'qcache_refused one_shot_resume_cursor t={t} L={L} ceiling={ceil} mode={mode}',
+              file=sys.stderr, flush=True)
+        raise EnumError(t, L, ceil, proc.returncode,
+                        'enum_q stopped early (RESUME_CURSOR); partial output not used: '
+                        + proc.stderr.strip()[-300:])
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     if use_cache:
         _atomic_write(qp, '\n'.join(lines) + ('\n' if lines else ''))
@@ -1593,7 +1604,8 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
              'dead_pisots': 0, 'valid_pisots': 0, 'pending_lll': 0,
              'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0,
                        'exact_checked': 0},
-             'elapsed': 0.0, 'complete': False, 'pending_atomic': []}
+             'elapsed': 0.0, 'complete': False, 'pending_atomic': [],
+             'qparts': {}, 'qcache_refused': 0}
     _save_split(state)
     return state
 
@@ -1693,6 +1705,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     tag = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:16]
     _atomic_write(os.path.join(pdir, tag + '.txt'),
                   '\n'.join(lines) + ('\n' if lines else ''))
+    _record_qpart(state, case, t, delta, L, tag, len(lines))
     surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
     _append_survivors(state, surv)
     for k in stats: state['stats'][k] += stats[k]
@@ -1707,7 +1720,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
-        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k, state=state)
     _save_split(state)
     return ('complete' if state['complete'] else 'subtask_done'), state
 
@@ -1904,6 +1917,7 @@ def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256, fanout=0):
     state['nodes_total'] += outcome['nodes']
     q_count = int(outcome.get('Q_count', 0))
     tag = outcome['tag']
+    _record_qpart(state, case, t, delta, L, tag, q_count)
     chunk_lines = max(1, int(chunk_lines or 256))
     new_chunks = []
     if q_count > 0:
@@ -1924,7 +1938,7 @@ def apply_enum_outcome(state, outcome, trace_k=2, chunk_lines=256, fanout=0):
     state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
-        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k, state=state)
     _save_split(state)
     if not new_chunks:
         clear_saved_check(case, t, delta, L, spec)
@@ -1951,7 +1965,7 @@ def apply_check_chunk_outcome(state, chunk, outcome, trace_k=2):
     still_has_tag = any(c.get('tag') == tag for c in pending)
     if not state['queue'] and not state['pending_atomic'] and not pending:
         state['complete'] = True
-        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k, state=state)
     _save_split(state)
     if not still_has_tag:
         _clear_saved_tag(case, t, delta, L, tag)
@@ -2025,6 +2039,7 @@ def apply_spec_outcome(state, outcome, trace_k=2, fanout=0):
     for k in outcome['stats']:
         state['stats'][k] += outcome['stats'][k]
     state['Q_count'] += outcome['Q_count']
+    _record_qpart(state, case, t, delta, L, _spec_tag(spec), outcome['Q_count'])
     merge_research_counters(state, outcome.get('research_counters'))
     state['nodes_total'] += outcome['nodes']
     if outcome['status'] == 'resumed':
@@ -2046,25 +2061,90 @@ def apply_spec_outcome(state, outcome, trace_k=2, fanout=0):
     state['subtasks_done'] += 1
     if not state['queue'] and not state['pending_atomic'] and not state.get('pending_checks'):
         state['complete'] = True
-        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k, state=state)
     _save_split(state)
     clear_saved_check(case, t, delta, L, spec)
     return ('complete' if state['complete'] else 'subtask_done'), state
 
-def _assemble_qcache(case, t, delta, L, trace_k=2):
-    """Concatenate subtask Q parts into the shared A1/B0 qcache."""
+def _qpart_lines(path):
+    with open(path) as f:
+        return [ln for ln in f.read().splitlines() if ln.strip()]
+
+
+def _record_qpart(state, case, t, delta, L, tag, n):
+    """Record in the split state that piece `tag` is merged with `n` Q lines: its part file name, line count
+    and sha256. _assemble_qcache publishes the shared qcache only if the parts on disk match these records.
+    A state saved before this record existed has no 'qparts' key and is left that way (no_manifest).
+    A part that is missing or not `n` lines long gets a record with no digest, which nothing matches."""
+    if 'qparts' not in state:
+        return
+    name = tag + '.txt'
+    digest = None
+    try:
+        lines = _qpart_lines(os.path.join(_parts_dir(case, t, delta, L), name))
+        if len(lines) == n:
+            digest = hashlib.sha256('\n'.join(lines).encode()).hexdigest()
+    except OSError:
+        pass
+    state['qparts'][name] = {'n': int(n), 'sha256': digest}
+
+
+def _assemble_qcache(case, t, delta, L, trace_k=2, state=None):
+    """Concatenate subtask Q parts into the shared A1/B0 qcache, if every part is there as recorded.
+
+    Every completed piece must have its part file with the recorded line count and digest, and there must be
+    no part that is not recorded. Otherwise nothing is published, a cache already at the path is removed (the
+    next B0 enumerates its own tree), and one `qcache_refused` line goes to stderr. A split state without
+    records (`state=None`, or saved before they existed) cannot be checked and is refused as no_manifest.
+    Returns the cache path, or None when nothing was published."""
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     pdir = _parts_dir(case, t, delta, L)
-    if not os.path.isdir(pdir):
-        return
-    lines = []
-    for fn in sorted(os.listdir(pdir)):
-        if fn.endswith('.txt'):
-            lines += [ln for ln in open(os.path.join(pdir, fn))
-                      .read().splitlines() if ln.strip()]
     cache_mode = 'A1B0' if (case, delta) == ('A', 1) else _enum_q_mode(case, delta)
-    _atomic_write(_qcache_path(t, L, ceil, mode=cache_mode, trace_k=trace_k),
-                  '\n'.join(lines) + ('\n' if lines else ''))
+    qp = _qcache_path(t, L, ceil, mode=cache_mode, trace_k=trace_k)
+    manifest = state.get('qparts') if state is not None else None
+    lines, problem = [], None
+    if not isinstance(manifest, dict):
+        problem = 'no_manifest'
+    elif not os.path.isdir(pdir) and not manifest:
+        return None                     # nothing was ever merged: nothing to publish
+    else:
+        present = sorted(fn for fn in (os.listdir(pdir) if os.path.isdir(pdir) else []) if fn.endswith('.txt'))
+        for fn in sorted(set(present) | set(manifest)):
+            rec = manifest.get(fn)
+            if rec is None:
+                problem = f'extra_part:{fn}'
+            elif fn not in present:
+                problem = f'missing_part:{fn}'
+            else:
+                try:
+                    part = _qpart_lines(os.path.join(pdir, fn))
+                except (OSError, UnicodeError):
+                    problem = f'unreadable_part:{fn}'
+                else:
+                    if rec.get('sha256') is None:
+                        problem = f'unrecorded_digest:{fn}'
+                    elif len(part) != rec.get('n'):
+                        problem = f'count_mismatch:{fn}'
+                    elif hashlib.sha256('\n'.join(part).encode()).hexdigest() != rec['sha256']:
+                        problem = f'digest_mismatch:{fn}'
+                    else:
+                        lines += part
+            if problem:
+                break
+    if problem:
+        try:
+            os.remove(qp)
+        except OSError:
+            pass
+        if state is not None:
+            state['qcache_refused'] = state.get('qcache_refused', 0) + 1
+            state['qcache_refused_reason'] = problem
+        print(f'qcache_refused {case}{t} d{delta} L{L} reason={problem} '
+              f'parts={len(manifest) if isinstance(manifest, dict) else "?"}',
+              file=sys.stderr, flush=True)
+        return None
+    _atomic_write(qp, '\n'.join(lines) + ('\n' if lines else ''))
+    return qp
 
 def split_result(state, trace_k=2):
     """Result row in the legacy run_case format + split diagnostics.
