@@ -64,7 +64,7 @@ def test_pill_sits_in_heatmap_header():
     with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         page = f.read()
     head = page[page.index('<div class="heat-head">'):]
-    head = head[:head.index('Exclusion explorer')]
+    head = head[:head.index('<aside class="jobs-panel')]
     assert page.count('id="ddbCap"') == 1
     assert 'id="ddbCap"' in head
     print('[ok] ddb pill: placed in heatmap header')

@@ -109,8 +109,10 @@
   .heat-card{position:relative}
   .heat-titles{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .heat-head h2{letter-spacing:.08em}
-  .jobs-btn{font:inherit;font-size:12px;font-weight:700;color:#67e8f9;background:rgba(14,116,144,.18);border:1px solid #155e75;border-radius:999px;padding:4px 11px;cursor:pointer;white-space:nowrap}
-  .jobs-btn:hover,.jobs-btn[aria-expanded="true"]{border-color:#22d3ee;background:rgba(14,116,144,.32)}
+  .jobs-btn{font:inherit;font-size:12px;font-weight:700;color:#c4d2ee;background:#16223d;border:1px solid #334155;border-radius:999px;padding:4px 12px;cursor:pointer;white-space:nowrap;margin-left:auto}
+  .jobs-btn:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#64748b;margin-right:7px;vertical-align:1px}
+  .jobs-btn:hover,.jobs-btn[aria-expanded="true"]{border-color:#64748b;background:#1b2947}
+  .heat-head>.jobs-btn+.ddb-cap{margin-left:6px}
   .jobs-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .jobs-panel{position:absolute;top:58px;left:18px;z-index:40;width:min(470px,calc(100% - 36px));max-height:min(640px,calc(100vh - 110px));overflow:auto;background:rgba(10,17,34,.98);border:1px solid rgba(45,212,191,.45);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.6);padding:13px 14px;color:var(--muted);font-size:.72rem}
   .jobs-panel h3{font-size:.92rem;color:var(--text);margin:0}
@@ -137,7 +139,7 @@
   .rj-ans p{margin:0;font-size:.8rem;color:var(--text)}
   .jobs-empty{border:1px dashed #334155;border-radius:10px;padding:9px;color:#94a3b8}
   .rj-foot{border-top:1px solid #22314d;padding-top:8px;margin-top:9px;font-size:.66rem;color:#7f90b5}
-  @media(max-width:640px){.jobs-panel{top:92px;left:12px;width:calc(100% - 24px)}.jobs-row>summary{grid-template-columns:52px minmax(0,1fr)}.rj-ans{margin-left:61px}}
+  @media(max-width:640px){.heat-titles{margin-right:auto}.heat-head>.ddb-cap{order:2;margin-left:0}.jobs-btn{order:3;flex-basis:100%;width:100%;height:34px;margin-left:0}.jobs-panel{top:132px;left:12px;width:calc(100% - 24px)}.jobs-row>summary{grid-template-columns:52px minmax(0,1fr)}.rj-ans{margin-left:61px}}
   .feed-pills .pill.billed { color: var(--muted); border-color: var(--border); }
   .feed-pills .pill.billed.live { color: var(--green); border-color: var(--green); }
   .feed-pills .pill.billed.stale { color: var(--amber); border-color: var(--amber); }
@@ -393,7 +395,8 @@
   .tab-btn.active { background: #1e3a5f; color: var(--text); }
   a.tab-btn { display: inline-block; text-decoration: none; }
   a.tab-btn:hover { color: var(--text); }
-  a.tab-btn.icon-tab { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; white-space: nowrap; }
+  a.tab-btn.icon-tab { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 23px; padding: 0; white-space: nowrap; }
+  a.tab-btn.icon-tab.excl { color: #fda4af; background: rgba(225,29,72,.13); box-shadow: inset 0 0 0 1px rgba(251,113,133,.45); font-weight: 800; }
   .icon-tab svg { display: block; }
   .icon-tab .ext { font-size: 0.62rem; opacity: 0.7; }
   .icon-tab.toll { font-size: 0.86rem; line-height: 1; }
@@ -439,7 +442,6 @@
   .heat-card{background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 40%) #111830;border:1px solid #1f2b4d;border-radius:14px;padding:18px;margin-bottom:12px}
   .heat-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 16px;margin-bottom:14px}
   .heat-head h2{font-size:15px;font-weight:650}
-  .heat-hint{font-family:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:#5f6f94}
   .heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;font-size:11.5px;color:#8d9cbd;margin-bottom:9px}
   .heat-legend .li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .heat-legend .sw{width:12px;height:12px;border-radius:3px;display:inline-block;text-align:center;font-size:9px;font-weight:700;line-height:12px;flex:none}
@@ -468,18 +470,19 @@
   .hquad[data-rc]{outline:2px solid #e879f9;outline-offset:-2px}.heat-card.rc-off .hquad[data-rc]{outline:none}
   .heat-head{align-items:flex-start;flex-wrap:nowrap}
   .heat-titles{min-width:0}
-  .heat-head > a.heat-hint{flex:none;font-family:inherit;font-size:12px;color:#8d9cbd;text-decoration:none;white-space:nowrap;background:#16223d;border:1px solid #2a3a66;border-radius:999px;padding:4px 12px}
   .heat-head > .ddb-cap{margin-left:auto;align-self:center;flex:none}
   .heat-head > .ddb-cap + .ddb-cap{margin-left:6px}
-  .heat-head > a.heat-hint:hover{color:#e7edf9;border-color:#38bdf8}
-  .heat-head > a.heat-hint:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
   .heat-legend{border-top:1px solid #1f2b4d;padding-top:9px;margin-bottom:10px;row-gap:6px}
   .heat-legend .leg-group{flex:1 1 100%;display:grid;grid-template-columns:78px 1fr;gap:4px 10px;align-items:center}
   .heat-legend .leg-k{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:#5f6f94}
   .heat-legend .leg-items{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
   .heat-legend .li small{font-size:inherit;color:#5f6f94;margin-right:-5px}
   .heat-legend .li.off{opacity:.4}
-  .heat-legend .leg-more{display:contents}.heat-legend .sw.node{width:14px;height:14px;line-height:14px}
+  .heat-legend .leg-more{display:contents}
+  .heat-legend .leg-run{justify-content:space-between;width:100%}
+  .heat-legend .leg-cluster{display:inline-flex;align-items:center;gap:10px}
+  .heat-legend .leg-div{width:1px;height:18px;background:#2a3a66;flex:none}
+  @media(max-width:640px){.heat-legend .leg-run{justify-content:flex-start}}.heat-legend .sw.node{width:14px;height:14px;line-height:14px}
   .sw.failed{background:#dc2626;box-shadow:inset 0 0 0 1px #fca5a5}
   .heat-legend.heat-options{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;border-top:1px solid #1f2b4d;padding-top:8px;margin:10px 0 0}
   .heat-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 16px;border-top:1px solid #1f2b4d;padding-top:8px;margin-top:10px}
@@ -502,7 +505,7 @@
   @media(max-width:640px){.action-slots.many{grid-template-columns:repeat(var(--cols,4),10px);width:auto;min-width:0;max-width:none}}
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
-  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
+  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}#heatEventKey .ev:last-child{flex-basis:100%;text-align:right;color:#64748b}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
   .cell-detail{display:flow-root;background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
   @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}}
@@ -593,9 +596,10 @@
     <div class="top-row">
       <a id="tourBtn" class="tour-btn" href="intro.html" title="A short visual tutorial: what the search is, why it is so expensive, and what has cut it down">▶ Tutorial</a>
       <div class="view-tabs">
-        <a class="tab-btn icon-tab" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span class="ext">↗</span></a>
+        <a class="tab-btn icon-tab" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
         <a id="tollBtn" class="tab-btn icon-tab toll" href="tollbooth.html" target="_blank" rel="noopener" title="tollbooth: how long CI takes, and which limits it hit" aria-label="tollbooth: CI times" aria-haspopup="dialog" aria-expanded="false">🚧</a>
         <a class="tab-btn icon-tab" href="sampler.html" title="Cutboard: cut inventory, sampled cell cost, tree width by depth" aria-label="Cutboard">✂️</a>
+        <a class="tab-btn icon-tab excl" href="exclusion_library.html" title="Exclusion explorer: every exclusion, work in progress and tree cut" aria-label="Exclusion explorer">⊘</a>
       </div>
       <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
@@ -642,11 +646,10 @@
     <div class="heat-head">
       <div class="heat-titles">
         <h2 title="Certified caps: excluded cells need no enumeration. t = half-degree · d = 2t+3 · caps_mode=certified. Each cell = 4 quadrants: Aδ0 · Aδ1 / Bδ0 · Bδ1 (case A/B × delta 0/1)">THE GRID</h2>
-        <button type="button" class="jobs-btn" id="jobsBtn" aria-expanded="false" aria-controls="jobsPanel" title="Queued, running and recent jobs">Jobs · — queued</button>
       </div>
+      <button type="button" class="jobs-btn" id="jobsBtn" aria-expanded="false" aria-controls="jobsPanel" title="Queued, running and recent jobs">Jobs · — queued</button>
       <span id="ddbCap" class="ddb-cap ddb-free" role="group"><span class="ddb-wash"></span><button type="button" id="ddbCapDown" class="ddb-arrow" disabled>↓</button><span id="ddbCapText" class="ddb-text"></span><button type="button" id="ddbCapUp" class="ddb-arrow" disabled>↑</button></span>
       <span id="ddbCap2" class="ddb-cap ddb-free" role="group"><span class="ddb-wash"></span><button type="button" id="ddbCap2Down" class="ddb-arrow" disabled>↓</button><span id="ddbCap2Text" class="ddb-text"></span><button type="button" id="ddbCap2Up" class="ddb-arrow" disabled>↑</button></span>
-      <a class="heat-hint" href="exclusion_library.html" title="Open the exclusion explorer: every exclusion, work in progress and tree cut">Exclusion explorer ↗</a>
     </div>
     <aside class="jobs-panel hidden" id="jobsPanel" aria-label="Job queue timeline"><div id="jobsPanelBody"></div></aside>
     <div class="heat-legend">
@@ -666,17 +669,16 @@
       </div>
       <div class="leg-group" role="group" aria-label="Running on">
         <span class="leg-k" title="Cells a node is working on right now; dimmed while the node is not">Running on</span>
-        <div class="leg-items">
-          <span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span>
-          <span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span><small>AWS-</small>E1</span>
+        <div class="leg-items leg-run">
+          <span class="leg-cluster"><span class="li" title="Active: running on GCP now"><span class="sw gcp"></span>GCP</span></span><span class="leg-div"></span>
+          <span class="leg-cluster"><span class="li" title="Active: running on AWS-E1 now"><span class="sw aws1"></span><small>AWS-</small>E1</span>
           <span class="li" title="Active: running on AWS-E2 now"><span class="sw aws2"></span><small>AWS-</small>E2</span>
-          <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span><small>AWS-</small>W2</span>
-          <span id="heatLegLocal" class="li off" title="Active: running on the local PC now (dimmed while it is not)"><span class="sw local"></span>LOCAL</span>
-          <span id="heatLegOraE5" class="li off" title="Active: running on the Oracle E5 node now (dimmed while it is not)"><span class="sw ora"></span>O-E5</span>
+          <span class="li" title="Active: running on AWS-W2 now"><span class="sw aws3"></span><small>AWS-</small>W2</span></span><span class="leg-div"></span>
+          <span class="leg-cluster"><span id="heatLegOraE5" class="li off" title="Active: running on the Oracle E5 node now (dimmed while it is not)"><span class="sw ora"></span>O-E5</span>
           <span id="heatLegOraE3" class="li off" title="Active: running on the Oracle E3 node now (dimmed while it is not)"><span class="sw ora3"></span>O-E3</span>
-          <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span>
-          <span id="heatLegOraE512" class="li off" title="Active: running on the 12-OCPU Oracle E5 node now (dimmed while it is not)"><span class="sw orae512"></span>O-E5-12</span>
-          <span id="heatLegFlex" class="leg-more"></span>
+          <span id="heatLegOraS3" class="li off" title="Active: running on the Oracle Standard3 node now (dimmed while it is not)"><span class="sw oras3"></span>O-S3</span></span><span class="leg-div"></span>
+          <span class="leg-cluster"><span id="heatLegFlex" class="leg-more"></span></span><span class="leg-div"></span>
+          <span class="leg-cluster"><span id="heatLegLocal" class="li off" title="Active: running on the local PC now (dimmed while it is not)"><span class="sw local"></span>LOCAL</span></span>
         </div>
       </div>
     </div>
@@ -1415,7 +1417,7 @@ function jobRow(j, rail, mode, now) {
       : '<p>Nobody wrote down what this run is for.</p>') + '</div></details>';
 }
 function jobsTimelineState(doc, now = Date.now()) {
-  if (!doc || !Array.isArray(doc.jobs)) return { button: 'Jobs · — queued', queued: 0, running: 0,
+  if (!doc || !Array.isArray(doc.jobs)) return { button: 'Jobs · — queued', buttonPhone: 'Jobs · — queued · — running · — done', queued: 0, running: 0,
     html: '<h3>Queue timeline</h3><div class="jobs-sub">Next first, then history</div>' +
       '<div class="jobs-sec">Next</div><div class="jobs-empty">Job feed unavailable.</div>' };
   const valid = doc.jobs.filter(j => j && TEST_RUN_ID_RE.test(j.id || ''));
@@ -1437,7 +1439,7 @@ function jobsTimelineState(doc, now = Date.now()) {
     running.slice(0, OPEN_JOBS_SHOWN).map(j => jobRow(j, `P${+j.priority || 0}`, 'running', now)).join('') : '';
   const hist = recent.length ? recent.slice(0, RECENT_JOBS_SHOWN).map(j => jobRow(j, j.state, 'recent', now)).join('')
     : '<div class="jobs-empty">No ended jobs in the feed.</div>';
-  return { button: `Jobs · ${queued.length} queued`, queued: queued.length, running: running.length,
+  return { button: `Jobs · ${queued.length} queued`, buttonPhone: `Jobs · ${queued.length} queued · ${running.length} running · ${done} done`, queued: queued.length, running: running.length,
     html: `<h3>Queue timeline</h3><div class="jobs-sub">Next first, then history${feedAge ? ` · feed ${feedAge} old` : ''}${stale ? ' · STALE' : ''}</div>` +
       `<div class="jobs-sec">Next${queued.length ? ` · ${queued.length}` : ''}</div>${next}${run}` +
       `<div class="jobs-sec">Recent</div>${hist}` +
@@ -1447,7 +1449,7 @@ function renderJobsTimeline() {
   const btn = $('jobsBtn'), panel = $('jobsPanel'), body = $('jobsPanelBody');
   if (!btn || !panel || !body) return;
   const st = jobsTimelineState(jobsStatus);
-  btn.textContent = st.button;
+  btn.textContent = innerWidth <= 640 ? st.buttonPhone : st.button;
   btn.title = `Queued, running and recent jobs (${st.running} running)`;
   btn.setAttribute('aria-expanded', String(jobsPanelOpen));
   panel.classList.toggle('hidden', !jobsPanelOpen);
@@ -1459,6 +1461,7 @@ document.addEventListener('click', e => {
   if (jobsPanelOpen && !(e.target && e.target.closest && e.target.closest('#jobsPanel,#jobsBtn'))) setJobsPanelOpen(false);
 });
 document.addEventListener('keydown', e => { if (jobsPanelOpen && e.key === 'Escape') setJobsPanelOpen(false); });
+addEventListener('resize', renderJobsTimeline);
 const DDB_DB_SVG = '<svg class="ddb-ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2.2"/><path d="M2.5 3.5v9c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-9"/><path d="M2.5 8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/></svg>';
 // The pool's tables, one pill each (docs/PIECE_QUEUE.md, "The table pool"). A node names its table in `ddb.table`
 // only when it is not the default one; the idle watchdog writes one status file per table.
@@ -2670,7 +2673,7 @@ const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
   'ORA-E5-12': { cls: 'active-ora-e5-12', color: '#fecdd3' } };
-const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3'], ['heatLegOraE512', 'ORA-E5-12']];
+const ORA_LEGEND = [['heatLegOraE5', 'ORA-E5'], ['heatLegOraE3', 'ORA-E3'], ['heatLegOraS3', 'ORA-S3']];
 const HEAT_CLUSTER = { 'GCP':{name:'GCP',cls:'active-gcp',color:'#38bdf8'},
   'AWS-E1':{name:'AWS-E1',cls:'active-aws1',color:'#fbbf24'},
   'AWS-E2':{name:'AWS-E2',cls:'active-aws2',color:'#f5a623'},
