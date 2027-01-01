@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T10:39:16Z",
+ "generated_at": "2027-01-01T10:43:13Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,50 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/proven-margins-elbowroom",
-   "conclusion": "success",
-   "created": "2027-01-01T09:20:17Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53118524932,
-   "jobs": 19,
-   "longest_job": 97.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 1013,
-   "slowest_checkout": 11.0,
-   "start_spread": 118.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_replay_job.py",
-     68.9,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [3/3]",
-     62.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     60.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 58.5,
-    "changes": 3.0,
-    "checks": 4.6,
-    "cluster": 24.5,
-    "enum": 1.9,
-    "fleet": 11.5,
-    "gap": 14.0,
-    "turnstile": 5.0,
-    "wait": 2.0
-   },
-   "wall": 126.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1318,6 +1274,66 @@
     "wait": 1.0
    },
    "wall": 125.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/proven-margins-backbone",
+   "conclusion": "success",
+   "created": "2027-01-01T10:40:38Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53126969858,
+   "jobs": 21,
+   "longest_job": 99.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 1012,
+   "slowest_checkout": 6.0,
+   "start_spread": 129.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     78.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     68.2,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [1/3]",
+     63.9,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     63.9,
+     60.0
+    ],
+    [
+     "analysis/test_a14_backbone_margins.py",
+     63.4,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_replay_job.py",
+     62.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 62.7,
+    "changes": 5.0,
+    "checks": 4.7,
+    "cluster": 14.7,
+    "enum": 3.5,
+    "fleet": 6.7,
+    "gap": 10.0,
+    "rust": 21.7,
+    "turnstile": 5.0,
+    "wait": 3.0
+   },
+   "wall": 138.0,
    "warn_sec": 200.0
   }
  ],
