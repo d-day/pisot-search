@@ -32,4 +32,14 @@ Any literal `1` enables all four checks, both shared flags and the direct guard.
 This closes the routing issue under the original arithmetic premises.\
 The moment algorithm itself remains unproved. The fallback establishes case exclusion by another argument.
 
+## High 2 · Closed for endpoint-first
+
+The endpoint-first window is unreachable under the set.\
+At 4604–4605, a ready window increments `lat_exact_ep_refuse` and skips the entire alternative. An unready window enters neither arm.
+
+The casts (4621–4622), signed difference (4628), parity loop and both exits (4627, 4647) are all inside that alternative.\
+The earlier coefficient preparation still runs. The separate `lat_prune` calls (4757, 4817) still require `lat_confirm` (3467, 3486).
+
+This is a bypass. Re-enabling the window would require finite bounds on both conversions, safe width arithmetic and a proof including the parity penalty.
+
 <!-- next -->
