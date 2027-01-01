@@ -8,7 +8,14 @@ worker writes an `origin` into every row it finishes:
 
     {"v": 1, "mode": "proof" | "test", "run": "<test run id, empty for proof>",
      "git_sha": "<commit the worker ran>", "table": "<DynamoDB table, empty without the
-     piece queue>", "region": "...", "namespace": "<its records' namespace in that table>"}
+     piece queue>", "region": "...", "namespace": "<its records' namespace in that table>",
+     "enum_q_version": <q_search.ENUM_Q_VERSION the worker ran>,
+     "caps_version": "<worker.py caps_version: hash of the caps and exclusions in force>"}
+
+`enum_q_version` and `caps_version` say which cuts and which L caps produced the row, so a row
+can be checked for rows of one t that were searched under different code.  Workers older than
+these two fields leave them out; nothing requires them yet (docs/t14-readiness/
+certification-problems.md, part 2, would).
 
 `origin` is an extra field: nothing that reads rows looks at it, and the digests that bind a row
 to its done record (piece_worker.result_binding) leave it out.
@@ -35,11 +42,18 @@ APPROVED = os.path.join('checks', 'approved_test_origins.json')
 EXCEPTIONS = os.path.join('checks', 'origin_exceptions.json')
 
 
-def build(test_run='', git_sha='', *, table='', region='', namespace=''):
-    """The origin of the rows one worker run writes."""
-    return {'v': VERSION, 'mode': 'test' if test_run else 'proof', 'run': test_run or '',
-            'git_sha': git_sha or '', 'table': table or '', 'region': region or '',
-            'namespace': namespace or ''}
+def build(test_run='', git_sha='', *, table='', region='', namespace='',
+          enum_q_version=None, caps_version=None):
+    """The origin of the rows one worker run writes.  `enum_q_version` and `caps_version` are
+    recorded only when given, so a caller that passes neither gets the origin it got before."""
+    o = {'v': VERSION, 'mode': 'test' if test_run else 'proof', 'run': test_run or '',
+         'git_sha': git_sha or '', 'table': table or '', 'region': region or '',
+         'namespace': namespace or ''}
+    if enum_q_version is not None:
+        o['enum_q_version'] = enum_q_version
+    if caps_version is not None:
+        o['caps_version'] = caps_version
+    return o
 
 
 def stamp(row, origin):
@@ -65,6 +79,12 @@ def problems(row, approved=()):
     for k in TEXT_FIELDS:
         if not isinstance(o.get(k, ''), str):
             out.append(f'origin {k} is not text')
+    ev = o.get('enum_q_version')
+    if 'enum_q_version' in o and (isinstance(ev, bool) or not isinstance(ev, int) or ev < 1):
+        out.append(f'origin enum_q_version {ev!r} is not a whole number of at least 1')
+    cv = o.get('caps_version')
+    if 'caps_version' in o and (not isinstance(cv, str) or not cv):
+        out.append(f'origin caps_version {cv!r} is not non-empty text')
     mode = o.get('mode')
     run = o.get('run') if isinstance(o.get('run', ''), str) else ''
     if mode not in MODES:

@@ -54,6 +54,22 @@ cat > "$TMP/bin/nproc" <<'EOF'
 echo 2
 EOF
 printf '#!/bin/sh\necho "sudo $*" >> "$STUB_ARGS_LOG.runs"\n' > "$TMP/bin/sudo"   # never the real one
+cat > "$TMP/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+# Shortened sleeps (flag 4): run.sh's dead waits dominated this test (traced 42 s of
+# ~64 s: the 5 s before `sudo poweroff` in power_off_after_grace, the 1 s restore and
+# stray-guard retries). Record every call in $STUB_ARGS_LOG.sleep, then sleep a token
+# 0.05 s for requests of 1-5 s. Sub-second polls (wait_up/wait_push here) and long
+# sleeps (the 60 s hold loop) keep their real duration. The loops shortened here are
+# bounded by a counter (grace steps, stray `waited`), by a stub sequence (restore
+# retries), or by a deadline checked in run.sh itself, so they still iterate the same
+# number of times and every assertion sees the same calls.
+echo "sleep $*" >> "$STUB_ARGS_LOG.sleep"
+case "$1" in
+  ''|*[!0-9]*) exec /bin/sleep "$@" ;;
+  *) if [ "$1" -ge 1 ] && [ "$1" -le 5 ]; then exec /bin/sleep 0.05; else exec /bin/sleep "$@"; fi ;;
+esac
+EOF
 chmod +x "$TMP/bin/"*
 export PATH="$TMP/bin:$PATH"
 export PISOT_NODE_NAME=test PISOT_SRC="$TMP/src" PISOT_DATA="$TMP/data"
@@ -75,8 +91,8 @@ post_node() { rm -f "$RUNS"; run_node PISOT_NTFY_TOPIC=on PISOT_STARTUP_BENCH=0 
 starts() { grep -c "^$1 " "$RUNS" 2>/dev/null || true; }
 fresh() { rm -rf "$TMP/data/post_passed" "$TMP/data/speculative/"post-*; }
 
-# The sections run in three parts so CI can put them in different jobs (each part takes a few
-# seconds of `sleep` in the grace and self-test cases): `bash test_run.sh 1` runs sections 1 to 3h,
+# The sections run in three parts so CI can put them in different jobs (the dead `sleep`s in
+# run.sh are shortened by the sleep stub above): `bash test_run.sh 1` runs sections 1 to 3h,
 # `2` runs sections 4 to 6, `3` runs sections 7 to 13, and no argument (or `all`) runs all of them,
 # in this order, as before. Nothing is left out: a part is only a function wrapped around its sections.
 

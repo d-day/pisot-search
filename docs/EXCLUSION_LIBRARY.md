@@ -211,7 +211,7 @@ The cuts that act on part of the map can also be shown on the big map: the explo
 |---|---|---|---|---|---|
 | 1 | 2026-12-19 | elbowroom: Energy-LP, Toeplitz and tail-penalty bounds | `Reviewed by the author's own model` | yes | every square |
 | 2 | 2026-12-19 | last-look: Leaf test with a discriminant | `Gap found` | yes | every square |
-| 3 | 2026-12-19 | weighin: ASTRA mass-moment prefix prune | `Reviewed, no gap found` | yes | `L` ≥ 7 |
+| 3 | 2026-12-19 | weigh-in: ASTRA mass-moment prefix prune | `Reviewed, no gap found` | yes | `L` ≥ 7 |
 | 4 | 2026-12-20 | bookends: ASTRA endpoint-first cut and parity rule | `Reviewed, no gap found` | yes | case `B1` |
 | 5 | 2026-12-20 | bookends: ASTRA endpoint-dual cut | `Reviewed, no gap found` | yes | case `B1` |
 | 6 | 2026-12-20 | bookends: MUSE Φ₃ forced `Q(1) = 0` | `Gap found` | yes | case `B1` |

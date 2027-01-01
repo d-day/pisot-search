@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +55,21 @@ class Reference(unittest.TestCase):
         self.assertEqual(ev.pick(slow), [])
         nothing_to_compare = {a: row(a, elapsed=9000), b: dict(row(b, nodes=0, elapsed=1), qcache_hit=True)}
         self.assertEqual(ev.pick(nothing_to_compare), [])
+
+    def test_ledger_rows_are_read_once_per_root(self):
+        # ledger_rows reads the main ledger plus every archived gzip cell; report paths ask
+        # several times in one process, so the result is cached per root (and callers treat
+        # it as read-only). A second call for the same root must not re-read the files.
+        root = tempfile.mkdtemp()
+        pipe = os.path.join(root, 'muse-resume', 'pipeline')
+        os.makedirs(pipe)
+        with open(os.path.join(pipe, 'q_search_results.jsonl'), 'w') as f:
+            f.write(json.dumps(row(('B', 13, 1, 5))) + '\n')
+        first = ev.ledger_rows(root)
+        self.assertEqual(list(first), [('B', 13, 1, 5)])
+        with open(os.path.join(pipe, 'q_search_results.jsonl'), 'w') as f:
+            f.write(json.dumps(row(('B', 13, 1, 6))) + '\n')
+        self.assertIs(ev.ledger_rows(root), first)
 
     def test_the_committed_reference_set_is_what_the_ledger_gives(self):
         committed = ev.load_reference()

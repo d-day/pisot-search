@@ -15,11 +15,10 @@
  },
  "t14_verdict": {
   "ready": false,
-  "headline": "t=14 not ready to run whole",
-  "ready_cells": "L=2-4 ready; L>=9 excluded/capped",
-  "waiting": "L=5-6 prefix thinning; L=7-8 certs unreviewed",
+  "headline": "t=14 Cellblock active; L=5-6 remain",
+  "ready_cells": "L=2-4 ready; L=7-8 Cellblock-closed (A1 L=8 remains); L>=9 excluded/capped",
+  "waiting": "L=5-6 prefix thinning",
   "blockers": [
-   "root-coord certs review + wire caps",
    "prefix exclusion in enum path",
    "AWALK extend-or-kill decision"
   ]
@@ -27,6 +26,7 @@
  "boxes": [
   {
    "name": "Cube-pair",
+   "codename": "cube-pair",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -41,6 +41,7 @@
   },
   {
    "name": "Double tail penalty",
+   "codename": "elbowroom",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -56,6 +57,7 @@
   },
   {
    "name": "Endpoint-dual",
+   "codename": "bookends",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -70,6 +72,7 @@
   },
   {
    "name": "Endpoint-first",
+   "codename": "bookends",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -82,6 +85,7 @@
   },
   {
    "name": "Phi3 forced Q(1)=0",
+   "codename": "bookends",
    "status": "active",
    "owner": "Drew",
    "rows": [
@@ -94,6 +98,7 @@
   },
   {
    "name": "Mass-moment prune",
+   "codename": "weigh-in",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -106,6 +111,7 @@
   },
   {
    "name": "Integer-lattice tail",
+   "codename": "elbowroom",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -118,6 +124,7 @@
   },
   {
    "name": "Energy-LP + Toeplitz",
+   "codename": "elbowroom",
    "status": "active",
    "owner": "Fable",
    "rows": [
@@ -131,6 +138,7 @@
   },
   {
    "name": "Base derivative chain",
+   "codename": "backbone",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -143,6 +151,7 @@
   },
   {
    "name": "Leaf tests",
+   "codename": "last-look",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -155,6 +164,7 @@
   },
   {
    "name": "Mod-2 parity par_B0",
+   "codename": "bookends",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -167,6 +177,7 @@
   },
   {
    "name": "Shared A1B0 tree",
+   "codename": "twin-pair",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -179,6 +190,7 @@
   },
   {
    "name": "ASTRA branch caps",
+   "codename": "no-fly-zone",
    "status": "active",
    "owner": "nobody",
    "rows": [
@@ -191,6 +203,7 @@
   },
   {
    "name": "Root-bound caps",
+   "codename": "no-fly-zone",
    "status": "waiting-astra",
    "owner": "Astra",
    "rows": [
@@ -203,15 +216,16 @@
    "proposer": "Fable"
   },
   {
-   "name": "Root-coord certs",
-   "status": "waiting-verify",
-   "owner": "Drew",
+   "name": "Cellblock certs",
+   "codename": "cellblock-warden",
+   "status": "active",
+   "owner": "nobody",
    "rows": [
     "closes t14 L7-8",
-    "1,296 claims, 12.2M certs",
-    "replay pending"
+    "reviewed, in proof #920",
+    "3.62e12 nodes remain"
    ],
-   "note": "unreviewed; wire caps?",
+   "note": "was 8.74e12 pre-Cellblock",
    "cells": "t=14 L=7-8",
    "proposer": "Astra"
   },
@@ -321,6 +335,7 @@
   },
   {
    "name": "bb_walk C loop",
+   "codename": "shrinkwrap",
    "status": "merged-off",
    "owner": "Drew",
    "rows": [
@@ -2202,7 +2217,7 @@
   {
    "t": 14,
    "L": 7,
-   "state": "waiting-verify",
+   "state": "excluded",
    "provenance": "sampled-fleet",
    "sampled_log10": 12.43,
    "sampled_rel_se": 0.071,
@@ -2233,7 +2248,7 @@
   {
    "t": 14,
    "L": 8,
-   "state": "waiting-verify",
+   "state": "measured",
    "provenance": "sampled-fleet",
    "sampled_log10": 12.56,
    "sampled_rel_se": 0.05,
@@ -3155,11 +3170,11 @@
   {
    "t": 14,
    "baseline_log10": 13.19,
-   "current_log10": 12.94,
-   "verified_log10": 12.94,
+   "current_log10": 12.56,
+   "verified_log10": 12.56,
    "proposed_log10": 13.0,
    "provenance": "sampled-fleet L2-8",
-   "verdict": "not ready: L5-8 waiting",
+   "verdict": "Cellblock active; L5-6 remain",
    "paths": 1974000,
    "rel_se": 0.039
   },

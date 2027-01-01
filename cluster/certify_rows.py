@@ -15,6 +15,10 @@ astra_walk, only written with the fast Astra walk: docs/ASTRA_WALK_FAST.md) is u
 other records say EMPTY. So is an EMPTY whose astra_walk is not that of a valid proof run
 (muse-resume/pipeline/evidence.py has both rules). A recheck record for a cell of the row whose
 survivor the ledger does not list blocks the row too: one of the two is wrong.
+From t = 14 on (STAMPED_FROM_T), every record of a universe cell must also carry the origin stamps
+enum_q_version and caps_version (muse-resume/pipeline/row_origin.py), and all records of the row must
+agree on both, so a row never mixes cells searched under different cuts or caps (issue #942).
+Rows t <= 13 predate the stamps and are not checked for them.
 
 The universe is the one the workers and dashboard use (watch_status
 ._expected_keys): d <= 37, 2 <= L <= 60, positive ceiling, L at most the
@@ -48,6 +52,7 @@ RECERT = os.path.join(REPO, 'certificates', 'recert_results.jsonl')
 OUT = os.path.join(REPO, 'docs', 'certified_rows.json')
 T_RANGE = range(2, 18)
 UNRESOLVED = evidence.HELD_METHOD    # pisot_solver.ASTRA_UNRESOLVED
+STAMPED_FROM_T = 14                  # rows from here on must carry one enum_q_version and caps_version
 
 SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
          '(claimed L-cap table + ASTRA exclusions + root-bound exclusions at '
@@ -61,7 +66,18 @@ SCOPE = ('trace -2, units (|c0| = 1), d <= 37, caps_mode=certified '
          'issue #349); row t = 13 is certified as the rule below reads, with '
          'that exception.')
 RULE = ('every universe cell has a ledger record; duplicate records agree; '
-        'every survivor EMPTY inline or by recheck evidence; no FOUND in the row')
+        'every survivor EMPTY inline or by recheck evidence; no FOUND in the row; '
+        'from t = 14, every record carries the same origin enum_q_version and caps_version')
+
+
+def origin_stamp(r):
+    """(enum_q_version, caps_version) from a record's origin, or None if either is missing or
+    not of the type row_origin.build writes (a whole number and a text)."""
+    o = r.get('origin')
+    if not isinstance(o, dict):
+        return None
+    v, c = o.get('enum_q_version'), o.get('caps_version')
+    return (v, c) if type(v) is int and isinstance(c, str) and c else None
 
 
 def capped(case, t, delta, L):
@@ -145,6 +161,8 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
         want_digest = bool(expected) and not missing
         conflicts, undecided, found = [], 0, 0
         undecided_cells = {}
+        check_stamps = t >= STAMPED_FROM_T
+        unstamped, stamps = [], {}          # cells without both stamps; (version, caps) -> cells
         empty_inline = empty_recert = 0
         digest = hashlib.sha256()
         # Recheck answers for a survivor that no record of its cell lists. Outside the universe they matter
@@ -175,6 +193,12 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                     shapes.add((r.get('Q_count'), tuple(sorted(qs))))
             if in_universe and len(shapes) > 1:
                 conflicts.append('%s_%d_d%d_L%d' % key)
+            if in_universe and check_stamps:
+                cell_stamps = {origin_stamp(r) for r in recs}
+                if None in cell_stamps:
+                    unstamped.append('%s_%d_d%d_L%d' % key)
+                for st in cell_stamps - {None}:
+                    stamps.setdefault(st, []).append('%s_%d_d%d_L%d' % key)
             if key in unmatched:
                 unmatched[key] = sum(q not in status for q in cell_recert)
             ordered = sorted(status.items()) if want_digest else status.items()
@@ -214,7 +238,16 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
                  'conflicting_cells': conflicts}
         if unmatched:       # only then: the committed file stays as it is
             entry['unmatched_recheck_cells'] = ['%s_%d_d%d_L%d' % k for k in sorted(unmatched)]
-        if expected and not missing and not conflicts and not undecided and not found and not unmatched:
+        if unstamped:
+            entry['unstamped_cells'] = unstamped
+        mixed = len(stamps) > 1
+        if mixed:
+            entry['version_groups'] = [{'enum_q_version': v, 'caps_version': c, 'cells': cells}
+                                       for (v, c), cells in sorted(stamps.items())]
+        if (expected and not missing and not conflicts and not undecided and not found and not unmatched
+                and not unstamped and not mixed):
+            if check_stamps:
+                (entry['enum_q_version'], entry['caps_version']), = stamps
             entry['cells_sha256'] = digest.hexdigest()
             rows.append(entry)
         else:
@@ -230,6 +263,12 @@ def certify(ledger_rows, recert, t_range=T_RANGE):
             if unmatched:
                 reasons.append(f'{sum(unmatched.values())} recheck answers for survivors the ledger does not list '
                                '(settle by hand)')
+            if unstamped:
+                reasons.append(f'{len(unstamped)} cells without origin enum_q_version and caps_version: '
+                               + ', '.join(unstamped))
+            if mixed:
+                reasons.append('cells disagree on origin enum_q_version or caps_version: ' + '; '.join(
+                    f'{v}/{c}: ' + ', '.join(cells) for (v, c), cells in sorted(stamps.items())))
             entry['reason'] = '; '.join(reasons) or 'empty universe'
             not_certified.append(entry)
     return rows, not_certified
@@ -253,6 +292,8 @@ def build(ledger=LEDGER, recert_path=RECERT, archive=ledger_archive.ARCHIVE):
             'ledger': {'path': rel(ledger), 'sha256': _sha256(ledger), 'records': len(ledger_rows)},
             # sha256 of each archived line (not of the gzip bytes, which depend on zlib)
             'ledger_archive': [{'path': rel(p), 'line_sha256': h} for p, h, _ in archived],
+            # kept in git but not read (ledger/reference_only.json, committed_ledger.reference_files)
+            'ledger_reference_only': [rel(p) for p in ledger_archive._committed().reference_files(archive)],
             'recheck': ({'path': rel(recert_path), 'sha256': _sha256(recert_path),
                          'records': len(recert_rows)} if os.path.exists(recert_path)
                         else {'path': rel(recert_path), 'sha256': None, 'records': 0}),

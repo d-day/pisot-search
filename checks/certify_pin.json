@@ -3,7 +3,7 @@
  "date_verified": "2026-12-31",
  "verifier": {
   "path": "cluster/certify_rows.py",
-  "blob_sha": "99e04029486b2616a9ed74de82b93fb844c8bf05",
+  "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0",
   "command": "python3 cluster/certify_rows.py --check"
  },
  "inputs": [
@@ -17,23 +17,27 @@
   },
   {
    "path": "cluster/certify_rows.py",
-   "blob_sha": "99e04029486b2616a9ed74de82b93fb844c8bf05"
+   "blob_sha": "c2a044d2a7e51e5568570796c59e079c1568abf0"
   },
   {
    "path": "cluster/ledger_archive.py",
-   "blob_sha": "b6f5a6d5874028d9cedfe22a4cd8af5bc7cad13e"
+   "blob_sha": "5fc64328f875b6aa6ec92e528954206ab52d25ee"
   },
   {
    "path": "docs/certified_rows.json",
-   "blob_sha": "900aaec2a3c240cb13fd5781d581536f0ffa743b"
+   "blob_sha": "9a4b2be80228bd9d35d6a4b6a41ca5d1f7cae50f"
   },
   {
    "path": "muse-resume/pipeline/committed_ledger.py",
-   "blob_sha": "1c5f1e68105c5c8703599792e16dec5838a9aef1"
+   "blob_sha": "8b74b0fad570a54fa0552c13467f56d3c72e4260"
   },
   {
    "path": "muse-resume/pipeline/evidence.py",
    "blob_sha": "e26c934663bb54580b79c7f7bfae884f30dc5048"
+  },
+  {
+   "path": "muse-resume/pipeline/ledger/reference_only.json",
+   "blob_sha": "b2c778707ce99d889de735af776cd291913e60a3"
   },
   {
    "path": "muse-resume/pipeline/ledger/t13/A_13_d0_L5.compact.json",
@@ -197,7 +201,7 @@
   },
   {
    "path": "muse-resume/pipeline/watch_status.py",
-   "blob_sha": "5e923705c399ef3020bf09fc756d72a273cd829c"
+   "blob_sha": "82fd366cd92689dd65ffd6fe33f16f8bde400b7a"
   }
  ]
 }

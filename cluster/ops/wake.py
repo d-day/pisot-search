@@ -65,7 +65,6 @@ import flex_budget as FB  # noqa: E402  (money and size limits for flex nodes)
 import jobs as J  # noqa: E402
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
-WAKE_MAX = 2            # nodes one command may start
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
 AUTO_NODES = 1          # ... and "how many" is one: the cheapest node that fits; --wake N asks for more
 CHEAPEST, FASTEST = 'cheapest', 'fastest'   # --prefer: which stopped node to start first (default CHEAPEST)
@@ -429,8 +428,8 @@ def flex_gate(c, job, up_flex, facts, now, s, worst):
 def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, allowed_nodes=None, prefer=CHEAPEST,
          queued=None, flex_facts=None, flex_settings=None, now=None, refused=(), others=()):
     """[(name, action, why)] for the clusters, in the order to try them.
-    wanted: how many nodes to have working on the job (capped at WAKE_MAX, 1 for an --alone job,
-    and at the cells still unfinished). fleet_spent: modelled dollars all nodes have spent so far.
+    wanted: how many nodes to have working on the job (1 for an --alone job, and capped
+    at the cells still unfinished; the money limits below still apply). fleet_spent: modelled dollars all nodes have spent so far.
     prefer: CHEAPEST (the default) or FASTEST, the order to try stopped nodes in.
     flex_facts: what flex_budget.facts() read (a callable giving it is fine, called once, only if a flex node would
     start); without it no flex node starts. flex_settings: flex_budget.settings(). refused: nodes whose `acquire`
@@ -438,7 +437,7 @@ def plan(job, clusters, wanted, unfinished=None, fleet_spent=0.0, owner=None, al
     this run (a run limited to some names) but still count for the flex limits.
     A flex node that starts gets `c['flex_pick'] = {'vcpus': [...], 'narrowed': bool}`: the sizes to pass on."""
     now = time.time() if now is None else now
-    cap = 1 if not job['shared'] else min(wanted, WAKE_MAX)
+    cap = 1 if not job['shared'] else wanted
     if unfinished is not None:
         cap = min(cap, unfinished)
     verdicts = [(c, *judge(c, job, owner=owner, allowed_nodes=allowed_nodes, queued=queued))

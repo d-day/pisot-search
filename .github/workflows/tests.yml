@@ -127,7 +127,7 @@ jobs:
       - name: Results ledger guard (fails on hand edits or lost rows)
         if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-results BASE="$BASE"
-      - name: Survivor check (fails if a saved survivor is inconsistent)
+      - name: Survivor hash-pin (fails if a ledger blob moved since the full survivor check; see checks/ledger_pin.py)
         if: (success() || failure()) && steps.ledger.outputs.ledger == 'true'
         run: make check-survivors
       - name: Certification pin (fails if a ledger blob moved; re-verify once by hand, see checks/certify_pin.py)
@@ -180,6 +180,29 @@ jobs:
       - uses: ./.github/actions/python-deps
       - name: Run the ${{ matrix.suite }} tests
         run: make test-${{ matrix.suite }} TEST_JOBS=${{ matrix.jobs }}
+
+  # Nightly only: the two cube-pair files the six analysis shards skip (ANALYSIS_NIGHTLY in the
+  # Makefile, ~156 s and ~106 s). They run on the nightly schedule, in parallel, and nowhere else
+  # in CI; `make test-analysis` and `make test-analysis-nightly` still run them by hand.
+  analysis-nightly:
+    needs: changes
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8   # the two files in parallel; the longer one took 156 s in the shards
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        timeout-minutes: 1   # a hung `git fetch` is cut off here and tried once more below
+        continue-on-error: true
+      - name: Retry the checkout
+        if: steps.checkout.outcome != 'success'
+        run: rm -rf .git
+      - uses: actions/checkout@v4
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
+      - uses: ./.github/actions/python-deps
+      - name: Run the nightly-only analysis tests
+        run: make test-analysis-nightly TEST_JOBS=4
 
   # Pages tier: when a pull request changes only the dashboard page and the
   # tests that read it (checks/classify_paths.py, PAGES_FILES), these tests
@@ -360,6 +383,17 @@ jobs:
             rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           fi
           command -v m4 || { sudo apt-get update -qq && sudo apt-get install -y -qq m4; }
+      # gmp-mpfr-sys (rug's GMP/MPFR/MPC) has its own cache of the libraries it builds from C
+      # source (~65 s on a cold runner), under ~/.cache/gmp-mpfr-sys. The .rust-target cache below
+      # did not keep them: every job rebuilt GMP from source even on a cache hit, while the Rust
+      # tests themselves take under a second. Caching that folder lets the build script load the
+      # prebuilt libraries instead. Keyed on Cargo.lock, which pins the gmp-mpfr-sys version.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gmp-mpfr-sys
+          key: gmp-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/*/Cargo.lock') }}
+          restore-keys: |
+            gmp-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
       - uses: actions/cache@v4
         with:
           path: |
@@ -376,7 +410,7 @@ jobs:
   # Single summary check to require in branch protection. Skipped tiers
   # count as passing; failed or cancelled tiers fail the gate.
   turnstile:
-    needs: [changes, checks, pages, analysis, fleet, cluster, enum, rust]
+    needs: [changes, checks, pages, analysis, analysis-nightly, fleet, cluster, enum, rust]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5   # longest 4 s

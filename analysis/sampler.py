@@ -47,6 +47,7 @@ NAME_MAX = 24
 ROW_MAX = 28
 ROWS_MAX = 3
 NOTE_MAX = 32
+CODENAME_MAX = 16
 
 
 def validate_cut_box(box):
@@ -54,6 +55,9 @@ def validate_cut_box(box):
     name = box.get("name", "")
     if not name or len(name) > NAME_MAX:
         raise ValueError(f"cut name {name!r}: must be 1..{NAME_MAX} chars")
+    codename = box.get("codename", "")
+    if not isinstance(codename, str) or len(codename) > CODENAME_MAX:
+        raise ValueError(f"{name}: codename {codename!r} must be a string of at most {CODENAME_MAX} chars")
     if box.get("status") not in STATUSES:
         raise ValueError(f"{name}: status {box.get('status')!r} not in {STATUSES}")
     if box.get("owner") not in OWNERS:

@@ -149,7 +149,7 @@ Traps that invalidate comparisons or stall job scripts.
 - **`results` upload race:** nodes finish uploading a few seconds after completion; if a node is missing, rerun `results` after `30 s` (scripts should wait for each node's `worker_excerpt.log` in S3).
 - **`PARKED` means stopped:** `stop.sh` leaves `PARKED (stopped by stop.sh)` instead of `STOPPED_WAKEABLE`; treat both as stopped.
 - **`job.py status` lags the cloud:** the feed is a published copy, often a minute or more old, and `job.py status` accepts one up to `5 min` old. Ask the cloud with `job.py fleet --live`, and follow a job with `job.py wait <id> --poll 5`.
-- **`--wake N` never wants more than 2 nodes:** `WAKE_MAX = 2` in `cluster/ops/wake.py`. After Drew's go, start the others with `cluster/ops/start.sh <nodes> --yes --expect-commit=main` (Oracle nodes one at a time, because of the `429` trap under "Cloud nodes and ops".)
+- **`--wake N` starts up to N nodes:** the old `WAKE_MAX = 2` cap is gone (2026-12-31). Each node's cap, the flex limits and the fleet-wide `FLEET_HARD` stop still apply, and `--wake auto` still means one node. Start Oracle nodes one at a time if you hit the `429` trap under "Cloud nodes and ops".
 
 ## Pipeline and research lessons
 
