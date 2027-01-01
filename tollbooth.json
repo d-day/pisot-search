@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T04:04:36Z",
+ "generated_at": "2027-01-01T04:08:36Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2026-12-31T20:30:59Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53033748902,
-   "jobs": 21,
-   "longest_job": 87.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 982,
-   "slowest_checkout": 6.0,
-   "start_spread": 175.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     74.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 93.0,
-    "changes": 2.0,
-    "checks": 6.5,
-    "cluster": 29.1,
-    "enum": 1.7,
-    "fleet": 15.7,
-    "gap": 3.0,
-    "rust": 24.1,
-    "turnstile": 3.0,
-    "wait": 3.0
-   },
-   "wall": 182.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "hanna/bench-eta-seven-v32",
    "conclusion": "failure",
@@ -1062,6 +1027,41 @@
    },
    "wall": 45.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-01T04:04:59Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53086053558,
+   "jobs": 21,
+   "longest_job": 100.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 990,
+   "slowest_checkout": 6.0,
+   "start_spread": 190.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     92.4,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 91.7,
+    "changes": 2.5,
+    "checks": 9.1,
+    "cluster": 30.7,
+    "enum": 1.5,
+    "fleet": 11.8,
+    "gap": 17.0,
+    "rust": 25.7,
+    "turnstile": 5.0,
+    "wait": 2.0
+   },
+   "wall": 198.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
