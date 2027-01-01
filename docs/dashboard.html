@@ -9,17 +9,41 @@
 // fetchOpt() takes each answer once; every later poll asks again. analysis/test_dashboard_parallel.py keeps this list equal
 // to what the first poll asks for. Order matters: a browser opens about six connections per host.
 (() => {
-  const early = window.__earlyFeeds = { at: Date.now(), map: new Map() };
-  if (document.hidden) return;
   const S3 = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_';
-  for (const url of [
+  const SNAP_MS = 2500;   // a relay slower than this is not waited for
+  const ask = url => { const p = fetch(url, { cache: 'no-cache' }); p.catch(() => {}); return p; };
+  const early = window.__earlyFeeds = { at: Date.now(), map: new Map(), relayed: 0, direct: 0,
+    // The relay's address, kept from an earlier visit by a page the relay told it has snapshots (see ensureRelay).
+    relay() {
+      try { const u = localStorage.getItem('pisot.snapshot') || ''; return /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/snapshot$/.test(u) ? u : ''; } catch (e) { return ''; }
+    },
+    // Ask for these files: the status files in one reply from the relay when it is known, each of the others (and any file
+    // the relay does not bring) by itself.
+    start(urls) {
+      early.at = Date.now();
+      early.map = new Map();
+      const relay = early.relay(), nameOf = url => (url.startsWith(S3) && /\/(status_[A-Za-z0-9_.-]+\.json)$/.exec(url) || [])[1];
+      const names = relay ? urls.map(nameOf).filter(Boolean).sort() : [];
+      const snap = names.length ? Promise.race([
+        fetch(relay + '?f=' + names.join(','), { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('relay ' + r.status); return r.json(); })
+          .catch(() => { try { localStorage.removeItem('pisot.snapshot'); } catch (e) {} return null; }),   // the relay says so again when it can
+        new Promise(done => setTimeout(() => done(null), SNAP_MS))]) : null;
+      for (const url of urls) {
+        const name = snap && nameOf(url);
+        early.map.set(url, !name ? ask(url) : snap.then(d => {
+          const files = d && d.files;
+          if (!files || !(name in files)) { early.direct++; return ask(url); }
+          early.relayed++;
+          return { ok: files[name] !== null, json: async () => files[name] };
+        }));
+      }
+      for (const p of early.map.values()) p.catch(() => {});
+    } };
+  if (document.hidden) return;
+  early.start([
     ...['fleet', 'orchestrator', 'gcs_cent1', 'aws_east1', 'aws_east2', 'aws_west2', 'oci_e5_ad1', 'oci_e3_ad2', 'oci_s3_ad1',
       'oci_big_1', 'local_pc', 'oci_free_micro', 'ddb', 'ddb_pisot-pieces-2', 'cost', 'billed', 'jobs'].map(n => S3 + n + '.json'),
-    'certified_rows.json', 'test_notes.json', 'disks.json']) {
-    const p = fetch(url, { cache: 'no-cache' });
-    p.catch(() => {});
-    early.map.set(url, p);
-  }
+    'certified_rows.json', 'test_notes.json', 'disks.json']);
 })();
 </script>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -3689,6 +3713,15 @@ function takeEarly(url) {
   early.map.delete(url);
   return Date.now() - early.at <= EARLY_MAX_MS ? p : null;
 }
+// The polls after the first. The relay is asked when somebody is waiting to see the page (a return from the background) and
+// for the job list, which the bucket sends uncompressed. The other polls stay with the bucket: an unchanged file costs
+// nothing there, and every call to the relay counts toward Cloudflare's daily limit.
+function askRelay(feeds) {
+  const early = globalThis.__earlyFeeds;
+  if (!early || !early.relay || !early.relay() || (!drawn && early.map.size)) return;
+  const urls = [...(resuming || !drawn ? feeds : []), ...(Date.now() - jobsAt > JOBS_POLL_MS ? [JOBS_STATUS] : [])];
+  if (urls.length) early.start([...new Set(urls)]);
+}
 async function fetchOpt(url) {
   try {
     const res = await (takeEarly(url) || fetch(url, { cache: 'no-cache' }));
@@ -4175,6 +4208,8 @@ let lastFull = { gcp: null, local: null, orch: null, orchNode: null, aws: DEFAUL
   ora: DEFAULT_ORA_LIST.map(item => ({ tag: item.tag, data: null })) };
 let fullAt = 0;
 async function pollFull() {
+  askRelay([SRC_GCP, DEFAULT_LOCAL, DEFAULT_ORCH, DEFAULT_ORCH_NODE, DDB_STATUS, DDB_POOL[1].url, FLEET_FEED,
+    ...DEFAULT_AWS_LIST.map(x => x.url), ...DEFAULT_ORA_LIST.map(x => x.url)]);
   const side = Promise.all([pollJobs(), pollRecords()]);   // asked for together with the feeds, not before them
   // The lists are copied once: the fetches below and the slices after them use the same lists, whatever the fleet file adds
   // meanwhile. The fleet file is fetched with the others, with its own short time limit, and read after them.
@@ -4236,6 +4271,10 @@ function ensureRelay(url) {
   relayWs.onmessage = ev => {
     let pl;
     try { pl = JSON.parse(ev.data); } catch (e) { return; }
+    if (pl && pl.snapshot === true) {   // this relay sends all the status files in one reply: the next load starts there
+      try { localStorage.setItem('pisot.snapshot', url.replace(/^ws/, 'http').replace(/\/ws$/, '/snapshot')); } catch (e) {}
+      return;
+    }
     if (pl && pl.ddb_set) { ddbHeard(pl.ddb_set); return; }
     if (!pl || typeof pl.feed !== 'string') return;
     const prev = pulses.get(pl.feed);

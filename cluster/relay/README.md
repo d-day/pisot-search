@@ -73,6 +73,7 @@ HTTP and WebSocket routes exposed by the relay.
 | `GET /ws` | Dashboards | Read-only WebSocket |
 | `GET /latest` | Anyone | Newest pulse JSON |
 | `GET /stats` | Anyone | UTC day counters |
+| `GET /snapshot?f=…` | Dashboards | Off (`404`) unless `SNAPSHOT_BASE` is set |
 | `GET /health` | Anyone | Returns `ok` |
 | `POST /ddb/escalate` | Dashboard | Bearer `DDB_ESCALATE_TOKEN` |
 | `POST /ddb/lower` | Orchestrator | Bearer `CI_LIMITS_TOKEN` |
@@ -83,11 +84,22 @@ Route details:
 
 - **`GET /node?feed=ID`:** WebSocket; newer connection replaces old one for the same feed.
 - **`GET /ws`:** sends newest pulse per feed immediately, then live pulses; accepts only `ALLOWED_ORIGINS` (or empty).
-- **`GET /stats`:** `pulses_in`, `pulse_bytes_in`, `delivered`, `delivered_bytes`, `node_connects`, `viewer_connects`, `viewers_rejected`, `peak_viewers`, `dropped_rate`, `dropped_size`.
+- **`GET /stats`:** `pulses_in`, `pulse_bytes_in`, `delivered`, `delivered_bytes`, `node_connects`, `viewer_connects`, `viewers_rejected`, `peak_viewers`, `snapshots`, `dropped_rate`, `dropped_size`.
+- **`GET /snapshot?f=status_jobs.json,…`:** up to 40 `status_*.json` files from the bucket in one compressed reply; accepts only `ALLOWED_ORIGINS` (or empty). See [Snapshots](#snapshots-off-by-default).
 - **`POST /ddb/escalate`:** raises a piece table; requires allowed `Origin`, a `target` from `100` to `700` in steps of `100`, and `current < target`.
 - **`POST /ddb/lower`:** lowers a piece table to `100` or `25`. Only the orchestrator can call it, after the phone has confirmed.
 - **`/ddb-lower/*`:** the mailbox behind the dashboard's `↓`, with the same steps and safeguards as [docs/CI_LIMITS.md](../../docs/CI_LIMITS.md): the page asks, the orchestrator (`ddb_lower.py`, off unless `ORCH_DDB_LOWER=1`) sends a Bark notice with a one-time link, and only that link lowers the table.
 - **Lowering limit:** AWS allows 4 lowerings at the start of a UTC day, then one more each hour.
+
+## Snapshots (off by default)
+
+One request brings all the dashboard's status files, so a page load does not wait for 17 separate ones (`src/snapshot.js`).
+
+- **Turn on:** deploy with `--var SNAPSHOT_BASE:<the bucket's public URL, ending in />`. Keep the `DDB_AUTO_*` vars on the same command (see *Live setting* below), or the automatic raise turns off.
+- **Turn off:** deploy without it. Open pages fall back to the bucket.
+- **Reads on demand:** no viewer, no reads. Viewers within 2 s share one read, and an unchanged file is not sent again by the bucket.
+- **Left out:** a file slower than 1.5 s, or broken. The page asks the bucket for it.
+- **Cost:** one request per page load or return to the tab, plus one a minute per open page for the job list (`~1,440`/day, `1.4%`). Counted as `snapshots` in `/stats`.
 
 ## DynamoDB capacity escalation
 

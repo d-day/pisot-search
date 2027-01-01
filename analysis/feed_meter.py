@@ -115,7 +115,7 @@ def relay_usage(stats, n_feeds, now, pulse_sec=1.0):
         mean_viewers = c.get('delivered', 0) / pulses if pulses else 0.0
         active_sec = min(covered, pulses * pulse_sec / max(1, n_feeds))
         requests = (pulses / CF_WS_RATIO + c.get('node_connects', 0)
-                    + c.get('viewer_connects', 0) + c.get('viewers_rejected', 0))
+                    + c.get('viewer_connects', 0) + c.get('viewers_rejected', 0) + c.get('snapshots', 0))
         rows.append({
             'day': day,
             'partial': day == today,

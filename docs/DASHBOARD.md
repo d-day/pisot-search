@@ -290,6 +290,16 @@ The page is blank until the first poll lands, so the first poll must be short. O
   `fetchOpt()` uses each of those answers once, and only within `EARLY_MAX_MS` (10 s).
 * **Adding a feed:** add it to the `earlyFeeds` list too. `analysis/test_dashboard_parallel.py` fails if the two differ.
 
+### One reply from the relay
+
+When the relay has snapshots switched on, one request (`GET /snapshot`) brings all the status files, the job list included, compressed.
+
+* **When:** the first poll, a return from the background, and each read of the job list. Other polls stay with the bucket, where an unchanged file costs nothing.
+* **Switched on by the relay:** it says `{"snapshot": true}` on its WebSocket, and the page keeps its address for the next load. A first visit still asks the bucket.
+* **Fallback:** a relay that fails, or takes more than `SNAP_MS` (2.5 s), is skipped and every file comes from the bucket. A file it leaves out is asked for directly.
+* **Counters:** `__earlyFeeds.relayed` and `__earlyFeeds.direct` in the browser console; `snapshots` in the relay's `GET /stats`.
+* **Check:** `python3 analysis/test_dashboard_snapshot.py`.
+
 ## Ticking actions
 
 Each node sends a pulse every 0.5 s (`PISOT_STATUS_INTERVAL`). Every action in it carries the exact time the worker logged it (`ts`, to the millisecond).
