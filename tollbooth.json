@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T06:19:11Z",
+ "generated_at": "2027-01-01T06:19:28Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,30 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "review/a6-fix-first-astra-recheck-958",
-   "conclusion": "success",
-   "created": "2027-01-01T02:01:12Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53072917001,
-   "jobs": 10,
-   "longest_job": 14.0,
-   "longest_job_name": "checks",
-   "pr": 984,
-   "slowest_checkout": 5.0,
-   "start_spread": 15.0,
-   "suites": [],
-   "tiers": {
-    "changes": 2.0,
-    "checks": 12.0,
-    "gap": 1.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 21.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "hanna/grid-jobs-timeline",
    "conclusion": "failure",
@@ -1127,6 +1103,30 @@
     "wait": 2.0
    },
    "wall": 31.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/astra-last-look-lastlook_exact-review",
+   "conclusion": "success",
+   "created": "2027-01-01T06:18:52Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53099659813,
+   "jobs": 10,
+   "longest_job": 13.0,
+   "longest_job_name": "checks",
+   "pr": 997,
+   "slowest_checkout": 5.0,
+   "start_spread": 19.0,
+   "suites": [],
+   "tiers": {
+    "changes": 1.5,
+    "checks": 11.5,
+    "gap": 6.0,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 23.0,
    "warn_sec": 200.0
   }
  ],
