@@ -72,6 +72,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
+import live_settings  # noqa: E402
 import node_facts  # noqa: E402
 from node_facts import clusters_dir  # noqa: E402
 OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(REPO, 'cluster', 'ops')
@@ -328,13 +329,13 @@ def cluster_info(cluster):
     fmt = (
         'printf "%s\\n" "$PROVIDER" "${PISOT_STATUS_S3_URI:-}" "${PISOT_BUDGET_USD:-0}" '
         '"${PISOT_NODE_NAME:-}" "${WAKE:-}" "${PISOT_HOURLY_USD:-}" "${PISOT_WORKERS:-}" '
-        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}" "${NODE_SHAPE:-}"'
+        '"${PISOT_JOBS:+1}" "${PISOT_S3_QUEUE:+1}" "${NODE_SHAPE:-}" "${PISOT_LIVE_SETTINGS:-1}"'
     )
     rc, out = ops(cluster, fmt)
     if rc:
         return None
-    parts = (out.splitlines() + [''] * 10)[:10]
-    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue, node_shape = parts
+    parts = (out.splitlines() + [''] * 11)[:11]
+    provider, status, budget, node_name, wake, hourly, workers, has_jobs, has_queue, node_shape, live = parts
     try:
         budget = float(budget or 0)
     except ValueError:
@@ -362,6 +363,7 @@ def cluster_info(cluster):
         'jobs_enabled': bool(has_jobs),
         'queue_enabled': bool(has_queue),
         'node_shape': 'flex' if node_shape.strip().lower() == 'flex' else 'fixed',
+        'live_off': live.strip() == '0',
     }
 
 
@@ -647,6 +649,7 @@ class Watchdog:
         self.unstaffed = {}         # job id -> {'seen': a node was seen running it, 'empty_since': ts or None}
         self.last_good_jobs = None
         self.job_store = None
+        self.budget_unread = set()   # clusters whose live budget could not be read (logged once per outage)
         self.jobs_mod = None
         self.last_fleet_meta = {}
         self.last_feeds = {}
@@ -994,6 +997,25 @@ class Watchdog:
             self.lower_stop.set()
             self.lower_thread.join(timeout=3)
 
+    def live_budget(self, name, info):
+        """`info` with the live PISOT_BUDGET_USD in place of the cluster file's budget, when one is set for this node
+        (docs/LIVE_SETTINGS.md). Unchanged when none is, without ORCH_JOBS_URI, for a cluster file with no budget (its
+        node runs no budget guard) or with PISOT_LIVE_SETTINGS=0, and when the bucket cannot be read."""
+        if not self.jobs_uri or info.get('live_off') or not info['budget'] > 0:
+            return info
+        node = info['node_name']
+        try:
+            got, unread = live_settings.live_budgets(self._init_job_store(), [node])
+        except Exception as exc:        # the job store itself could not be made
+            got, unread = {}, {node: f'{type(exc).__name__}: {str(exc)[:120]}'}
+        if node in unread:
+            if name not in self.budget_unread:
+                self.budget_unread.add(name)
+                log(f'{name}: live budget unreadable, using the cluster file\'s ${info["budget"]:g}: {unread[node]}')
+            return info
+        self.budget_unread.discard(name)
+        return dict(info, budget=got[node]) if node in got else info
+
     def check(self, name, mode):
         """One cluster: returns its row for the status file."""
         row = {'name': name, 'mode': mode}
@@ -1008,6 +1030,7 @@ class Watchdog:
             self.notify('Orchestrator: bad cluster file', f'{name}: cannot load clusters/{name}.env', key=('conf', name))
             return row
         self.alerted.discard(('conf', name))
+        info = self.live_budget(name, info)
         row['provider'] = info['provider']
         rc, out = ops(name, 'node_state')
         state = out.strip() if rc == 0 else 'unknown'

@@ -1701,13 +1701,14 @@ def resolve_fleet(a, now, pre_fleet=None):
             stale_rows, stale_meta = rows, meta
             print(f"note: status_fleet.json is stale ({meta['check_age_sec']} s old); falling back to live check",
                   file=sys.stderr)
-    reports, uri = {}, ''
+    reports, uri, store = {}, '', None
     try:
         uri = jobs_uri(a.jobs)
-        reports = J.JobStore(uri, cache_dir=J.default_cache_dir()).nodes()
+        store = J.JobStore(uri, cache_dir=J.default_cache_dir())
+        reports = store.nodes()
     except (SystemExit, J.BadJob, J.S3Transient, RuntimeError):
         pass
-    rows = wake.fleet_snapshot(reports=reports)
+    rows = wake.fleet_snapshot(reports=reports, store=store)
     if rows:
         return rows, {'source': 'live', 'stale': False, 'age_sec': 0, 'check_age_sec': 0,
                       'includes_local': any(r.get('provider') == 'local' for r in rows)}

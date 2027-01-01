@@ -358,6 +358,47 @@ class Run(unittest.TestCase):
         self.assertEqual(started3, [])
 
 
+class LiveBudget(unittest.TestCase):
+    class Live(Store):
+        def __init__(self, objs, broken=False):
+            self.objs, self.broken = objs, broken
+
+        def live_read(self, name):
+            if self.broken:
+                raise OSError('bucket unreachable')
+            return self.objs.get(name), 'tag'
+
+    def go(self, store, text=None):
+        fakes = Fakes({'a': text or cluster_text('a')})
+        lines = []
+        started = wake.run(dict(JOB), store, 1, yes=True, say=lines.append, ops=fakes.ops, read=fakes.read, names=['a'])
+        return started, '\n'.join(lines)
+
+    def doc(self, usd):
+        return {'v': 1, 'settings': {'PISOT_BUDGET_USD': usd}}
+
+    def test_a_live_budget_replaces_the_cluster_files(self):
+        started, out = self.go(self.Live({'node-a': self.doc(1)}))       # the feed says $1.00 spent: 95% of $1 is past
+        self.assertEqual(started, [])
+        self.assertIn('of its $1.00 cap', out)
+        _, out = self.go(self.Live({'node-a': self.doc(90)}))
+        self.assertIn('$89.00 of its $90.00 cap left', out)
+
+    def test_nothing_set_or_opted_out_keeps_the_cluster_files(self):
+        _, out = self.go(self.Live({}))
+        self.assertIn('$7.00 of its $8.00 cap left', out)
+        self.assertNotIn('unreadable', out)
+        # PISOT_LIVE_SETTINGS=0 is the 13th line the script prints, after the state and the five flex lines
+        opted_out = cluster_text('a') + '\n' * 5 + '0\n'
+        _, out = self.go(self.Live({'node-a': self.doc(90)}), text=opted_out)
+        self.assertIn('$7.00 of its $8.00 cap left', out)
+
+    def test_an_unreachable_bucket_keeps_the_cluster_files_and_says_so(self):
+        started, out = self.go(self.Live({}, broken=True))
+        self.assertEqual(started, ['a'])
+        self.assertIn("live budget unreadable, using the cluster file's $8", out)
+
+
 class Auto(unittest.TestCase):
     """--wake auto: the system picks the node; no one is asked which."""
 

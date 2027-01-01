@@ -72,6 +72,57 @@ class RateTest(unittest.TestCase):
             bg.watch_budget('c4-highcpu-32', 1.0, '', idle_kill_min=0)
         self.assertEqual(poweroff_calls['n'], 2)
 
+    def watch(self, values_per_minute, budget=10.0, env=None):
+        """Run watch_budget for one loop per entry (the live values in force then, None for none).
+        Returns (the caps written to the estimate file, the printed text)."""
+        import contextlib, io, json, tempfile, time
+        from unittest import mock
+
+        class StopTest(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as d:
+            live = os.path.join(d, bg.live_settings.NAME)
+
+            def put(value):
+                if value is not None:
+                    with open(live, 'w') as f:
+                        json.dump(bg.live_settings.state({'PISOT_BUDGET_USD': value}, {'PISOT_BUDGET_USD': 'node'},
+                                                         {}, {}, now=time.time()), f)
+            todo, caps = list(values_per_minute), []
+
+            def fake_sleep(_s):
+                if not todo:
+                    raise StopTest()
+                put(todo.pop(0))
+
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, dict({'PISOT_DATA': d}, **(env or {}))), \
+                    mock.patch.object(bg.time, 'sleep', side_effect=fake_sleep), \
+                    mock.patch.object(bg, '_write_json', lambda p, o: caps.append(o['budget_usd']) if p == 'est' else None), \
+                    mock.patch.object(bg, '_worker_alive', return_value=True), \
+                    mock.patch.object(bg, '_ntfy', return_value=True), \
+                    contextlib.redirect_stdout(out), self.assertRaises(StopTest):
+                if env is None:
+                    os.environ.pop('PISOT_TEST_OVERLAY', None)
+                    os.environ.pop('PISOT_LIVE_SETTINGS', None)
+                bg.watch_budget('c4-highcpu-32', budget, '', idle_kill_min=0, est_file='est')
+            return caps, out.getvalue()
+
+    def test_a_live_budget_reaches_a_running_guard_and_is_logged_once(self):
+        caps, out = self.watch([None, 90, 90])
+        self.assertEqual(caps, [10.0, 10.0, 90.0, 90.0])
+        self.assertEqual(out.count('budget cap changed'), 1)
+        self.assertIn('budget cap changed: $10.00 -> $90.00 (live setting (node))', out)
+
+    def test_no_live_budget_changes_nothing(self):
+        self.assertEqual(self.watch([None, None], budget=33.75), ([33.75] * 3, ''))
+
+    def test_a_value_over_the_ceiling_or_an_opted_out_node_keeps_its_own(self):
+        self.assertEqual(self.watch([999]), ([10.0, 10.0], ''))
+        self.assertEqual(self.watch([90], env={'PISOT_LIVE_SETTINGS': '0'}), ([10.0, 10.0], ''))
+        self.assertEqual(self.watch([90], env={'PISOT_TEST_OVERLAY': '1'}), ([10.0, 10.0], ''))
+
 
 if __name__ == '__main__':
     unittest.main()
