@@ -3,8 +3,10 @@
 We built several ways for more machines to share one search row, and measured them.
 They work, and their answers match the committed ledger.
 
-Most of them do not make a row finish meaningfully sooner, so do not spend more time or money on those for speed.
-The exception so far is fan-out of the piece queue, which cut one cell from 701 s to 428 s (see "Fan-out").
+Most of them do not make a row finish meaningfully sooner on cells whose tail is the survivor check.
+Two exceptions so far:
+- **Fan-out of the piece queue,** which cut one cell from 701 s to 428 s (see "Fan-out").
+- **Splitting a running piece** (`PISOT_TEST_SHARE_LONG_SEC`) on a cell with no survivors, which took 348 s to 193 s (see "Search-bound cell").
 
 The code stays in the repository, off by default, in test runs only.
 Nothing here counts toward the proof.
@@ -12,7 +14,7 @@ Nothing here counts toward the proof.
 ## Why it did not help
 
 A row ends when its slowest cell ends.\
-The slow part of a cell is not the part sharing can split.
+For the check-bound cells measured first, the slow part is not the part sharing can split.
 
 The search itself (`enum_q`) is cheap to split.
 The tail is the Python survivor check that runs after it, and that check is mostly the short Astra walk (`analysis/astra/verify.py`), which no piece split reaches.
@@ -72,9 +74,24 @@ It is the one sharing change that shortened a run, on the one cell tried, `B12.1
 - **Chain.** The longest chain of dependent pieces fell from 810 s (`pq-count-1`) to 416 s (`pq-fan-1`) and to 106 to 160 s per node (`pq-fan-4`).
 - **One node.** `pq-fan-1` gained only 12%, because that 10-core node was already about 87% busy and so bound by its cores.
 - **Answers.** All three runs matched the committed ledger, and `pq-fan-4` added up to 455,449,040 search nodes.
-- **Nodes.** The `pq-fan-4` job text says four machines, but only three ran.\
-  `oci-s3-ad1` did not start: Oracle refused it with HTTP 429 ("Too many requests for the tenant") when three Oracle nodes were started at once; see [DEV_ENVIRONMENT.md](DEV_ENVIRONMENT.md).\
-  The two Oracle nodes joined 117 s after `aws-west2`, so the run is 50 cores, not 56, with an uneven start.
+- **Nodes.** The `pq-fan-4` job text says four machines, but only three run folders exist, and the reason is not recorded.
+
+### Search-bound cell
+
+`A12.0.5` has no survivors, so its whole tail is `enum_q`.
+These are the `qs-*` profile runs on two 32-core nodes, one run each.
+
+| Job | Setting | Wall |
+|---|---|---|
+| `qs-1-*` | today | 348 s, 308 s |
+| `qs-2-*` | `SHARE_LONG_SEC=10` | 193 s, 195 s |
+| `qs-3-*` | `--sub-timeout 30` | 276 s, 256 s |
+| `qs-6-w` | piece queue, fan-out 4 | 210 s |
+
+- **Result.** Splitting a running piece gave about 1.6 to 1.8 times here, against no gain on `B12.1.3` and `A12.1.3`.
+- **Second node.** `qs-7-wg` used two nodes, with the second joining 2 minutes late, and still took 210 s.
+- **Check-bound cell.** On `B12.1.4`, share-long plus a 30 s timer gave about 1.2 times (560 s to 463 s), because the checks hide the gain.
+- **Limits.** One value per setting, once per node, and runs 1 to 3, 4 and 5, and 6 and 7 used different code.
 
 ### Other runs
 
@@ -92,7 +109,8 @@ These runs vary one thing at a time: late join, counters, earlier splitting, cla
 
 - **`pq-share-1`.** Busy core-seconds rose 49% (11,652 against 7,816) for the same search nodes, and one 244 s piece still ended the run.
   Busy time includes waiting for child pieces, so this overstates the extra work (checked for `win-5-pq`, not for this run).
-- **`sharelong-*`.** Sharing fired but never touched the three pieces that end the run.
+- **`sharelong-*`.** Sharing fired but never touched the three pieces that end the run, which were check-bound.
+  This says nothing about cells whose tail is search; see "Search-bound cell".
 - **`win-*`.** `B12.1.4` alone takes about 9.3 to 10 min on one 32-core node, which is the floor for that slice.
 - **`win-5-pq`.** Wall rose from 9:59 to 10:34, and busy core-seconds rose 57% (10,823 against 6,904).
   Of those, 2,539 s were `collect_wait_sec` and `commit_sec`; real compute rose about 3%.
@@ -147,8 +165,9 @@ This stops the same proposal being made again.
 
 Do not propose more nodes, a smaller claim window, an earlier split or a new sharing layer to shorten a row.
 Propose one only if a profile shows a cell tail that is `enum_q`, not the survivor check.
+`A12.0.5` is such a cell: splitting a running piece helped there, and more nodes did not.
 
-This rule does not cover fan-out (`PISOT_TEST_PIECE_QUEUE_FANOUT`), which helped; testing it on other cells is an ordinary proposal.
+This rule does not cover fan-out (`PISOT_TEST_PIECE_QUEUE_FANOUT`) or share-long on search-bound cells, which helped; testing them on other cells is an ordinary proposal.
 
 Any run of this code still needs a proposal first ([TEST_RUNS.md](TEST_RUNS.md)).
 

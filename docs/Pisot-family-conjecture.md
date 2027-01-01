@@ -41,6 +41,12 @@ $$
 \boxed{D(k)=d_k\quad\text{for every integer }k\ge1.}
 $$
 
+**Scope note, 2026-12-26.** The boxed conjecture as stated is refuted for $k\ge29$ by a Herglotz construction of smaller degree.
+See `docs/ASTRA_RESULTS.md`.
+It remains open for $2\le k\le28$, with $k=1$ settled.
+Degree-16 uniqueness below is proven within units only.
+Non-units at degree 16 were not covered by that certificate.
+
 The construction supplies the upper bound if the proof checks out. The central challenge is the reverse inequality. Uniqueness at the minimum is a separate question. Neither proximity to an integer nor the largest interior modulus enters the definition of $D(k)$.
 
 | Trace | Predicted minimum degree | Approximate family root |
