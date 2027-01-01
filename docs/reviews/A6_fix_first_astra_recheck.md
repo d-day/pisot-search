@@ -67,4 +67,34 @@ Limit the exit promise in [the design, line 359](https://github.com/d-day/pisot-
 The macro checks GCC version, architecture, formats and evaluation method 0 or 16. It cannot identify the OS, exclude every mixed instruction sequence or verify library accuracy.\
 The test with `-mfpmath=387` checks preprocessed source only. I verified the link to exit `2` by reading the caller.
 
+## Finding 5 · Range handling closed, parity still open
+
+Let `B = 2^62` and let `x` be the rounded top **before** subtracting one.\
+I compared `rec_top` and its two callers (4262–4282, 4332–4339) with `main` at `7c38a914`.
+
+| Top | Prefix cap | Outcome |
+|---|---|---|
+| NaN | Any | Exit `3` |
+| `x ≥ B` | `1…B−2` | Return cap + 1 |
+| `x ≥ B` | Absent or zero | Exit `3` |
+| `x ≥ B` | `≥ B−1` | Exit `3` |
+| `−B < x < B` | Any valid | Old conversion |
+
+The cap must be present at this level. Negative caps fail argument validation earlier (5124–5127, exit `2`).\
+For a rescued top the subtraction gives the cap exactly. A very negative top saturates down to an empty positive range.
+
+**Low · State the exact exception.** The design (247, 260) gives the correct strict cap test but also describes any cap bringing the top below `B`.\
+At `x = B` and cap `B−1`, the old result fits and the new run stops. Zero means no cap.\
+Say “no cap in `1…B−2` at this level” and describe a conservative policy limit, since some stopped ranges fit in 64 bits.
+
+**Limited equivalence.** Inside the conversion limits, successful checked sums and casts retain their values. Saturation outside the surviving positive interval preserves its intersection.\
+The alternating sum and final negation use checked 64-bit arithmetic (4342–4350). Overflow leaves the range intact. Old undefined conversions offer no portable comparison.
+
+- **Failure.** Partial stdout can survive the flush. Both Python callers raise `EnumError` before accepting it (`q_search.py:982–983,1307–1308`).
+- **Diagnostics.** Positive `rec_sat_hits` survive ordinary parsing and aggregation (C 5704, Python 120–149, 179, 204–240). This includes forced-sum overflow. The cap shortcut itself is silent.
+- **Reuse.** Version `7` and the ordinary key are unchanged (34, 844). A cached answer cannot verify this binary.
+
+The revised warning reasonably limits the comparison to ordinary values, subject to the boundary clarification above.\
+Full parity needs fresh uncached dashboard comparisons and separate review of old rows. I found no grid witness for the boundary.
+
 <!-- next -->
