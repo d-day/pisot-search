@@ -97,4 +97,18 @@ The alternating sum and final negation use checked 64-bit arithmetic (4342–435
 The revised warning reasonably limits the comparison to ordinary values, subject to the boundary clarification above.\
 Full parity needs fresh uncached dashboard comparisons and separate review of old rows. I found no grid witness for the boundary.
 
+## Finding 6 · Wording partly closed
+
+The zero-extra lower bound (110), coordinate attempts and early leaf exits (202–204), checked sum width (248), decimal references and 49-point sample (289–292) now agree with the implementation.\
+The [direct-check note](https://github.com/d-day/pisot-search/blob/c30f21aa7986a52ab89720247703008a1ccce372/docs/reviews/A6_tz_exact_design.md#L54) correctly allows either sign when the margin fails.
+
+**Medium · The summary still overstates the proof.** In `A6_fix_first_design.md:343`, replace “Moment search proven” with “Unconfirmed moment rejection refused”.\
+Line 35 should require a proof of the same **case exclusion**. The fallback need never establish the failed moment inequality (236–240).
+
+**Low · Align the descriptions with the code.**
+
+- **Activation.** `q_search.py:54–63` describes individual raw settings. Distinguish the requested names from the effective set. The direct guard can run with its own variable absent.
+- **Preparation.** `A6_tz_exact_design.md:46` still describes the old unchecked order. At C 1016–1046, size estimates precede checked integer operations. Independent recomputation remains useful.
+- **Test scope.** The design (287) calls the runs one slice each. One test invokes two small searches without prefix limits (897–927). The S-mode test exits before searching (878–886). The loop at C 5515 can visit multiple first coefficients.
+
 <!-- next -->
