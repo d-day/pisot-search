@@ -100,6 +100,28 @@ MUTANTS = (
      'tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);', 'tpok = a14x_tpoint(n, 1, roots[xp > 1 ? xp-2 : xp-1], fmax + 1);'),
     ('T10', 'the trial point excludes one integer too many (upper end)',
      'tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);', 'tpok = a14x_tpoint(n, 1, roots[xp-1], fmax);'),
+    # round 2 (ASTRA's second review of PR 1012): three comparisons, edge proofs, root-search exit, integer cap
+    ('U1', 'the three comparisons drop the error margin U on the slope',
+     'isfinite(d) && isfinite(w) && z*d >= U && z*w >= T)', 'isfinite(d) && isfinite(w) && z*d >= 0.0 && z*w >= T)'),
+    ('U2', 'the three comparisons drop the error margin T on the value of H + sE',
+     'isfinite(d) && isfinite(w) && z*d >= U && z*w >= T)', 'isfinite(d) && isfinite(w) && z*d >= U && z*w >= 0.0)'),
+    ('U3', 'the three comparisons have the sign of w wrong',
+     'isfinite(d) && isfinite(w) && z*d >= U && z*w >= T)', 'isfinite(d) && isfinite(w) && z*d >= U && -z*w >= T)'),
+    ('U4', 'the three comparisons forget the factor L',
+     'd = (double)L * a14x_td[n-1][lane]', 'd = a14x_td[n-1][lane]'),
+    ('U5', 'the three comparisons take the other side',
+     'z = (upper ? 1.0 : -1.0) * s;', 'z = (upper ? -1.0 : 1.0) * s;'),
+    ('U6', 'the three comparisons do not check that the value of G_k is small',
+     '&& fabs(g) <= T && isfinite(d)', '&& isfinite(d)'),
+    ('U7', 'the edge proof by one prime accepts a discriminant bound up to 2^62',
+     'const a14x_u128 lim = (a14x_u128)1 << 61;', 'const a14x_u128 lim = (a14x_u128)1 << 62;'),
+    ('U8', 'the edge proof by one prime uses a small prime',
+     'if(ld_res_mod(Q, n, ld_pr_[0]) == 0){ a14x_eg_prime++;', 'if(ld_res_mod(Q, n, 3) == 0){ a14x_eg_prime++;'),
+    ('U9', 'the rational double root is not checked on G_k',
+     'if(a14x_horner0(Q, n, p, q) && a14x_horner0(R, k, p, q)){', 'if(a14x_horner0(Q, n, p, q)){'),
+    # Known gaps of round 2, tried and SURVIVED (no small test cell has a valid E_n on the Newton cap, and the root
+    # search exit is sound by construction: the tuple is paired with the evaluated point): U10 lowers the integer
+    # cap by one (`Emax = cap_nx - 1`); U11 loosens the root-search exit to 2^-14 (or 2^-2) of the Newton step.
     # Known gap, tried and SURVIVED (no test cell puts a critical value within ~1e-13 of an integer, or a bracket
     # with equal end signs at a binding root): K1 drops the Lemma B error term R; K2 accepts equal end signs of G_k.
     ('K3', 'the kernel rounds its value bound the wrong way',

@@ -118,6 +118,23 @@ int main(int argc, char **argv){
       if(!a14x_tcoefs(n)){ printf("none\n"); continue; }
       a14x_teval(&a14x_lv[n], n, x, &g, &eg, &d, &ed, &h, &eh);
       printf("%%.17g %%.17g %%.17g %%.17g %%.17g %%.17g\n", g, eg, d, ed, h, eh);
+    } else if(op[0]=='W'){                           // W n upper lane valid fm fp hv x e0: the three comparisons on a tuple given by hand
+      int n, up, lane, ok; double fm, fp, hv, x; long long e0;
+      if(scanf("%%d %%d %%d %%d %%lf %%lf %%lf %%lf %%lld", &n, &up, &lane, &ok, &fm, &fp, &hv, &x, &e0) != 9) return 3;
+      a14x_level_reset(n, NULL);
+      memset(a14x_tvd, 0, sizeof a14x_tvd);
+      a14x_tf[n-1][0] = fm; a14x_td[n-1][0] = fp; a14x_tvd[n-1][0] = ok ? 1.0 : 0.0;   // stored for lane 0, read for `lane`
+      printf("%%d\n", a14x_tp3(n, up, lane, hv, x, e0));
+    } else if(op[0]=='G'){                           // G n E x: a14x_edge_bad, then which proof it used
+      int n; long long E; double x;
+      if(scanf("%%d %%lld %%lf", &n, &E, &x) != 3) return 3;
+      a14x_level_reset(n, NULL);
+      long long r1 = a14x_eg_rat[0], r2 = a14x_eg_rat[1], pr = a14x_eg_prime, od = a14x_eg_old;
+      int bad = a14x_edge_bad(n, E, x);
+      printf("%%d %%lld %%lld %%lld\n", bad, (a14x_eg_rat[0]-r1) + (a14x_eg_rat[1]-r2), a14x_eg_prime-pr, a14x_eg_old-od);
+    } else if(op[0]=='M'){                           // M n: a14x_m61 (discriminant bound below 2^61)
+      int n; if(scanf("%%d", &n) != 1) return 3;
+      printf("%%d\n", a14x_m61(n));
     } else if(op[0]=='C'){ a14x_print_counters(stdout); putchar('\n'); }
     else return 4;
   }
@@ -722,6 +739,109 @@ class A14Exact(unittest.TestCase):
         args = (6, 2, 20, 1)
         off = self.run_cell(args)
         self.assertEqual(self.run_cell(args, **{SWITCH + '_TP': '1'}), off)
+
+    # ---- (u) round 2: root-search exit, three-comparison certificate, edge proofs, integer cap ----
+    ROUND2 = ('_RS', '_TUP', '_EDGE', '_CAP')
+    U_CELLS = ((6, 2, 20, 1), (5, 3, 24, 1), (7, 2, 28, 1))
+
+    def test_u_round2_on_equals_exact_only(self):
+        """Every round-2 piece on gives the survivors of the old code, and each piece ran (its counter moved)."""
+        seen = {}
+        for args in self.U_CELLS:
+            base = self.run_cell(args, **{SWITCH: '1', **{SWITCH + s: '0' for s in self.ROUND2}})
+            on = self.run_cell(args, **{SWITCH: '1'})
+            self.assertEqual(on[0], base[0], args)
+            c = self.counters(on[1])
+            self.assertEqual(sum(v for k, v in c.items() if k.endswith('_kept')), 0, (args, c))
+            for k, v in c.items():
+                seen[k] = seen.get(k, 0) + v
+        self.assertGreater(seen['a14x_rs_early'], 0, seen)                      # the root search stopped early
+        self.assertGreater(seen['a14x_tp3_lo'] + seen['a14x_tp3_hi'], 0, seen)  # three comparisons certified a side
+        self.assertGreater(seen['a14x_eg_rat1'] + seen['a14x_eg_rat2'] + seen['a14x_eg_prime'], 0, seen)
+        self.assertGreater(seen['a14x_cap_used'], 0, seen)
+
+    def test_u_each_piece_alone_equals_exact_only(self):
+        args = (6, 2, 20, 1)
+        base = self.run_cell(args, **{SWITCH: '1', **{SWITCH + s: '0' for s in self.ROUND2}})
+        for keep in self.ROUND2:
+            env = {SWITCH: '1', **{SWITCH + s: '0' for s in self.ROUND2 if s != keep}}
+            got = self.run_cell(args, **env)
+            self.assertEqual(got[0], base[0], keep)
+
+    def test_u_pieces_off_leave_no_trace(self):
+        args = (6, 2, 20, 1)
+        c = self.counters(self.run_cell(args, **{SWITCH: '1', **{SWITCH + s: '0' for s in self.ROUND2}})[1])
+        for k in ('a14x_rs_early', 'a14x_tp3_try', 'a14x_eg_try', 'a14x_cap_used'):
+            self.assertEqual(c[k], 0, (k, c))
+
+    def test_u_off_without_the_switch(self):
+        args = (6, 2, 20, 1)
+        off = self.run_cell(args)
+        env = {SWITCH + s: '1' for s in self.ROUND2}
+        self.assertEqual(self.run_cell(args, **env), off)
+
+    def tp3(self, t, L, rows):
+        lines = ['T %d %d' % (t, L), 'E 2 4 5'] + ['W %d %d %d %d %r %r %r %r %d' % r for r in rows]
+        return [int(v) for v in self.drive(lines)]
+
+    def test_u_three_comparisons_by_hand(self):
+        """t = 4, L = 2, n = 2: B_1 = 64, B_2 = 768, so T = 2^-21 and U = 2^-8; s = 1, so z = +1 above and -1 below.
+        Rows: n upper lane valid fm fp hv x e0. Accept needs |L fm| <= T, z L fp >= U, z (L hv + s e0) >= T."""
+        h = 2.0 ** -9                                                           # L h = U exactly
+        rows = [(2, 1, 0, 1, 0.0, 1.0, 1.0, 0.5, 0),            # 0 accepted above
+                (2, 1, 0, 1, 0.0, h, 1.0, 0.5, 0),              # 1 the slope is exactly U: accepted (and needs the factor L)
+                (2, 1, 0, 1, 0.0, h / 2, 1.0, 0.5, 0),          # 2 the slope is below U: refused
+                (2, 1, 0, 1, 0.0, 1.0, 0.0, 0.5, 0),            # 3 H + s e0 = 0 is below T: refused
+                (2, 1, 0, 1, 0.0, 1.0, -1.0, 0.5, 0),           # 4 H + s e0 < 0: refused
+                (2, 1, 0, 1, 1.0, 1.0, 1.0, 0.5, 0),            # 5 G_k is not small: refused
+                (2, 1, 0, 1, 0.0, -1.0, 1.0, 0.5, 0),           # 6 the slope has the other sign: refused
+                (2, 0, 0, 1, 0.0, -1.0, -2.0, 0.5, 2),          # 7 accepted below (z = -1; w = -4 + 2)
+                (2, 0, 0, 1, 0.0, 1.0, 1.0, 0.5, 2),            # 8 below, slopes of the upper side: refused
+                (2, 1, 1, 1, 0.0, 1.0, 1.0, 0.5, 0),            # 9 a tuple stored for lane 0 is not read for lane 1
+                (2, 1, 0, 0, 0.0, 1.0, 1.0, 0.5, 0),            # 10 no tuple stored (valid = 0): refused
+                (2, 1, 0, 1, 0.0, 1.0, 1.0, 4.5, 0),            # 11 the point is outside (0, 4): refused
+                (2, 1, 0, 1, 0.0, 1.0, float('nan'), 0.5, 0),   # 12 not finite: refused
+                ]
+        got = self.tp3(4, 2, rows)
+        self.assertEqual(got[:12], [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+        self.assertEqual(got[12], 0)
+        # the same row with t = 18 or L = 121 is outside the design's limit
+        self.assertEqual(self.tp3(18, 2, rows[:1]), [0])
+        self.assertEqual(self.tp3(4, 121, rows[:1]), [0])
+        # odd n: s = -1, so w = L hv - e0 and z = -1 above
+        self.assertEqual(self.tp3(4, 2, [(3, 1, 0, 1, 0.0, -1.0, -1.0, 0.5, 0), (3, 1, 0, 1, 0.0, -1.0, 1.0, 0.5, 0),
+                                         (3, 1, 0, 1, 0.0, -1.0, -1.0, 0.5, -2)]), [1, 0, 0])
+
+    def edge(self, t, L, pre, n, e, x):
+        lines = ['T %d %d' % (t, L), 'E %d %s' % (len(pre), ' '.join(map(str, pre))), 'G %d %d %r' % (n, e, x)]
+        return [int(v) for v in self.drive(lines)[0].split()]
+
+    def test_u_edge_proofs(self):
+        # t = 3, L = 1, (x-1)^2 (x-2): a rational double root; the prime loop is not needed
+        bad, rat, prime, old = self.edge(3, 1, [4, 5], 3, 2, 1.0)
+        self.assertEqual((bad, rat), (1, 1), (bad, rat, prime, old))
+        # the same polynomial with a wrong trial point: the proof by one prime (M is small here) still finds it
+        bad, rat, prime, old = self.edge(3, 1, [4, 5], 3, 2, 3.0)
+        self.assertEqual((bad, rat, prime, old), (1, 0, 1, 0))
+        # x = 2 is a simple root of G_n but not of G_k: the rational proof must not fire (the prime proof does)
+        self.assertEqual(self.edge(3, 1, [4, 5], 3, 2, 2.0), [1, 0, 1, 0])
+        # a polynomial with three distinct real roots is never excluded by a proof of a multiple root
+        self.assertEqual(self.edge(3, 1, [4, 5], 3, 1, 1.0)[:2], [0, 0])
+        # t = 4, L = 2, E_1 = 4: 12 x^2 - 12 x + E_2; E_2 = 3 is the double root 1/2; E_2 = 1, 2 are valid and their
+        # discriminants 144 - 48 E_2 share small prime factors with 3 (so a small prime proves nothing)
+        self.assertEqual(self.edge(4, 2, [4], 2, 3, 0.5)[0], 1)                  # (Newton already excludes it)
+        for e in (1, 2):
+            self.assertEqual(self.edge(4, 2, [4], 2, e, 0.5)[:2], [0, 0], e)
+
+    def test_u_m61_threshold(self):
+        for t, L in ((4, 2), (14, 2), (20, 1), (30, 100000), (6, 6), (6, 12), (9, 2), (9, 120), (11, 60), (14, 24)):
+            ns = list(range(2, min(t, 33) + 1))
+            out = [int(v) for v in self.drive(['T %d %d' % (t, L)] + ['M %d' % n for n in ns])]
+            from math import comb
+            for n, got in zip(ns, out):
+                a = L * comb(t, n)
+                want = int(a ** (2 * n - 2) * n ** n * 4 ** (n - 1) < 2 ** 61)
+                self.assertEqual(got, want, (t, L, n))
 
     # ---- (j) every certificate belongs to its prefix ----
     def sibling_case(self):
