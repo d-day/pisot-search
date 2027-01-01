@@ -103,6 +103,15 @@ class ElbowroomMargins(unittest.TestCase):
 
 
 class Pipeline(unittest.TestCase):
+    def test_f_limit_refused(self):
+        full = {k: v for k, v in os.environ.items() if not k.startswith(('ENUM_Q_', 'TZX_'))}
+        full.update({SWITCH: '1'}, ENUM_Q_MODE='RAW')
+        for args in ('18 2 72 1', '5 121 20 1'):
+            r = subprocess.run([self.exe['plain'] if 'plain' in self.exe else next(iter(self.exe.values())), *args.split()],
+                               capture_output=True, text=True, env=full, timeout=60)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn('only valid for t <= 17', r.stderr)
+
     def test_e_research_switch(self):
         import q_search
         for name in (SWITCH, 'ENUM_Q_EN_EXACT', 'ENUM_Q_TZP_EXACT', 'ENUM_Q_LAT_EXACT', 'ENUM_Q_AM_EXACT'):

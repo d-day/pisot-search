@@ -5960,7 +5960,13 @@ int main(int argc,char**argv){
     }
     // One switch for the whole elbowroom layer: the four A.6 confirm modes plus the M3 bypass.
     const char *emg=getenv("ENUM_Q_ELBOWROOM_MARGINS");          // research switch: on only for exact "1"
-    if(emg && emg[0]=='1' && emg[1]==0){ em_bypass = 1; en_exact_on = 1; }
+    if(emg && emg[0]=='1' && emg[1]==0){
+      if(t > 17 || L > 120){        // the design's limit; outside it the switch refuses
+        fprintf(stderr, "enum_q: ENUM_Q_ELBOWROOM_MARGINS is only valid for t <= 17 and L <= 120 (got t=%d L=%d)\n", t, L);
+        return 2;
+      }
+      em_bypass = 1; en_exact_on = 1;
+    }
     const char *enx=getenv("ENUM_Q_EN_EXACT");
     if(enx && strcmp(enx,"1")==0) en_exact_on = 1;
     const char *tzpx=getenv("ENUM_Q_TZP_EXACT");
