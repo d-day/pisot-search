@@ -77,18 +77,19 @@ So the page does not let a running provider stay hidden.
 
 If you add anything per provider (a pill, marker or list), either leave it out of the switches or cover it in `unhideRunningProviders` and in `analysis/test_dashboard_hidden.py`.
 
-## Recent jobs
+## Job queue timeline
 
-A job's live test box is gone as soon as the job ends, because its node goes back to an idle feed.\
-The "Recent jobs" strip keeps what the job was for.
+The **Jobs** button sits beside **THE GRID**, left of the piece-queue pills.\
+It opens a floating timeline over the grid; the grid itself never moves.
 
-* **Closed by default:** one faint line under the grid, `Recent jobs · N`, and nothing else until you open it.
-* **What it lists:** the six newest ended jobs (`done` or `stopped`) from `status_jobs.json`, each with the `what`, `learn` and `series` it was started with.\
-  Running and queued jobs keep their live box and are not listed.
+* **Next:** queued jobs in feed order (`state: "on"` with no active node), with position, priority, proof/test kind, scope, eligible nodes, budget, waiting age and purpose.
+* **Running:** jobs with an active node, when any.
+* **Recent:** the six newest ended jobs (`done` or `stopped`), each expandable to the `what`, `learn` and `series` it was started with.
+* **Parked is not queued:** stopped jobs are counted in the footer and the empty-queue note, never listed as next.
 * **How far back:** only what `status_jobs.json` still holds (its `done_limit` newest `done` jobs, and the `stopped` ones).\
-  The file has no finish time, so a row shows the start time.
-* **Refresh and absence:** read every 60 s; hidden when the file is missing or lists no ended job.
-* **Where it lives:** `recentJobsState` and `renderRecentJobs` in `docs/dashboard.html`.
+  The file has no finish time, so a recent row shows the start time. Feed age and staleness are shown in the panel.
+* **Refresh and absence:** read every 60 s; without the file the button stays and the panel says the feed is unavailable.
+* **Where it lives:** `jobsTimelineState` and `renderJobsTimeline` in `docs/dashboard.html`.
 
 ## The header and the orchestrator bar
 
@@ -355,7 +356,7 @@ The explorer has no header tab; the heat-map box links to it.
 * **Oracle default:** `python3 analysis/test_dashboard_oradefault.py`.
 * **ORA group and totals:** `python3 analysis/test_dashboard_ora.py` (also run by `make test-scripts`).
 * **Orchestrator bar and Nodes list:** `python3 analysis/test_dashboard_orchbar.py`.
-* **Recent jobs strip:** `python3 analysis/test_dashboard_jobs.py`.
+* **Job queue timeline:** `python3 analysis/test_dashboard_jobs.py`.
 * **ORCH list:** `python3 analysis/test_dashboard_orchnode.py` (also run by `make test-scripts`).
 * **Spend label:** `python3 analysis/test_dashboard_spent.py`.
 * **Disk figure:** `python3 analysis/test_dashboard_orchdisk.py`; the watcher side is in `analysis/test_watch_speed.py`.
