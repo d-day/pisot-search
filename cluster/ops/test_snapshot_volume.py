@@ -20,6 +20,10 @@ VOL = 'vol' + '-' + '0' + 'b' * 16
 INST = 'i' + '-' + '0' + 'c' * 16
 
 
+def setUpModule():
+    example_nodes.no_real_files(sv.node_facts)      # a laptop's real cluster files must not change an answer
+
+
 def fleet():
     return {
         'disks': {'frozen': [

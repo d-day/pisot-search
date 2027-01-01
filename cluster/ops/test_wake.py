@@ -11,9 +11,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ['PISOT_NO_BEHIND_CHECK'] = '1'      # job.main() must not run git or fetch in these tests
 import wake  # noqa: E402
+import example_nodes  # noqa: E402  (cluster/ is on the path once wake is imported)
 
 # These tests run job.main: it must never send a real phone notice from a laptop that has cluster files.
 os.environ['OPS_NOTIFY'] = '0'
+
+
+def setUpModule():
+    example_nodes.no_real_files(wake.NF, wake.W)      # a laptop's real cluster files must not change an answer
 
 # A job as a node reads it: a test job that is on carries its description (jobs.require_description).
 JOB = {'id': 'cut-1', 'nodes': [], 'shared': True, 'state': 'on', 'proof': False,
@@ -51,6 +56,15 @@ def fleet_json(body):
 
 def verdict(c, job=JOB):
     return wake.judge(c, job)[0]
+
+
+class NoRealFiles(unittest.TestCase):
+    def test_these_tests_do_not_see_this_computers_cluster_files(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {'PISOT_CLUSTERS_DIR': d}):
+            with open(os.path.join(d, 'a-real-node.env'), 'w', encoding='utf-8') as f:
+                f.write('WAKE=auto\nPISOT_NODE_NAME=a-real-node\n')
+            self.assertEqual(wake._list_clusters(None), [])
+            self.assertNotIn('a-real-node', wake.node_facts())
 
 
 class Judge(unittest.TestCase):
