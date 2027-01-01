@@ -3501,6 +3501,47 @@ static inline void a14x_teval(const a14x_level *v, int n, double x, double *pg, 
   *pg = p; *pd = dp; *ph = h;
   *peg = sp*(double)(2*k + 8)*u; *ped = sdp*(double)(4*k + 8)*u; *peh = sh*(double)(2*n + 8)*u;
 }
+// ---- three comparisons on the recursion's own values (ASTRA's round-2 review of PR 1012, section 2) ----------------
+// The root finder of the parent level ends a lane at its evaluated point x (a14x_rson) and keeps the tuple
+// (fm, fp) = (G_k(x), G_k'(x)) in the scaled doubles of this very prefix; hv = H(x) comes from the child's own
+// eval_poly at the same x. With k = n-1, s = (-1)^n, r = +1 (upper side) or -1 (lower side), z = r s and the
+// rounded values g = L fm, d = L fp, w = L hv + s e0 (e0 the nearest omitted integer), B_m = L C(t,m) 8^m,
+//   T = max(2^-21, 2^-45 B_k, 2^-43 B_n),   U = max(2^-8, 1024 T),
+// the whole side is excluded if |g| <= T, z d >= U and z w >= T (all finite, |e0| <= B_n, e0 exact as a double).
+// Proof: the recursion's doubles carry fewer than 160 roundings per term (relative gamma_160 < 2^-45 on each term of
+// a sum bounded by B_m), so |G_k| <= 2T, z G_k' >= U/2 and z (H + s e0) >= T/2 at x; then
+// D(e0)/(t-k) = k (t-k) G_k^2 - n (H + s e0) G_k' <= 288 T^2 - n T U/4 < 0 (k (t-k) <= 72, n >= 2, U >= 1024 T), and
+// moving e0 away by r j lowers D by n j z G_k' < 0. Distinct real roots need D > 0 (see a14x_tpoint), so no valid
+// completion is on that side. Only for t <= 17, L <= 120 and a prefix inside the coefficient box.
+static double a14x_tf[34][64], a14x_td[34][64], a14x_tvd[34][64];   // [parent level][lane]: fm, fp, valid (1.0)
+static int a14x_tupon = 0;                                     // tuples stored and used (ENUM_Q_BACKBONE_MARGINS_TUP not "0")
+static long long a14x_tp3_try = 0, a14x_tp3_none = 0, a14x_tp3_conf[2], a14x_tp3_miss = 0, a14x_tp3_edge = 0;
+static double a14x_thT[34], a14x_thU[34], a14x_thB[34];
+static int a14x_th_t = -1, a14x_th_L = -1;
+static void a14x_thresholds(void){
+  if(a14x_th_t == t && a14x_th_L == L) return;
+  a14x_th_t = t; a14x_th_L = L;
+  for(int m=0;m<=t && m<34;m++) a14x_thB[m] = (double)((__int128)L * ibinom_[t][m]) * ldexp(1.0, 3*m);
+  for(int n=2;n<=t && n<34;n++){
+    double T = ldexp(1.0, -21), a = ldexp(a14x_thB[n-1], -45), b = ldexp(a14x_thB[n], -43);
+    if(a > T) T = a;
+    if(b > T) T = b;
+    double U = ldexp(1.0, -8);
+    if(1024.0*T > U) U = 1024.0*T;
+    a14x_thT[n] = T; a14x_thU[n] = U;
+  }
+}
+static inline int a14x_tp3(int n, int upper, int lane, double hvi, double x, long long e0){
+  a14x_tp3_try++;
+  if(!(a14x_tvd[n-1][lane] != 0.0)){ a14x_tp3_none++; return 0; }
+  if(a14x_lv[n].guard || n < 2 || t > 17 || L > 120 || !(x > 0.0 && x < 4.0) || e0 <= -(1LL << 53) || e0 >= (1LL << 53) || (!upper && e0 < 1)){ a14x_tp3_miss++; return 0; }
+  a14x_thresholds();
+  const double T = a14x_thT[n], U = a14x_thU[n], ed = (double)e0;
+  const double s = (n & 1) ? -1.0 : 1.0, z = (upper ? 1.0 : -1.0) * s;
+  const double g = (double)L * a14x_tf[n-1][lane], d = (double)L * a14x_td[n-1][lane], w = (double)L * hvi + s * ed;
+  if(!(fabs(ed) <= a14x_thB[n] && fabs(g) <= T && isfinite(d) && isfinite(w) && z*d >= U && z*w >= T)){ a14x_tp3_miss++; return 0; }
+  return 1;
+}
 // 1: every E_n <= e0 (upper = 0) or every E_n >= e0 (upper = 1) is certified excluded by the trial point x.
 static int a14x_tpoint(int n, int upper, double x, long long e0){
   a14x_level *v = &a14x_lv[n];
@@ -3780,9 +3821,10 @@ static int a14x_range(int n, const double *roots, const double *hv, long long *p
     int tpok = 0;
     if(a14x_tpon && ilo && roots){                             // the trial point first: one inequality for the whole side
       const int xp = ilo;
-      tpok = a14x_tpoint(n, 0, roots[xp-1], fmin - 1);
+      if(a14x_tupon && a14x_tp3(n, 0, xp-1, hv[xp-1], roots[xp-1], fmin - 1)){ tpok = 1; a14x_tp3_conf[0]++; }
+      else tpok = a14x_tpoint(n, 0, roots[xp-1], fmin - 1);
       if(tpok){ lb = fmin - 1; kcov = 1; a14x_tp_conf[0]++; }
-      else if(fmin >= 3 && a14x_tpoint(n, 0, roots[xp-1], fmin - 2) && a14x_cheap_bad(n, fmin - 1)){   // the edge integer: bracket-free certificates
+      else if(fmin >= 3 && ((a14x_tupon && a14x_tp3(n, 0, xp-1, hv[xp-1], roots[xp-1], fmin - 2)) || a14x_tpoint(n, 0, roots[xp-1], fmin - 2)) && a14x_cheap_bad(n, fmin - 1)){   // the edge integer: bracket-free certificates
         tpok = 1; lb = fmin - 1; kcov = 1; a14x_tp_conf[0]++; a14x_tp_edge++;
       } else a14x_tp_fail[0]++;
     }
@@ -3831,9 +3873,10 @@ static int a14x_range(int n, const double *roots, const double *hv, long long *p
     int tpok = 0;
     if(a14x_tpon && ihi && roots && hb > fmax + 1){
       const int xp = ihi;
-      tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);
+      if(a14x_tupon && a14x_tp3(n, 1, xp-1, hv[xp-1], roots[xp-1], fmax + 1)){ tpok = 1; a14x_tp3_conf[1]++; }
+      else tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);
       if(tpok){ hb = fmax + 1; hk = 'I'; hi_i = 0; a14x_tp_conf[1]++; }
-      else if(a14x_tpoint(n, 1, roots[xp-1], fmax + 2) && a14x_cheap_bad(n, fmax + 1)){
+      else if(((a14x_tupon && a14x_tp3(n, 1, xp-1, hv[xp-1], roots[xp-1], fmax + 2)) || a14x_tpoint(n, 1, roots[xp-1], fmax + 2)) && a14x_cheap_bad(n, fmax + 1)){
         tpok = 1; hb = fmax + 1; hk = 'I'; hi_i = 0; a14x_tp_conf[1]++; a14x_tp_edge++;
       } else a14x_tp_fail[1]++;
     }
@@ -3946,6 +3989,8 @@ static void a14x_print_counters(FILE *f){
           a14x_tpon,a14x_tp_calls,a14x_tp_conf[0],a14x_tp_conf[1],a14x_tp_edge,a14x_tp_fail[0]+a14x_tp_fail[1],a14x_tp_why[0],a14x_tp_why[1],a14x_tp_why[2]);
   fprintf(f," a14x_rootsearch=%d a14x_rs_nodes=%lld a14x_rs_scalar_iters=%lld a14x_rs_vec_iters=%lld a14x_rs_lane_iters=%lld a14x_rs_early=%lld a14x_rs_zero=%lld",
           a14x_rson,a14x_rs_nodes,a14x_rs_sc,a14x_rs_vec,a14x_rs_lanes,a14x_rs_early,a14x_rs_zero);
+  fprintf(f," a14x_tuples=%d a14x_tp3_try=%lld a14x_tp3_lo=%lld a14x_tp3_hi=%lld a14x_tp3_none=%lld a14x_tp3_miss=%lld",
+          a14x_tupon,a14x_tp3_try,a14x_tp3_conf[0],a14x_tp3_conf[1],a14x_tp3_none,a14x_tp3_miss);
   fprintf(f," a14x_restored=%lld a14x_node_prune=%lld a14x_newton=%lld a14x_macl=%lld a14x_disc=%lld a14x_end4=%lld"
             " a14x_parent=%lld a14x_brackets=%lld a14x_nobracket=%lld a14x_unclean=%lld a14x_full=%lld"
             " a14x_rebuild=%lld a14x_rebuild_fail=%lld a14x_rr=%lld a14x_rr_fail=%lld a14x_guard=%lld a14x_evals=%lld a14x_box=%lld",
@@ -4629,6 +4674,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
     double gnew[64]; memcpy(gnew,h,sizeof(double)*(n+1)); gnew[n]=c;
     double rr[64]; int ok=1;
     long long rs_sc=0, rs_vec=0, rs_lanes=0, rs_early=0, rs_zero=0;   // root search work of this candidate (flushed once below)
+    if(a14x_tupon) memset(a14x_tvd[n], 0, sizeof(double)*(size_t)n);  // no tuple is valid until a lane finishes at its evaluated point
 #ifdef __AVX2__
     double lo_a[64], hi_a[64], flo_a[64];
     for(int i=0;i<n;i++){
@@ -4674,6 +4720,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
                                                      _mm256_cmp_pd(afm, _mm256_mul_pd(afp, _mm256_set1_pd(0x1p-34)), _CMP_LE_OQ)));
             __m256d ve = _mm256_andnot_pd(vm_z, _mm256_and_pd(vact, ok));
             rs_zero += __builtin_popcount(_mm256_movemask_pd(vm_z)); rs_early += __builtin_popcount(_mm256_movemask_pd(ve));
+            if(a14x_tupon){                                    // keep (fm, fp) of the finishing point for the child's three comparisons
+              const __m256i mi = _mm256_castpd_si256(ve);
+              _mm256_maskstore_pd(a14x_tf[n] + i, mi, vfm); _mm256_maskstore_pd(a14x_td[n] + i, mi, vfp);
+              _mm256_maskstore_pd(a14x_tvd[n] + i, mi, _mm256_set1_pd(1.0));
+            }
             vm_z = _mm256_or_pd(vm_z, ve);                     // done lanes: both ends collapse to x, the lane is frozen
           } else rs_zero += __builtin_popcount(_mm256_movemask_pd(vm_z));
           __m256d vupd = _mm256_andnot_pd(vm_z, vact);
@@ -4703,7 +4754,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
           double fm=0,fp=0; rs_sc++;
           for(int ii=0;ii<=n;ii++){ fp=fp*x+fm; fm=fm*x+gnew[ii]; }
           if(fm==0.0){ rs_zero++; lo=hi=x; break; }
-          if(a14x_rson && fp!=0.0 && isfinite(fm) && isfinite(fp) && fabs(fm) <= 0x1p-34*fabs(fp)){ rs_early++; lo=hi=x; break; }
+          if(a14x_rson && fp!=0.0 && isfinite(fm) && isfinite(fp) && fabs(fm) <= 0x1p-34*fabs(fp)){
+            rs_early++; lo=hi=x;
+            if(a14x_tupon){ a14x_tf[n][i]=fm; a14x_td[n][i]=fp; a14x_tvd[n][i]=1.0; }
+            break;
+          }
           if((fm>0)==(flo>0)){ lo=x; flo=fm; } else hi=x;
           double xn=(fp!=0)?x-fm/fp:(lo+hi)/2;
           if(xn<=lo||xn>=hi) xn=(lo+hi)/2;
@@ -4724,7 +4779,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
         double fm=0,fp=0; rs_sc++;
         for(int ii=0;ii<=n;ii++){ fp=fp*x+fm; fm=fm*x+gnew[ii]; }
         if(fm==0.0){ rs_zero++; lo=hi=x; break; }
-        if(a14x_rson && fp!=0.0 && isfinite(fm) && isfinite(fp) && fabs(fm) <= 0x1p-34*fabs(fp)){ rs_early++; lo=hi=x; break; }
+        if(a14x_rson && fp!=0.0 && isfinite(fm) && isfinite(fp) && fabs(fm) <= 0x1p-34*fabs(fp)){
+          rs_early++; lo=hi=x;
+          if(a14x_tupon){ a14x_tf[n][i]=fm; a14x_td[n][i]=fp; a14x_tvd[n][i]=1.0; }
+          break;
+        }
         if((fm>0)==(flo>0)){ lo=x; flo=fm; } else hi=x;
         double xn=(fp!=0)?x-fm/fp:(lo+hi)/2;
         if(xn<=lo||xn>=hi) xn=(lo+hi)/2;
@@ -4741,7 +4800,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
     }
     if(!ok && a14x_on){
       int site = a14x_brk ? A14X_BRK : ((rr[n-1]>=4.0-1e-10) ? A14X_NEAR4 : A14X_GAP);
-      if(a14x_keep(n, E, site)){ ok=1; if(a14x_brk) a14x_fix_rr(n, E, rr); }
+      if(a14x_keep(n, E, site)){ ok=1; if(a14x_brk){ a14x_fix_rr(n, E, rr); memset(a14x_tvd[n], 0, sizeof(double)*(size_t)n); } }
     }
     if(ok){
       if(samp_on && samp_pass==0){
@@ -4860,6 +4919,8 @@ int main(int argc,char**argv){
       a14x_tpon = a14x_kon && a14x_dbl_ok() && !(a14t && a14t[0]=='0' && a14t[1]==0);
       const char *a14r=getenv("ENUM_Q_BACKBONE_MARGINS_RS");        // "0": the root search keeps running to the old width (for comparisons)
       a14x_rson = a14x_tpon && !(a14r && a14r[0]=='0' && a14r[1]==0);
+      const char *a14u=getenv("ENUM_Q_BACKBONE_MARGINS_TUP");       // "0": no tuples, the trial point is evaluated from the coefficients (for comparisons)
+      a14x_tupon = a14x_rson && !(a14u && a14u[0]=='0' && a14u[1]==0);
       const char *a14a=getenv("ENUM_Q_BACKBONE_MARGINS_LOG_ALL");
       if(a14a && a14a[0]=='1' && a14a[1]==0) a14x_log_all = 1;
     }
