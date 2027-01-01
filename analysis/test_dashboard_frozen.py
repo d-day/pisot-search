@@ -1,6 +1,6 @@
 """The Nodes list's frozen-disk cell: how many, the data they hold of the size they were made at, and the cost a month.
 
-A frozen disk is a snapshot or the like that bills while nothing runs. docs/fleet.json lists them (disks.frozen), says
+A frozen disk is a snapshot or the like that bills while nothing runs. docs/disks.json lists them (disks.frozen), says
 how much data each holds (stored_gb) and what a stored GB costs a month (disks.rates). The page already reads that
 file, so the cell adds no request. Each disk is counted under the node it was made from (source_node).
 
@@ -63,10 +63,10 @@ FLEET = {'disks': {
 
 def _cells(fleet=None, **extra):
     """Expanded Nodes list after one render: {node name: its last cell's html}. None without node."""
-    # enable ora: the Oracle rows stay hidden until fleet.json (or this switch) turns them on
+    # enable ora: the Oracle rows stay hidden until the live node list (or this switch) turns them on
     step = {'now': NOW, 'orch': _orch(), 'orchClick': 'expand', 'enable': ['ora'], **extra}
     if fleet is not None:
-        step['fleet'] = fleet
+        step['disksFile'] = fleet
     pages = tr.render(step)
     if pages is None:
         return None
@@ -89,7 +89,7 @@ def test_empty_cells_until_the_file_is_read():
     # a file with no disk section changes nothing either
     cells = _cells({'nodes': []})
     assert all(c == '<span class="orch-frozen"></span>' for c in cells.values()), cells
-    print('[ok] every row keeps an empty last cell until fleet.json has disks')
+    print('[ok] every row keeps an empty last cell until disks.json has disks')
 
 
 def test_count_data_held_and_cost_per_node():
@@ -157,7 +157,7 @@ def test_the_tooltip_lists_each_disk():
 
 
 def test_the_real_file_renders_and_matches_its_own_numbers():
-    with open(os.path.join(tr.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
+    with open(os.path.join(tr.REPO, 'docs', 'disks.json'), encoding='utf-8') as f:
         fleet = json.load(f)
     nodes = sorted({d['source_node'] for d in fleet['disks']['frozen']})
     saved = list(NODES)
@@ -180,7 +180,7 @@ def test_the_real_file_renders_and_matches_its_own_numbers():
         assert int(shown_held) == int(held + 0.5) and int(shown_size) == int(size + 0.5), (n, c, held, size)
         shown_cost = float(re.search(r'fz-cost">≤?\$([\d.]+)/mo', c).group(1))
         assert abs(shown_cost - cost) < 0.006, (n, shown_cost, cost)
-    print(f'[ok] fleet.json: {len(nodes)} nodes with frozen disks, each cell equals the rounded sums worked out from the file')
+    print(f'[ok] disks.json: {len(nodes)} nodes with frozen disks, each cell equals the rounded sums worked out from the file')
 
 
 def test_the_cell_is_the_last_fixed_column_of_the_shared_grid():

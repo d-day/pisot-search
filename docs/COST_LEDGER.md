@@ -121,7 +121,7 @@ These are the costs and errors the ledger cannot see.
   On such a day each node gets AWS's figure (`billed_usd`), and the rest of the day (S3, the address, anything untagged) goes to `unattributed`.\
   Any other day, and any other cloud, is shared out by the nodes' modelled time that day, and a node with any such day says `est.`.\
   A billed day with no ledger time is left in `unattributed`, never spread, so days before the ledger started show up there.\
-  Nodes are mapped to clouds with the `nodes` setting, or `docs/fleet.json` when that is empty.\
+  Nodes are mapped to clouds with the `nodes` setting, or the cluster files and `docs/fleet.json` when that is empty.\
   The tag counts for AWS billing only from the day it was switched on (2026-12-26), so older days stay shared out.\
   Oracle's usage API did not group by the freeform tag, so Oracle stays shared out.
 - **Gaps at the edges:** the sidecar belongs to `run.sh`.\

@@ -173,7 +173,7 @@ Quota (`oci limits resource-availability get`) showed 13 E5, 16 E3, 10 Standard3
 - **Small group (`oci-burst.conf`, no `BURST_GROUP`):** `oci-<family>-ad<N>`, `status_oci_<family>_ad<N>.json`, dashboard `ORA-<FAMILY>`.
 - **Big node (`oci-burst.big.conf`, `BURST_GROUP=big`):** `oci-big-1`, `status_oci_big_1.json`, dashboard `ORA-E5-12` ([example](../cluster/ops/oci-burst.big.conf.example)).
 - **Replacing the small group with the big node (optional):** `bash cluster/ops/oci_burst.sh teardown`, then `bash cluster/ops/oci_burst.sh --conf cluster/ops/oci-burst.big.conf go`. Teardown archives only `/var/lib/pisot/data` to `~/pisot-archives`, then deletes machine and boot disk (`--preserve-boot-volume false`). Other disk files (e.g. `/var/lib/p1kit`) must be rebuilt.
-- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle nodes in `docs/fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
+- **Hint file:** `go` and `teardown` write `status_oci_config.json` (`group`, `nodes`, `updated_ts`) from generated cluster files. Dashboard starts ORA on from the Oracle machines in `status_fleet.json` instead ([DASHBOARD.md](DASHBOARD.md), "Provider switches").
 
 ### `oracle-small-3`
 

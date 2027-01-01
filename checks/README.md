@@ -11,7 +11,7 @@ Run all six with `make check`; GitHub Actions runs them alongside `make test` on
 | Ledger guard | `make check-results` | Fails build |
 | Survivor check | `make check-survivors` | Fails build |
 | Test notes | `make check-test-notes` | Fails build |
-| Fleet list | `make check-fleet` | Fails build |
+| Nodes, disks | `make check-fleet` | Fails build |
 | Docs lint | `make check-docs` | Warns only |
 
 ## What each check enforces
@@ -35,7 +35,8 @@ Each check targets a distinct failure mode.
   Repeated survivors are only noted.
   Does not prove search completeness or re-run LLL.
 - **Test descriptions:** validates `docs/test_notes.json` per `cluster/run_about.py` rules (three answers, short sentences, no code words, no copied text).
-- **Fleet list:** validates `docs/fleet.json` ([FLEET.md](../docs/FLEET.md)) against plan counts, cluster example files, dashboard, disk min/max bounds, and frozen disks by alias (no cloud IDs).
+- **Nodes and disks:** `check_nodes.py` checks the cluster example files, the dashboard's node names and feeds, and `docs/disks.json` (disk limits, frozen disks), with no list of nodes.
+- **Fleet list:** `check_fleet.py` validates `docs/fleet.json`, until that file is deleted, ([FLEET.md](../docs/FLEET.md)) against plan counts, cluster example files, dashboard, disk min/max bounds, and frozen disks by alias (no cloud IDs).
   Compares aliases with private `docs/disk_ids.local.json` on the laptop.
   Offline only; `verified_on` >30 days only warns.
   Tracks existence, not running state; `python3 checks/check_fleet.py --refresh` (read-only, WSL) diffs against clouds.

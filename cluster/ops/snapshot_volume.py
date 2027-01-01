@@ -5,7 +5,7 @@
     python3 cluster/ops/snapshot_volume.py detach ALIAS [--yes] [--dry-run]
     python3 cluster/ops/snapshot_volume.py status
 
-ALIAS is a frozen disk in docs/fleet.json (`aws-e1-archive`); NODE is a node there (`aws-east1`).
+ALIAS is a frozen disk in docs/disks.json (`aws-e1-archive`); NODE is an AWS node with a cluster file (`aws-east1`).
 This is the laptop half of docs/SNAPSHOT_INSPECT.md. The program job `cluster/snapshot_inspect.py`
 does the reading on the node. Run this where the cloud CLIs and docs/disk_ids.local.json are: in WSL.
 
@@ -30,7 +30,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'checks'))
-import check_fleet  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))
+import check_nodes  # noqa: E402
+import node_facts  # noqa: E402
 
 TAG = 'pisot-snapshot-inspect'
 DEVICE = '/dev/sdf'
@@ -73,11 +75,16 @@ def aws(run, region, *args, timeout=900):
         raise Stop('aws gave an answer this tool could not read: ' + scrub(out)[:200])
 
 
+def load_fleet():
+    """The frozen disks (docs/disks.json) and this computer's nodes (their cluster files)."""
+    return {**check_nodes.load_disks(), 'nodes': list(node_facts.nodes(None, node_facts.clusters_dir()).values())}
+
+
 def snapshot_of(fleet, ids, alias):
     """(region, snapshot id, size in GB) of an AWS frozen disk, or Stop."""
     d = next((x for x in fleet['disks']['frozen'] if x['alias'] == alias), None)
     if d is None:
-        raise Stop(f'`{alias}` is not a frozen disk in docs/fleet.json')
+        raise Stop(f'`{alias}` is not a frozen disk in docs/disks.json')
     if d['provider'] != 'aws' or d['kind'] != 'snapshot':
         raise Stop(f'`{alias}` is a {d["provider"]} {d["kind"]}; this tool reads AWS snapshots only')
     entries = ids.get('ids', ids)
@@ -90,7 +97,7 @@ def snapshot_of(fleet, ids, alias):
 def node_of(fleet, name):
     n = next((x for x in fleet['nodes'] if x['name'] == name), None)
     if n is None:
-        raise Stop(f'`{name}` is not a node in docs/fleet.json')
+        raise Stop(f'`{name}` has no cluster file on this computer')
     if n['provider'] != 'aws' or not n.get('cluster_file'):
         raise Stop(f'`{name}` is not an AWS node with a cluster file')
     return n
@@ -218,7 +225,7 @@ def status(fleet, ids, run, say=print):
 
 def main(argv=None, run=real_run, say=print, ask=input):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--ids', default=check_fleet.DISK_IDS, help='the private id file (default: docs/disk_ids.local.json)')
+    ap.add_argument('--ids', default=check_nodes.DISK_IDS, help='the private id file (default: docs/disk_ids.local.json)')
     sub = ap.add_subparsers(dest='cmd', required=True)
     for name in ('attach', 'detach', 'status'):
         p = sub.add_parser(name)
@@ -234,7 +241,7 @@ def main(argv=None, run=real_run, say=print, ask=input):
         return 2
     with open(a.ids, encoding='utf-8') as f:
         ids = json.load(f)
-    fleet = check_fleet.load()
+    fleet = load_fleet()
     try:
         if a.cmd == 'attach':
             return attach(fleet, ids, a.alias, a.node, run, a.yes, a.dry_run, say, ask)

@@ -174,7 +174,7 @@ Rules for reading cloud logs, listing disks, and avoiding data loss.
 - **`A1B0` twin wait:** a B δ=0 cell waits for its A δ=1 twin to cache candidates, then filters in seconds (e.g. B13 δ0 L8 took 2 s); a second node cannot speed it up.
 - **Oracle compartment:** nodes and boot volumes live in the `pisot` compartment, not tenancy root; find its id with `oci iam compartment list --compartment-id <tenancy>` (`oci bv boot-volume list` / `oci compute instance list` on root return empty).
 - **AWS list wrappers & GCP Hyperdisk quotas:** unwrap `Snapshots`/`Volumes`/`Images` from `aws ec2 describe-*`; GCP `DISKS_TOTAL_GB` ignores Hyperdisks (`storageBytes` is what snapshots bill, not source disk size).
-- **No cloud IDs in tracked docs:** use aliases in `docs/fleet.json` and keep IDs in gitignored `docs/disk_ids.local.json` (enforced by `make check-secrets`).
+- **No cloud IDs in tracked docs:** use aliases in `docs/disks.json` and keep IDs in gitignored `docs/disk_ids.local.json` (enforced by `make check-secrets`).
 - **Destructive Spot actions:** Spot root volumes have `DeleteOnTermination=true`, and cancelling a persistent Spot request while stopped terminates the instance and volume (~14 min later).\
   Snapshot and wait for `completed` before cancelling or terminating; to pause, stop the service instead.\
   To inspect a stopped disk safely, create a volume from a snapshot, attach to a throwaway Ubuntu helper in the same AZ, mount `-o ro,noload`, then tear down helper and copy volume.

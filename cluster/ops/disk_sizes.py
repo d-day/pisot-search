@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Read how much data each frozen disk holds, and record it in docs/fleet.json.
+"""Read how much data each frozen disk holds, and record it in docs/disks.json.
 
     python3 cluster/ops/disk_sizes.py                  read the clouds, print what each frozen disk holds; writes nothing
-    python3 cluster/ops/disk_sizes.py --write          also write `stored_gb` and `stored_on` into docs/fleet.json
+    python3 cluster/ops/disk_sizes.py --write          also write `stored_gb` and `stored_on` into docs/disks.json
     python3 cluster/ops/disk_sizes.py --ids PATH       use another copy of the private id file
 
 Run it where the cloud CLIs and docs/disk_ids.local.json are: in WSL on the laptop.
@@ -11,7 +11,7 @@ After --write, run `python3 checks/check_fleet.py --write` so docs/FLEET.md foll
 
 What "holds" means, per cloud (the dashboard shows it next to the disk's size):
   * AWS:    FullSnapshotSizeInBytes, the data in the snapshot. AWS bills only the blocks a snapshot adds to its
-            chain of snapshots, so this is the most the snapshot can cost. fleet.json marks the AWS rate as an upper bound.
+            chain of snapshots, so this is the most the snapshot can cost. disks.json marks the AWS rate as an upper bound.
   * Google: storageBytes, the bytes Google bills for the snapshot.
 Both are turned into GB the way the clouds count them (1 GB = 2^30 bytes), the unit disk sizes and prices use.
 Oracle has no frozen disks today; a cloud with no reader here is listed as "not read".
@@ -25,7 +25,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, 'checks'))
-import check_fleet  # noqa: E402
+import check_nodes  # noqa: E402
 
 GIB = 2 ** 30
 
@@ -88,14 +88,14 @@ def read_gcp(items, run):
     return found, notes
 
 
-def readings(fleet, ids, run):
-    """Ask each cloud about the frozen disks in fleet.json. Returns ({alias: reading}, notes)."""
+def readings(doc, ids, run):
+    """Ask each cloud about the frozen disks in disks.json. Returns ({alias: reading}, notes)."""
     if isinstance(ids, str):
         with open(ids, encoding='utf-8') as f:
             ids = json.load(f)
     entries = ids.get('ids', ids)
     aws, gcp, notes = [], [], []
-    for d in fleet['disks']['frozen']:
+    for d in doc['disks']['frozen']:
         e = entries.get(d['alias'])
         if not e or not e.get('id'):
             notes.append(f"{d['alias']}: no id in the private id file; not read")
@@ -111,10 +111,10 @@ def readings(fleet, ids, run):
     return found, notes + n1 + n2
 
 
-def changes(fleet, found):
+def changes(doc, found):
     """One line per frozen disk, and the list of (alias, new stored_gb) a --write would make."""
     lines, todo = [], []
-    for d in fleet['disks']['frozen']:
+    for d in doc['disks']['frozen']:
         a, r = d['alias'], found.get(d['alias'])
         if r is None:
             lines.append(f"?    {a}: not read (file keeps {d.get('stored_gb', 'nothing')})")
@@ -131,41 +131,41 @@ def changes(fleet, found):
     return lines, todo
 
 
-def apply(fleet, todo, today):
+def apply(doc, todo, today):
     for alias, stored in todo:
-        for d in fleet['disks']['frozen']:
+        for d in doc['disks']['frozen']:
             if d['alias'] == alias:
                 d['stored_gb'] = stored
                 d['stored_on'] = today
-    return fleet
+    return doc
 
 
-def save(fleet, path=check_fleet.FLEET_JSON):
+def save(doc, path=check_nodes.DISKS_JSON):
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(json.dumps(fleet, indent=2, ensure_ascii=False) + '\n')
+        f.write(json.dumps(doc, indent=2, ensure_ascii=False) + '\n')
 
 
-def main(argv=None, run=check_fleet.real_run, today=None):
+def main(argv=None, run=check_nodes.real_run, today=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--write', action='store_true', help='write stored_gb and stored_on into docs/fleet.json')
-    ap.add_argument('--ids', default=check_fleet.DISK_IDS, help='the private id file (default: docs/disk_ids.local.json)')
+    ap.add_argument('--write', action='store_true', help='write stored_gb and stored_on into docs/disks.json')
+    ap.add_argument('--ids', default=check_nodes.DISK_IDS, help='the private id file (default: docs/disk_ids.local.json)')
     a = ap.parse_args(argv)
     if not os.path.exists(a.ids):
         print(f"no id file at {a.ids}: it lives on the laptop only (git ignores it); pass --ids PATH", file=sys.stderr)
         return 2
-    fleet = check_fleet.load()
-    found, notes = readings(fleet, a.ids, run)
-    lines, todo = changes(fleet, found)
+    doc = check_nodes.load_disks()
+    found, notes = readings(doc, a.ids, run)
+    lines, todo = changes(doc, found)
     print('\n'.join(lines + [f"note {n}" for n in notes]))
     if a.write:
         if not todo:
             print('nothing read, so nothing written')
             return 1
         day = today or datetime.date.today().isoformat()
-        save(apply(fleet, todo, day))
-        print(f"wrote stored_gb for {len(todo)} frozen disk(s) into docs/fleet.json; now run `python3 checks/check_fleet.py --write`")
+        save(apply(doc, todo, day))
+        print(f"wrote stored_gb for {len(todo)} frozen disk(s) into docs/disks.json; now run `python3 checks/check_fleet.py --write`")
     else:
-        print(f"read {len(found)} of {len(fleet['disks']['frozen'])}; nothing was changed (add --write to record it)")
+        print(f"read {len(found)} of {len(doc['disks']['frozen'])}; nothing was changed (add --write to record it)")
     return 1 if notes and not found else 0
 
 

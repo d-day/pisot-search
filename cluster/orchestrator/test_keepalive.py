@@ -3,7 +3,7 @@
     python3 -m unittest cluster.orchestrator.test_keepalive -v
 
 Nothing is touched: the `oci` call and every other subprocess call are replaced, and the settings and state files
-live in a temporary folder. The one real file read is docs/fleet.json, whose idle rule the script uses.
+live in a temporary folder. The one real file read is idle_rule.json beside the script.
 """
 import contextlib
 import io

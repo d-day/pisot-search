@@ -169,7 +169,7 @@ class Main(unittest.TestCase):
                 json.dump(IDS, f)
             out = io.StringIO()
             saved = []
-            with mock.patch.object(ds.check_fleet, 'load', return_value=fleet()), \
+            with mock.patch.object(ds.check_nodes, 'load_disks', return_value=fleet()), \
                     mock.patch.object(ds, 'save', side_effect=saved.append), contextlib.redirect_stdout(out):
                 rc = ds.main(['--ids', ids] + argv, run=cloud, today='2026-12-25')
         return rc, out.getvalue(), saved

@@ -1,4 +1,4 @@
-<!-- Generated from docs/fleet.json by `python3 checks/check_fleet.py --write`. Do not edit by hand. -->
+<!-- Generated from docs/fleet.json and docs/disks.json by `python3 checks/check_fleet.py --write`. Do not edit by hand. -->
 
 # Fleet
 
@@ -207,6 +207,6 @@ Then run `python3 checks/check_fleet.py --write` and commit `docs/FLEET.md`.
 * **Dashboard:** each tag and status feed in `docs/dashboard.html` is a node here, and the other way round.
 * **Free Arm:** the A1 nodes together stay inside the free allowance.
 * **Disk sizes:** each node's disk is between its smallest and largest, and a largest that differs from the provider's has a reason.
-* **Frozen disks:** each has an alias, size, date, source node and a keep-until; the file holds no cloud id (the secret scan rules apply to it).
+* **Frozen disks:** each has an alias, size, date, source node and a keep-until; `docs/disks.json` holds no cloud id (the secret scan rules apply to it).
 * **Private ids:** on the laptop, which has `docs/disk_ids.local.json`, every frozen disk must have an id there, and an id with no entry here is a warning. Elsewhere this is skipped.
 * **Not checked:** the live clouds. This file is only as new as `verified_on`; it warns after 30 days. `--refresh` reads the clouds and prints the differences, and changes nothing.

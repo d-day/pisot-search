@@ -40,7 +40,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - OFF-BY-DEFAULT: New behaviour stays off until it is approved.
 - PROVE-IT: For search/pipeline changes, show identical output against `main` or measured numbers; treat `BUDGET_EXCEEDED` survivors as undecided.
 - DIAGNOSTICS: Build in counters or logs from the start so new code paths show whether they ran and what they did.
-- DISKS: Default small disks (`50 GB` Oracle); declare `--disk-gb` for large data, keep resumed runs on the same node, and record disks by alias in `docs/fleet.json` (cloud IDs in gitignored `docs/disk_ids.local.json`).
+- DISKS: Default small disks (`50 GB` Oracle); declare `--disk-gb` for large data, keep resumed runs on the same node, and record disks by alias in `docs/disks.json` (cloud IDs in gitignored `docs/disk_ids.local.json`).
 
 ## Testing and benchmarking
 

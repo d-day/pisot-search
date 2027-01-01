@@ -54,8 +54,9 @@ A switch hides the provider's status pill.
 * **One visit only:** `?disable=ora,aws` hides those providers for that visit and saves nothing.
 * **Totals still count:** the totals, the heat map and its work marks include every provider, switched on or not.\
   The sparkline draws the nodes of the providers switched on.
-* **Oracle starts on when an Oracle node exists:** there is one Oracle switch, ORA, for every Oracle node.\
-  The page reads `docs/fleet.json` and switches ORA on if a node of group `oracle` has state `exists`.
+* **Oracle starts on when an Oracle machine exists:** there is one Oracle switch, ORA, for every Oracle node.\
+  The page reads the live node list, `status_fleet.json`, and switches ORA on if an Oracle node there has a machine, running or stopped.
+  * **Flex nodes:** one with no machine has state `none` and does not count; with a machine it counts like any other.
   * **No file:** if it cannot be read, or lists no such node, ORA starts off.
   * **Old names:** `oracle`, `oci`, `ora-small`, `ora-big`, `big` and a saved `orb` all mean ORA, in a `?disable=` link and in a saved setting.
   * **Running:** ORA also switches itself on, with no banner, once any Oracle node runs, and stays on for the visit.\
@@ -69,7 +70,7 @@ So the page does not let a running provider stay hidden.
 
 * **What happens:** if a provider is switched off while it is running, the page switches it back on.\
   If you switched it off by hand during this visit, a red banner names the provider and says why, and stays until you press Dismiss.\
-  A provider that was off from the start (ORA with no Oracle node in `docs/fleet.json`, or a choice saved earlier) comes back on quietly.
+  A provider that was off from the start (ORA with no Oracle machine in `status_fleet.json`, or a choice saved earlier) comes back on quietly.
 * **What counts as running:** a live feed, or a node that a fresh orchestrator file lists as `running` ([ORCHESTRATOR.md](ORCHESTRATOR.md)).\
   A stale feed or an old orchestrator file does not count.
 * **When a switch works again:** once the provider has stopped, switching it off sticks.
@@ -125,7 +126,7 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
     It reads its own feed (`status_oci_free_micro.json`); while the orchestrator's file is fresh the row says `running`, because that file comes from the same machine.
   * **Disk:** a live row ends in `disk used/total GB`, read by the node itself (`watch_status.py`, field `disk`, GB of 2^30 bytes) once a minute.\
     It is a measurement, so a stopped node shows none, and it turns amber at 85% full.\
-    The planned sizes stay in `docs/fleet.json`; set `PISOT_DISK_PATH` to measure a disk other than the one holding the watcher.
+    The smallest and largest size per cloud are in `docs/disks.json`; set `PISOT_DISK_PATH` to measure a disk other than the one holding the watcher.
 * **No refresh button:** the bar redraws with the rest of the page each time it polls. `Nodes` is its only button; `analysis/test_dashboard_orchbar.py` checks that.
 
 ## Frozen disks in the Nodes list
@@ -135,7 +136,7 @@ The last cell of each node's row shows the ones made from that node, so what it 
 
 * **What it shows:** `🧊 3`, `28.65/160 GB` and `≤$1.43/mo`.\
   That is how many there are, the data they hold out of the size they were made at, and the monthly cost of holding that data.
-* **Where it comes from:** `docs/fleet.json` (`disks.frozen` and `disks.rates`), which the page already reads every few minutes.\
+* **Where it comes from:** `docs/disks.json` (`disks.frozen` and `disks.rates`), which the page reads every few minutes.\
   A disk counts under its `source_node`, wherever it is stored.
 * **`≤` before a cost:** the figure is at most the bill.\
   AWS bills only the blocks a snapshot adds to its chain, and the size AWS reports is the whole snapshot.
@@ -147,18 +148,18 @@ The last cell of each node's row shows the ones made from that node, so what it 
 
 ### Keeping the figures current
 
-The sizes and rates are written into `docs/fleet.json`.\
+The sizes and rates are written into `docs/disks.json`.\
 They are only as new as the day they were read, which the hover shows.
 
 * **Read them:** `python3 cluster/ops/disk_sizes.py`, in WSL where the cloud tools and the private id file are.\
   It lists and describes snapshots, which is free, and matches each one to its alias by the id file.\
   It prints no id and writes nothing.
 * **Record them:** add `--write`, then run `python3 checks/check_fleet.py --write` so `docs/FLEET.md` follows.
-* **Rates:** `disks.rates` in `docs/fleet.json`, each with its source and the day it was read.\
+* **Rates:** `disks.rates` in `docs/disks.json`, each with its source and the day it was read.\
   Change them by hand when a cloud changes its price.
 * **Checked:** `make check-fleet` fails on a missing rate, a stored size above the disk's size, or a stored size with no date.\
   It only warns about a disk whose data has not been read.
-* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`.
+* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`, `checks/test_nodes.py` (the checks).
 
 ## Flex node colours
 

@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'ops'))
 sys.path.insert(0, HERE)
 import evaluate as ev  # noqa: E402
+import example_nodes  # noqa: E402
 
 
 def row(key, nodes=100, survivors=(), elapsed=10.0):
@@ -503,14 +504,16 @@ class VerdictAndQuote(unittest.TestCase):
 
     def test_quote_cost_uses_reference_cells_and_fleet(self):
         ref_cells = [c['cell'] for c in ev.load_reference()]
-        q = ev.quote_cost(ref_cells)
+        with example_nodes.only(ev.node_facts):
+            q = ev.quote_cost(ref_cells)
         self.assertEqual(len(q['known_cells']), len(ref_cells))
         self.assertEqual(q['unknown_cells'], [])
         self.assertGreater(q['core_seconds'], 0)
         self.assertIsNotNone(q['node'])
         self.assertGreater(q['est_cost_usd'], 0)
         self.assertIn('cost quote:', ev.format_quote(q))
-        q_unknown = ev.quote_cost(['B17.1.9'], rows={})
+        with example_nodes.only(ev.node_facts):
+            q_unknown = ev.quote_cost(['B17.1.9'], rows={})
         self.assertEqual(q_unknown['known_cells'], [])
         self.assertEqual(q_unknown['unknown_cells'], ['B17.1.9'])
         self.assertIn('no prior ledger timing', ev.format_quote(q_unknown))
