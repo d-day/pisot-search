@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check src/index.js && node --check src/autoraise.js && node --check src/cilimits.js",
+    "check": "node --check src/index.js && node --check src/autoraise.js && node --check src/cilimits.js && node --check src/snapshot.js",
     "test": "node --test"
   }
 }

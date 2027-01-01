@@ -7,6 +7,7 @@
 //   GET /node?feed=<id>   WebSocket, nodes only: Authorization: Bearer <PULSE_TOKEN>
 //   GET /ws               WebSocket, read-only, for dashboards
 //   GET /latest           newest pulse per feed (JSON)
+//   GET /snapshot?f=...   the named public status files in one reply (off unless SNAPSHOT_BASE is set; snapshot.js)
 //   GET /stats            usage counters per UTC day (JSON)
 //   POST /ddb/escalate    authenticated DynamoDB symmetric cap step-up (100..700; off by default)
 //   POST /ddb/lower       DynamoDB cap step-down to 100 or 25: the orchestrator only (Bearer CI_LIMITS_TOKEN), after a Bark tap
@@ -22,6 +23,7 @@
 
 import { step as ciStep } from './cilimits.js';
 import { settings as autoSettings, decide as autoDecide, BACKOFF_MS } from './autoraise.js';
+import { build as buildSnapshot, parseNames, sameTag } from './snapshot.js';
 
 const FEED_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const MAX_PULSE_BYTES = 16 * 1024;
@@ -212,6 +214,11 @@ export default {
     } else if (url.pathname === '/ws') {
       if (!upgrade) return new Response('WebSocket only', { status: 426 });
       if (!originOk(req, env)) return new Response('origin not allowed', { status: 403 });
+    } else if (url.pathname === '/snapshot') {
+      if (!env.SNAPSHOT_BASE) return json({ ok: false, error: 'snapshot disabled' }, 404);
+      if (req.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405);
+      if (!originOk(req, env)) return new Response('origin not allowed', { status: 403 });
+      if (!parseNames(url.searchParams.get('f'))) return json({ ok: false, error: 'bad file list' }, 400);
     } else if (url.pathname !== '/latest' && url.pathname !== '/stats') {
       return new Response('not found', { status: 404 });
     }
@@ -226,6 +233,7 @@ export class Relay {
     this.env = env;
     this.latest = new Map();   // feed -> newest pulse text (memory only)
     this.lastAt = new Map();   // feed -> ms of last accepted pulse
+    this.files = new Map();    // name -> newest copy of a public status file (memory only; snapshot.js)
     this.flushedAt = Date.now();
     this.counts = Relay.zero();
     this.ddbByHost = new Map(); // host -> {ddb, ms}: newest ddb telemetry per node (memory only)
@@ -278,7 +286,7 @@ export class Relay {
   static zero() {
     return { pulses_in: 0, pulse_bytes_in: 0, delivered: 0, delivered_bytes: 0,
              dropped_rate: 0, dropped_size: 0, node_connects: 0,
-             viewer_connects: 0, viewers_rejected: 0, peak_viewers: 0 };
+             viewer_connects: 0, viewers_rejected: 0, peak_viewers: 0, snapshots: 0 };
   }
 
   viewers() { return this.ctx.getWebSockets('viewer'); }
@@ -324,6 +332,13 @@ export class Relay {
       } catch (e) {}
       return json({ ok: true });
     }
+    if (url.pathname === '/snapshot') {
+      const { body, etag } = await buildSnapshot(this.files, parseNames(url.searchParams.get('f')), this.env.SNAPSHOT_BASE);
+      this.counts.snapshots++;
+      await this.flush(false);
+      const headers = { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-cache', etag };
+      return sameTag(req.headers.get('if-none-match'), etag) ? new Response(null, { status: 304, headers }) : new Response(body, { headers });
+    }
     if (url.pathname === '/latest') {
       const feeds = {};
       for (const [k, v] of this.latest) feeds[k] = JSON.parse(v);
@@ -357,6 +372,7 @@ export class Relay {
       this.ctx.acceptWebSocket(server, ['viewer']);
       server.serializeAttachment({ role: 'viewer' });
       this.counts.viewer_connects++;
+      if (this.env.SNAPSHOT_BASE) { try { server.send('{"snapshot":true}'); } catch (e) {} }   // the page may use GET /snapshot
       for (const text of this.latest.values()) {
         try { server.send(text); this.counts.delivered++; this.counts.delivered_bytes += text.length; } catch (e) {}
       }
