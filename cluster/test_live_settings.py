@@ -74,10 +74,10 @@ class Values(unittest.TestCase):
         for name in ('PISOT_BUDGET_USD', 'PISOT_REF', 'PISOT_T_MAX', 'PISOT_NTFY_TOPIC', 'PISOT_POWEROFF_WHEN_IDLE', 'nope'):
             self.assertEqual(LS.parse_value(name, 1), (False, 'not a live setting'))
 
-    def test_the_list_is_the_ten_settings_of_phases_one_and_two(self):
+    def test_the_list_is_the_eleven_settings_of_phases_one_and_two(self):
         self.assertEqual(sorted(LS.SCHEMA), ['PISOT_AWS_LIB', 'PISOT_BARK_TTL_SEC', 'PISOT_DISK_WARN_PCT', 'PISOT_IDLE_GRACE_SEC',
-                                              'PISOT_JOBS_STAY_FOR_HELD_MIN', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_SHARE_LONG_SEC',
-                                              'PISOT_STATUS_FULL_SEC', 'PISOT_WINDOW', 'PISOT_WORKERS'])
+                                              'PISOT_JOBS_STAY_FOR_HELD_MIN', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_QCACHE_REUSE',
+                                              'PISOT_SHARE_LONG_SEC', 'PISOT_STATUS_FULL_SEC', 'PISOT_WINDOW', 'PISOT_WORKERS'])
 
     def test_the_walk_engine_is_not_a_live_setting(self):
         # Switching it needs a drained queue and clean local progress on every node (docs/ASTRA_WALK_FAST.md, "One walk per
@@ -86,8 +86,10 @@ class Values(unittest.TestCase):
         self.assertEqual(LS.parse_value('PISOT_ASTRA_WALK', 'fast'), (False, 'not a live setting'))
 
     def test_the_job_start_settings_are_in_the_list_and_the_others_are_not_among_them(self):
-        self.assertEqual(sorted(LS.AT_JOB_START), ['PISOT_AWS_LIB', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_SHARE_LONG_SEC',
-                                                    'PISOT_WINDOW', 'PISOT_WORKERS'])
+        self.assertEqual(sorted(LS.AT_JOB_START), ['PISOT_AWS_LIB', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_QCACHE_REUSE',
+                                                    'PISOT_SHARE_LONG_SEC', 'PISOT_WINDOW', 'PISOT_WORKERS'])
+        self.assertEqual(sorted(LS.PROOF_EXEMPT), ['PISOT_QCACHE_REUSE'])       # a proof job keeps the node's own value
+        self.assertLessEqual(LS.PROOF_EXEMPT, LS.AT_JOB_START)
         self.assertLessEqual(LS.AT_JOB_START, set(LS.SCHEMA))
         # the phase 1 settings apply while the node runs
         self.assertFalse(LS.AT_JOB_START & {'PISOT_IDLE_GRACE_SEC', 'PISOT_DISK_WARN_PCT', 'PISOT_BARK_TTL_SEC'})
@@ -147,6 +149,8 @@ class StartEnv(Tmp):
         self.assertTrue(LS.overridden('PISOT_PIECE_QUEUE_SHARE_SEC', {'PISOT_TEST_FLOWLINE_ENABLED': '0'}))
         self.assertTrue(LS.overridden('PISOT_AWS_LIB', {'PISOT_TEST_AWS_LIB': '0'}))
         self.assertFalse(LS.overridden('PISOT_WORKERS', {'PISOT_TEST_WINDOW': '9'}))
+        self.assertTrue(LS.overridden('PISOT_QCACHE_REUSE', {'PISOT_TEST_QCACHE_REUSE': '1'}))
+        self.assertFalse(LS.overridden('PISOT_QCACHE_REUSE', {'PISOT_TEST_AWS_LIB': '1'}))
 
     def test_the_test_overrides_are_the_ones_run_sh_really_applies(self):
         with open(os.path.join(HERE, 'node', 'run.sh')) as f:
@@ -154,6 +158,18 @@ class StartEnv(Tmp):
         for name, others in LS.TEST_OVERRIDES.items():
             for other in others:
                 self.assertIn(other, run_sh, (name, other))
+
+    def test_the_reuse_switch_is_a_flag_checked_before_anything_is_written(self):
+        for good in (0, 1, '0', '1'):
+            self.assertEqual(LS.parse_value('PISOT_QCACHE_REUSE', good)[0], True, good)
+        for bad in (2, -1, True, 'off', '', 0.5):
+            self.assertFalse(LS.parse_value('PISOT_QCACHE_REUSE', bad)[0], bad)
+        self.assertEqual(LS.parse_value('PISOT_QCACHE_REUSE', 7), (False, 'must be 0 or 1'))
+
+    def test_a_proof_job_is_not_handed_the_live_reuse_switch(self):
+        self.put_local({'PISOT_QCACHE_REUSE': 0, 'PISOT_WINDOW': 4})
+        self.assertEqual(LS.start_env(env=self.env, path=self.path), {'PISOT_QCACHE_REUSE': '0', 'PISOT_WINDOW': '4'})
+        self.assertEqual(LS.start_env(env=self.env, path=self.path, proof=True), {'PISOT_WINDOW': '4'})
 
     def test_a_worker_count_is_only_for_one_node(self):
         values, source, errors = LS.merge(doc(PISOT_WORKERS=16, PISOT_WINDOW=4), doc(PISOT_BARK_TTL_SEC=5))
@@ -500,6 +516,31 @@ class JobStart(LoopCase):
             self.assertNotIn('PISOT_PIECE_QUEUE_SHARE_SEC', counted if 'PISOT_TEST_FLOWLINE_ENABLED' in own else set())
             self.assertIn('PISOT_WORKERS', counted)                      # nothing of the job's replaces it
 
+    def test_the_live_reuse_switch_reaches_a_test_job_and_is_counted(self):
+        x = self.loop({'PISOT_QCACHE_REUSE': '1'})
+        self.put_local({'PISOT_QCACHE_REUSE': 0})
+        env, said = self.start(x, self.job('q'))
+        self.assertEqual(env['PISOT_QCACHE_REUSE'], '0')                  # the bucket's value stands in for node.env's
+        self.assertEqual(x.job_live, {'PISOT_QCACHE_REUSE': '0'})
+        self.assertIn('q: live settings PISOT_QCACHE_REUSE=0', said)     # the start line says where it came from
+        self.assertEqual(x.env, {'PISOT_QCACHE_REUSE': '1'})
+
+    def test_a_proof_job_keeps_the_nodes_own_reuse_value(self):
+        for own, want in (({}, None), ({'PISOT_QCACHE_REUSE': '0'}, '0'), ({'PISOT_QCACHE_REUSE': '1'}, '1')):
+            x = self.loop(own)
+            self.put_local({'PISOT_QCACHE_REUSE': 0 if want != '0' else 1, 'PISOT_WINDOW': 3})
+            env, said = self.start(x, self.job('p', proof=True, queue=self.PROOF_Q))
+            self.assertEqual(env.get('PISOT_QCACHE_REUSE'), want, own)
+            self.assertEqual(x.job_live, {'PISOT_WINDOW': '3'}, own)      # not counted as applied
+            self.assertNotIn('PISOT_QCACHE_REUSE', said)
+
+    def test_a_test_runs_own_reuse_choice_wins_and_is_not_counted(self):
+        x = self.loop()
+        self.put_local({'PISOT_QCACHE_REUSE': 0})
+        env, said = self.start(x, self.job('t', settings={'PISOT_TEST_QCACHE_REUSE': '1'}))
+        self.assertEqual(x.job_live, {})                                  # run.sh exports PISOT_TEST_QCACHE_REUSE over it
+        self.assertNotIn('PISOT_QCACHE_REUSE', said)
+
     def test_with_no_live_value_the_environment_is_what_it_was(self):
         for own in ({}, {'PISOT_WORKERS': '4', 'PISOT_AWS_LIB': '1'}):
             x = self.loop(own)
@@ -596,6 +637,29 @@ class Command(unittest.TestCase):
         (action, name, detail), _ = self.told[-1]
         self.assertEqual((action, name), ('config', 'fleet'))
         self.assertIn('every node: PISOT_IDLE_GRACE_SEC = 180', detail)
+
+    def test_the_reuse_switch_is_written_and_every_change_tells_the_phone(self):
+        rc, out = self.run_cmd('set', ['PISOT_QCACHE_REUSE=0'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(self.store.objs['fleet'])['settings'], {'PISOT_QCACHE_REUSE': 0})
+        self.assertIn('PISOT_QCACHE_REUSE: used when the next job starts', out)
+        (action, name, detail), _ = self.told[-1]
+        self.assertEqual((action, name), ('config', 'fleet'))
+        self.assertIn('PISOT_QCACHE_REUSE = 0', detail)
+        self.run_cmd('set', ['PISOT_QCACHE_REUSE=1'])
+        self.assertIn('PISOT_QCACHE_REUSE 0 -> 1', self.told[-1][0][2])
+        told = len(self.told)
+        self.run_cmd('clear', ['PISOT_QCACHE_REUSE'])
+        self.assertEqual(len(self.told), told + 1)
+        self.assertIn('cleared PISOT_QCACHE_REUSE', self.told[-1][0][2])
+
+    def test_a_reuse_value_out_of_range_writes_nothing_and_tells_nobody(self):
+        told = len(self.told)
+        for bad in ('PISOT_QCACHE_REUSE=2', 'PISOT_QCACHE_REUSE=off'):
+            with self.assertRaises(SystemExit):
+                self.run_cmd('set', [bad])
+        self.assertNotIn('fleet', self.store.objs)
+        self.assertEqual(len(self.told), told)
 
     def test_a_second_set_changes_only_what_it_names_and_reports_the_old_value(self):
         self.run_cmd('set', ['PISOT_IDLE_GRACE_SEC=180'])

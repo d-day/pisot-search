@@ -808,7 +808,7 @@ class Loop:
         else:
             # The live job-start settings go in as if node.env held them, so a job's own setting (its worker count) wins.
             # What the job itself sets (its worker count, a test run's PISOT_TEST_WINDOW and the like) is not counted.
-            live = LS.start_env(env=self.env, path=self.live_path)
+            live = LS.start_env(env=self.env, path=self.live_path, proof=bool(job['proof']))
             env = J.job_env(dict(self.env, **live), self.node, self.store.uri, job)
             self.job_live = {k: v for k, v in live.items() if env.get(k) == v and not LS.overridden(k, env)}
             if self.job_live:

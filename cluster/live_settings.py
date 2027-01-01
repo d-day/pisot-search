@@ -62,11 +62,18 @@ SCHEMA = {
     'PISOT_SHARE_LONG_SEC': ('int', 0, 600, 'seconds before a long piece is split for idle cores (0 = never)'),
     'PISOT_PIECE_QUEUE_SHARE_SEC': ('int', 0, 600, 'the same timer for a job that uses the piece queue'),
     'PISOT_AWS_LIB': ('flag', 0, 1, '1: S3 calls run inside the worker with the pinned library; 0: one aws command per call'),
+    # The one phase 2 setting that touches what a cell may skip (A1 and B0 finishing from the shared A1B0 Q-cache,
+    # muse-resume/pipeline/qcache_reuse.py), so a proof job never takes it live (PROOF_EXEMPT). Unset = reuse on, as before.
+    'PISOT_QCACHE_REUSE': ('flag', 0, 1, '0: A1 and B0 never finish from the shared A1B0 Q-cache (test jobs only); 1 or unset: as before'),
 }
 # Not here: PISOT_ASTRA_WALK. Switching the walk engine needs the queue drained and clean local progress on every node
 # (docs/ASTRA_WALK_FAST.md, "One walk per queue"); a live value would switch each node at its own next job.
 # The settings read when a job starts, not while it runs: the job loop passes them to run.sh with the job.
-AT_JOB_START = frozenset(('PISOT_WORKERS', 'PISOT_WINDOW', 'PISOT_SHARE_LONG_SEC', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_AWS_LIB'))
+AT_JOB_START = frozenset(('PISOT_WORKERS', 'PISOT_WINDOW', 'PISOT_SHARE_LONG_SEC', 'PISOT_PIECE_QUEUE_SHARE_SEC', 'PISOT_AWS_LIB',
+                         'PISOT_QCACHE_REUSE'))
+# Job-start settings a proof job never takes from the bucket: it runs the node's own value (node.env), as before.
+# Reuse on a proof node is a PROOF-PATH decision made per node (docs/reviews/twin-pair_A17_reuse_off_review.md, section 6).
+PROOF_EXEMPT = frozenset(('PISOT_QCACHE_REUSE',))
 # Only in a node's own file: nodes have 2 to 32 cores, so one fleet-wide worker count would be wrong for most of them.
 NODE_ONLY = frozenset(('PISOT_WORKERS',))
 # What a test job can set that replaces the live value inside run.sh (a test run's own choice wins).
@@ -75,6 +82,7 @@ TEST_OVERRIDES = {
     'PISOT_SHARE_LONG_SEC': ('PISOT_TEST_SHARE_LONG_SEC', 'PISOT_TEST_FLOWLINE_ENABLED'),
     'PISOT_PIECE_QUEUE_SHARE_SEC': ('PISOT_TEST_PIECE_QUEUE_SHARE_SEC', 'PISOT_TEST_FLOWLINE_ENABLED'),
     'PISOT_AWS_LIB': ('PISOT_TEST_AWS_LIB',),
+    'PISOT_QCACHE_REUSE': ('PISOT_TEST_QCACHE_REUSE',),
 }
 # Not here: PISOT_STARTUP_BENCH and PISOT_UP_PUSH. Both are read once at boot, before the job loop has read S3, and a
 # machine that was off has a local file older than MAX_AGE_SEC by then, so a live value could never reach them.
@@ -208,11 +216,11 @@ def effective(name, default, env=None, path=None, now=None):
     return str(default) if own is None or own == '' else str(own)
 
 
-def start_env(env=None, path=None, now=None):
+def start_env(env=None, path=None, now=None, proof=False):
     """{name: text} of the live values a job starting now should get, for the job loop to merge into its environment.
-    Only AT_JOB_START settings."""
+    Only AT_JOB_START settings; a proof job leaves out PROOF_EXEMPT ones (it keeps the node's own value)."""
     got = {}
-    for name in sorted(AT_JOB_START):
+    for name in sorted(AT_JOB_START - (PROOF_EXEMPT if proof else frozenset())):
         value = get(name, env=env, path=path, now=now)
         if value is not None:
             got[name] = value

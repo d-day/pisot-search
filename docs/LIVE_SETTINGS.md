@@ -14,8 +14,8 @@ python3 cluster/ops/job.py config show                             # what is set
 
 ## What can be changed
 
-Ten settings in two groups, each with a range that is checked before anything is written.
-The first five apply while the node runs; the second five apply to the next job.
+Eleven settings in two groups, each with a range that is checked before anything is written.
+The first five apply while the node runs; the other six apply to the next job.
 
 ### While the node runs (phase 1)
 
@@ -39,7 +39,7 @@ These apply within about `10 s`, even to a node that is busy with a job.
 
 ### When the next job starts (phase 2)
 
-The performance knobs. None changes which cells are searched or what is excluded; they change how fast the work runs and how it is shared.
+The performance knobs, and one switch (`PISOT_QCACHE_REUSE`, below). The knobs do not change which cells are searched or what is excluded; they change how fast the work runs and how it is shared.
 
 | Setting | Range | Meaning |
 |---|---|---|
@@ -48,6 +48,7 @@ The performance knobs. None changes which cells are searched or what is excluded
 | `PISOT_SHARE_LONG_SEC` | 0 to 600 | Share timer, seconds; 0 never. |
 | `PISOT_PIECE_QUEUE_SHARE_SEC` | 0 to 600 | The same timer, piece queue. |
 | `PISOT_AWS_LIB` | 0 or 1 | S3 inside the worker, or `aws`. |
+| `PISOT_QCACHE_REUSE` | 0 or 1 | `0`: A1 and B0 never finish from the shared A1B0 Q-cache. Test jobs only. |
 
 * **Read when a job starts.** `run.sh` and `worker.py` read these once, so the job loop hands them over with the job, as if the node's own `node.env` held them. A job already running keeps what it started with; the next job gets the new value.
 * **A job's own setting wins.** A job that names its worker count (`--workers`) keeps it, and a test run's `PISOT_TEST_WINDOW`, `PISOT_TEST_SHARE_LONG_SEC`, `PISOT_TEST_PIECE_QUEUE_SHARE_SEC`, `PISOT_TEST_FLOWLINE_ENABLED` or `PISOT_TEST_AWS_LIB` replaces the live value inside `run.sh`.
@@ -56,6 +57,11 @@ The performance knobs. None changes which cells are searched or what is excluded
 * **Too many workers** only slows a node down once they pass its cores, or can run it out of memory; the range stops at `128`, the same bound as the window. A low value does not shrink the load of a work-list job, whose items each get `workers // item concurrency`, at least one.
 * **`PISOT_AWS_LIB=0` has a cost.** The piece queue needs `botocore` inside the worker, and without the pinned copy a node with no system one refuses to start such a job. Use `0` only to test; `1` is the default.
 * **`config show` says** `read; ... used from the next job` until a job has started with the value, then `applied`. A job with its own setting never takes the live one, so that value can stay at `read`; after a `clear`, the line names what the last job started with.
+* **`PISOT_QCACHE_REUSE=0` turns off a shortcut, and is for test jobs.** With `0`, A1 and B0 cells are enumerated and never finished from the shared A1B0 Q-cache (`muse-resume/pipeline/qcache_reuse.py`, `docs/reviews/twin-pair_A17_reuse_off_review.md`). Unset or `1` is today's behaviour; nothing changes until someone sets a value.
+* **A proof job ignores the live value.** It runs the node's own `PISOT_QCACHE_REUSE` from `node.env`, as before, and `config show` never counts it as applied for a proof job. Turning reuse off on proof nodes stays a per-node `PROOF-PATH` decision (review section 6). `config set` still pings the phone for every change.
+* **A test run's own choice wins.** `PISOT_TEST_QCACHE_REUSE` replaces the live value inside `run.sh`, which logs `PISOT_QCACHE_REUSE=<v> from PISOT_TEST_QCACHE_REUSE` at the start of the job.
+* **Where the value came from,** in that job's node log: `live settings PISOT_QCACHE_REUSE=0` (the bucket), the `run.sh` line above (a test setting), or neither (`node.env`, or unset). The worker's own `qcache_reuse=off` line shows the value it ended up with.
+* **Mixed nodes stop a shared test run.** A shared test run locks to the value of the first node that touches it and the others stop when theirs differs, so set it fleet-wide (no `--node`) or on every node of the run.
 * **The walk engine is not here.** Changing `PISOT_ASTRA_WALK` needs the queue drained and clean local progress on every node (`docs/ASTRA_WALK_FAST.md`, "One walk per queue"), which a value each node reads at its own next job cannot give. It stays a decision in `node.env` or `set_env.sh`.
 
 ## Where it lives and who wins

@@ -491,6 +491,11 @@ fresh; run_node PISOT_POST=off PISOT_TEST_CLAIM_ORDER=balanced PISOT_TEST_SPLIT_
 grep -qE '^PISOT_(CLAIM_ORDER|SPLIT_DEPTH|LAZY_CLAIM)=' "$STUB_ARGS_LOG.env" && fail "scheduling test settings must not change proof work"
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-qc0 PISOT_TEST_QCACHE_REUSE=0 | grep -q 'exit=0' || fail "PISOT_TEST_QCACHE_REUSE=0 failed"
 grep -qx 'PISOT_QCACHE_REUSE=0' "$STUB_ARGS_LOG.env" || fail "missing PISOT_QCACHE_REUSE=0"
+grep -q 'PISOT_QCACHE_REUSE=0 from PISOT_TEST_QCACHE_REUSE' "$TMP/run.log" || fail "a test run's reuse override must be said at start"
+# Without the test setting, the node's own (or the job loop's live) value passes through and run.sh says nothing extra.
+fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-qcn PISOT_QCACHE_REUSE=0 | grep -q 'exit=0' || fail "node PISOT_QCACHE_REUSE=0 failed"
+grep -qx 'PISOT_QCACHE_REUSE=0' "$STUB_ARGS_LOG.env" || fail "node's PISOT_QCACHE_REUSE=0 lost"
+grep -q 'from PISOT_TEST_QCACHE_REUSE' "$TMP/run.log" && fail "no test setting, so no override line"
 fresh; run_node PISOT_POST=off PISOT_MODE=speculative PISOT_SPECULATIVE_RUN_ID=fl-qc2 PISOT_TEST_QCACHE_REUSE=2 | grep -q 'exit=2' || fail "bad PISOT_TEST_QCACHE_REUSE must exit 2"
 fresh; run_node PISOT_POST=off PISOT_TEST_QCACHE_REUSE=0 | grep -q 'exit=0' || fail "proof run with PISOT_TEST_QCACHE_REUSE failed"
 grep -qE '^PISOT_QCACHE_REUSE=' "$STUB_ARGS_LOG.env" && fail "PISOT_TEST_QCACHE_REUSE must not change proof work"

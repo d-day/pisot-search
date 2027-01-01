@@ -399,6 +399,8 @@ if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_QCACHE_REUSE:-}" ]; then
     0|1) ;;
     *) log "bad PISOT_TEST_QCACHE_REUSE=$PISOT_TEST_QCACHE_REUSE (expected 0 or 1)"; exit 2 ;;
   esac
+  # Said at start so a log shows which of node.env, the bucket (job_loop's "live settings" line) or this test setting decided.
+  log "PISOT_QCACHE_REUSE=$PISOT_TEST_QCACHE_REUSE from PISOT_TEST_QCACHE_REUSE (replaces the node.env and bucket value for this test run)"
   export PISOT_QCACHE_REUSE="$PISOT_TEST_QCACHE_REUSE"
 fi
 if [ "$MODE" = speculative ] && [ -n "${PISOT_TEST_WALK:-}" ]; then

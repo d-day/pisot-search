@@ -49,6 +49,14 @@ class Format(unittest.TestCase):
     def test_a_job_is_a_test_unless_it_says_proof(self):
         self.assertFalse(J.check(job())['proof'])
 
+    def test_the_nodes_own_reuse_switch_reaches_every_kind_of_job_unchanged(self):
+        # PISOT_QCACHE_REUSE is not in REPLACED and is no PISOT_TEST_ name: node.env's (or the bucket's, via the job loop)
+        # value is what a proof job, a test job and a program job run with. Only a test run's PISOT_TEST_QCACHE_REUSE replaces it.
+        for extra in (dict(proof=True, queue=PROOF_Q), {}, dict(settings={'PISOT_TEST_QCACHE_REUSE': '1'})):
+            env = J.job_env({'PISOT_QCACHE_REUSE': '0'}, 'n1', URI, J.check(job(**extra)))
+            self.assertEqual(env['PISOT_QCACHE_REUSE'], '0', extra)
+        self.assertNotIn('PISOT_QCACHE_REUSE', J.job_env({}, 'n1', URI, J.check(job(proof=True, queue=PROOF_Q))))
+
     def test_refused(self):
         bad = [
             dict(jid='../x'), dict(jid='a/b'), dict(jid=''), dict(jid='x' * 65), dict(t_min=0), dict(t_min=10),
