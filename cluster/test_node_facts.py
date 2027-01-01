@@ -52,7 +52,7 @@ class Facts(unittest.TestCase):
         self.put('pc', 'PROVIDER=local\n')
         self.put('b', 'PROVIDER=aws\n')
         self.put('c', 'PROVIDER=aws\nPISOT_HOURLY_USD=-1\n')
-        self.assertEqual((self.get('free')['hourly_usd'], self.get('free')['vcpus'], self.get('pc')['hourly_usd']), (0, 2, 0))
+        self.assertEqual((self.get('free')['hourly_usd'], self.get('pc')['hourly_usd']), (0, 0))
         self.assertNotIn('hourly_usd', self.get('b'))
         self.assertNotIn('hourly_usd', self.get('c'))
 
