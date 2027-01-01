@@ -1,5 +1,4 @@
-"""The facts about a node come from its cluster file first, docs/fleet.json second (cluster/node_facts.py)."""
-import json
+"""The facts about a node come from its cluster file, and from nowhere else (cluster/node_facts.py)."""
 import os
 import sys
 import tempfile
@@ -25,42 +24,46 @@ class Facts(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
-        self.dir = os.path.join(t.name, 'clusters')
-        os.mkdir(self.dir)
-        os.mkdir(os.path.join(t.name, 'docs'))
-        self.repo, self.fleet = t.name, os.path.join(t.name, 'docs', 'fleet.json')
+        self.dir = t.name
 
     def put(self, name, text):
         with open(os.path.join(self.dir, name + '.env'), 'w', encoding='utf-8') as f:
             f.write(text)
 
-    def list(self, *nodes):
-        with open(self.fleet, 'w', encoding='utf-8') as f:
-            json.dump({'nodes': list(nodes)}, f)
-
     def get(self, name):
-        return node_facts.nodes(self.fleet, self.dir).get(name)
+        return node_facts.nodes(self.dir).get(name)
 
     def size(self, text):
         self.put('x', text)
         return self.get('x').get('vcpus')
 
-    def test_the_cluster_file_wins_and_the_list_fills_the_gaps(self):
-        self.put('a', AWS)
-        self.list({'name': 'a', 'provider': 'aws', 'hourly_usd': 0.52, 'vcpus': 8, 'place': 'us-west-2'},
-                  {'name': 'b', 'provider': 'gcp', 'vcpus': 32})
-        a = self.get('a')
-        self.assertEqual((a['hourly_usd'], a['vcpus'], a['spot'], a['place']), (0.40, 32, True, 'us-west-2'))
-        self.assertEqual(self.get('b')['vcpus'], 32)           # no cluster file on this computer
+    def test_a_cluster_file_gives_size_price_place_and_spot(self):
+        self.put('a', AWS + 'AWS_REGION=us-west-2\n')
+        self.assertEqual(self.get('a'), {'name': 'a', 'cluster_file': 'a', 'provider': 'aws', 'spot': True,
+                                         'place': 'us-west-2', 'vcpus': 32, 'hourly_usd': 0.40})
+        self.assertIsNone(self.get('b'))                       # no cluster file on this computer
 
-    def test_a_node_the_list_calls_terminated_stays_terminated(self):
-        self.put('a', AWS)
-        self.list({'name': 'a', 'state': 'terminated'})
-        self.assertEqual(self.get('a')['state'], 'terminated')
+    def test_a_file_that_names_no_cloud_is_no_node(self):
+        self.put('x', 'PISOT_HOURLY_USD=0.40\n')
+        self.assertIsNone(self.get('x'))
 
-    def test_a_flex_node_needs_no_entry_in_the_list(self):
+    def test_a_free_machine_costs_0_and_a_missing_price_is_unknown(self):
+        self.put('free', 'PROVIDER=oci\nOCI_SHAPE=VM.Standard.E2.1.Micro\nPISOT_HOURLY_USD=0\n')
+        self.put('pc', 'PROVIDER=local\n')
+        self.put('b', 'PROVIDER=aws\n')
+        self.put('c', 'PROVIDER=aws\nPISOT_HOURLY_USD=-1\n')
+        self.assertEqual((self.get('free')['hourly_usd'], self.get('pc')['hourly_usd']), (0, 0))
+        self.assertNotIn('hourly_usd', self.get('b'))
+        self.assertNotIn('hourly_usd', self.get('c'))
+
+    def test_the_orchestrators_machine_takes_no_jobs_whatever_its_file_says(self):
+        for more in ('', 'PISOT_TAKES_JOBS=yes\n'):
+            self.put('oci-free-micro', 'PROVIDER=oci\n' + more)
+            self.assertIs(self.get('oci-free-micro')['takes_jobs'], False, more)
+
+    def test_a_flex_node(self):
         self.put('flex-1', FLEX)
-        f = self.get('f1')                                     # no fleet.json at all
+        f = self.get('f1')
         self.assertEqual((f['cluster_file'], f['vcpus'], f['spot'], f['hourly_usd']), ('flex-1', 64, True, 0.248))
 
     def test_the_size_of_each_kind_of_machine(self):
@@ -82,20 +85,17 @@ class Facts(unittest.TestCase):
         self.assertEqual(self.get('x')['vcpus'], 32)
 
     def test_nothing_readable_gives_nothing(self):
-        self.assertEqual(node_facts.nodes('/no/such/file.json', '/no/such/folder'), {})
+        self.assertEqual(node_facts.nodes('/no/such/folder'), {})
 
-    def test_every_reader_answers_with_no_fleet_json(self):
+    def test_every_reader_answers_from_the_cluster_files(self):
         self.put('aws-x', AWS)
         self.put('flex-1', FLEX)
         self.put('micro', MICRO)
-        with mock.patch.object(wake, 'REPO', self.repo), mock.patch.object(wake.W, 'clusters_dir', lambda: self.dir), \
-                mock.patch.object(interrupt, 'REPO', self.repo), mock.patch.object(evaluate, 'FLEET', self.fleet), \
-                mock.patch.object(wake.W, 'FLEET', self.fleet), \
-                mock.patch.object(node_facts, 'clusters_dir', lambda: self.dir), \
-                mock.patch.object(cost, '__file__', os.path.join(self.repo, 'cluster', 'cost.py')):
-            self.assertEqual(wake.nodes_that_take_no_jobs(), {'micro'})
+        with mock.patch.object(wake.W, 'clusters_dir', lambda: self.dir), \
+                mock.patch.object(node_facts, 'clusters_dir', lambda: self.dir):
+            self.assertEqual(wake.nodes_that_take_no_jobs(), {'micro', 'oci-free-micro'})
             self.assertEqual(wake.node_vcpus({'name': 'flex-1', 'node': 'f1'}), 64)
-            self.assertEqual(interrupt.fleet_entry('aws-x')['cluster_file'], 'aws-x')
+            self.assertEqual(interrupt.node_entry('aws-x')['cluster_file'], 'aws-x')
             self.assertEqual(cost.fleet_clouds(), {'aws-x': 'aws', 'f1': 'oci', 'micro': 'oci'})
             self.assertEqual(evaluate.quote_cost(['B17.1.9'], rows={})['node'], 'f1')
             meta = wake.W.load_fleet_meta()

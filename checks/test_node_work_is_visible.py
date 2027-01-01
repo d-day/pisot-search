@@ -328,7 +328,6 @@ OUTSIDE_THE_HARNESS = {}
 # is a way for a person to run their own command. This list may only shrink.
 LIBRARY_USERS = {
     'cluster/orchestrator/watchdog.py': 'the orchestrator reads a cluster\'s settings and node state and starts a node, with three fixed snippets',
-    'checks/check_fleet.py': 'check_fleet --refresh reads a node\'s power state with one fixed snippet (node_state)',
 }
 # Loading the library in a shell: `. lib.sh`, `. ./lib.sh`, `. "$1/lib.sh"`, `source ops/lib.sh`,
 # alone on a line, after `;`, `&&`, `|`, `(`, or inside a quoted string handed to `bash -c`.

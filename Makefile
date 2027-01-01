@@ -229,7 +229,6 @@ test-pages:
 	@printf '%s\n' \
 	  "$(PYTHON) analysis/test_exclusion_library.py" \
 	  "$(PYTHON) analysis/test_test_runs.py --only $(PAGES_RUN_TESTS)" \
-	  "$(PYTHON) -m unittest discover -s checks -p test_fleet.py -v" \
 	  "$(PYTHON) -m unittest discover -s checks -p test_nodes.py -v" \
 	| $(PYTHON) checks/run_parallel.py -j $(TEST_JOBS) --python "$(PYTHON)" --script-dir analysis --scripts $(PAGES_SCRIPTS) --priority test_exclusion_library.py --stdin
 
@@ -328,7 +327,6 @@ check-test-notes:
 
 check-fleet:
 	$(PYTHON) checks/check_nodes.py
-	$(PYTHON) checks/check_fleet.py
 
 check-docs:
 	$(PYTHON) checks/check_docs.py --base "$(BASE)"

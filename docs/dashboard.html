@@ -3809,7 +3809,7 @@ function orchFrozenCell(name) {
     (/^undecided/i.test(i.keep) ? ' · keep-until undecided' : ''));
   const on = g.items.map(i => i.on).filter(Boolean).sort()[0];
   const tip = [`${name}: ${g.n} frozen disk${g.n > 1 ? 's' : ''}, billed while nothing runs`, ...lines,
-    `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/disks.json, docs/FLEET.md`].join('\n');
+    `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/disks.json`].join('\n');
   return `<span class="orch-frozen" title="${orchEsc(tip)}"><b class="fz-n">🧊 ${g.n}</b>` +
     (known
       ? `<span class="fz-gb"><b>${Math.round(held)}</b>/${Math.round(g.size)} GB</span>`

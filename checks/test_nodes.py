@@ -73,6 +73,10 @@ class Nodes(unittest.TestCase):
         self.has(self.err(self.page("LOCAL: 'local-pc' }", "LOCAL: 'local-pc', 'AWS-X9': 'aws-x9' }")), 'AWS-X9', 'no feed')
         self.has(self.err('<html></html>'), 'could not read')
 
+    def test_the_orchestrators_tag_reads_the_machine_that_takes_no_jobs(self):
+        self.has(self.err(self.page('status_oci_free_micro.json', 'status_oci_other.json')), 'ORCH', 'takes no jobs')
+        self.has(self.err(self.page('const DEFAULT_ORCH_NODE', 'const DEFAULT_GONE')), 'ORCH', 'takes no jobs')
+
     def test_limits_are_required_for_each_cloud(self):
         del self.doc['disk_limits']['oci']
         self.has(self.err(), 'disk_limits.oci')
@@ -92,6 +96,84 @@ class Nodes(unittest.TestCase):
         err, warn = cn.problems(self.doc, self.dir, PAGE, today=datetime.date(2027, 6, 1), ids=None)
         self.assertEqual(err, [])
         self.assertTrue(any('disks.verified_on' in w for w in warn), warn)
+
+
+class Disks(unittest.TestCase):
+    """docs/disks.json: the frozen disks, their rates and the private id file."""
+
+    def setUp(self):
+        self.doc = copy.deepcopy(cn.load_disks())
+        self.frozen = self.doc['disks']['frozen']
+        # The tests edit disks by position; the real file may list none, so add made-up ones.
+        for i in range(4):
+            self.frozen.insert(i, dict(DISK, alias=f'made-up-disk-{i}'))
+
+    def check(self, ids=None, **kw):
+        return cn.problems(self.doc, html=PAGE, ids=ids, **kw)
+
+    def test_the_private_id_file_matches_when_this_machine_has_it(self):
+        ids = cn.read_ids()
+        if ids is None:
+            self.skipTest('no docs/disk_ids.local.json here (normal on CI)')
+        self.assertEqual(cn.problems(cn.load_disks(), html=PAGE, ids=ids, today=datetime.date(2026, 12, 25)), ([], []))
+
+    def test_fields_are_required(self):
+        del self.frozen[0]['keep_until']
+        self.frozen[1]['source_node'] = 'no-such-node'
+        self.frozen[2]['size_gb'] = 0
+        self.frozen[3]['kind'] = 'cake'
+        err, _ = self.check()
+        for word in ('keep_until', 'no-such-node', 'size_gb', 'cake'):
+            self.assertTrue(any(word in e for e in err), (word, err))
+
+    def test_stored_data_and_rates_are_checked(self):
+        self.frozen[0]['stored_gb'] = 999                   # more than the disk's size
+        self.frozen[1]['stored_gb'] = -1                    # not positive
+        del self.frozen[2]['stored_on']                     # no day it was read
+        self.frozen.append(dict(DISK, alias='made-up-google-disk', provider='gcp', place='us', source_node='gcs-cent1',
+                                stored_gb=1.0))
+        rates = self.doc['disks']['rates']
+        del rates['gcp']                                    # a stored Google disk with no rate
+        rates['aws']['usd_per_gb_month'] = 0
+        del rates['aws']['basis']
+        err, _ = self.check()
+        for word in ('more than size_gb', 'stored_gb must be a positive', 'stored_on date', 'disks.rates.gcp is missing',
+                     'usd_per_gb_month must be a positive', 'missing field `basis`'):
+            self.assertTrue(any(word in e for e in err), (word, err))
+
+    def test_a_disk_with_no_stored_size_only_warns(self):
+        del self.frozen[0]['stored_gb'], self.frozen[0]['stored_on']
+        err, warn = self.check()
+        self.assertEqual(err, [])
+        self.assertTrue(any('made-up-disk-0' in w and 'disk_sizes.py' in w for w in warn), warn)
+
+    def test_the_real_file_has_every_stored_size_and_a_rate_for_each_cloud_that_has_one(self):
+        disks = cn.load_disks()['disks']
+        for d in disks['frozen']:
+            self.assertGreater(d.get('stored_gb', 0), 0, d['alias'])
+            self.assertLessEqual(d['stored_gb'], d['size_gb'], d['alias'])
+            self.assertIsNotNone(cn.month_usd(d, disks['rates']), d['alias'])
+
+    def test_month_cost_is_data_held_times_the_rate(self):
+        rates = {'aws': {'usd_per_gb_month': 0.05}}
+        self.assertAlmostEqual(cn.month_usd({'provider': 'aws', 'stored_gb': 20}, rates), 1.0)
+        self.assertIsNone(cn.month_usd({'provider': 'aws'}, rates))
+        self.assertIsNone(cn.month_usd({'provider': 'gcp', 'stored_gb': 5}, rates))
+
+    def test_duplicate_alias(self):
+        self.frozen[1]['alias'] = self.frozen[0]['alias']
+        self.assertTrue(any('appears twice' in e for e in self.check()[0]))
+
+    def test_private_id_file_checks(self):
+        ids = {d['alias']: 'x' for d in self.frozen}
+        err, warn = self.check(ids)
+        self.assertEqual(err, [])
+        self.assertTrue(all('does not list' in w or 'days old' in w for w in warn), warn)
+        err, _ = self.check({k: v for k, v in ids.items() if k != 'made-up-disk-0'})
+        self.assertTrue(any('made-up-disk-0' in e and 'no id' in e for e in err), err)
+        _, warn = self.check(dict(ids, **{'mystery-disk': 'x', 'disk:aws-east1': 'x'}))
+        self.assertTrue(any('mystery-disk' in w for w in warn), warn)
+        self.assertFalse(any('disk:aws-east1' in w for w in warn), warn)
 
 
 if __name__ == '__main__':

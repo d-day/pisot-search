@@ -872,7 +872,7 @@ class AttributeBilledTest(unittest.TestCase):
             m = cost.fleet_clouds()
         self.assertEqual(m.get('gcs-cent1'), 'gcp')
         self.assertEqual(m.get('aws-east1'), 'aws')
-        self.assertEqual(cost.fleet_clouds('/no/such/file.json'), {})
+        self.assertEqual(cost.fleet_clouds(), {})
 
 
 if __name__ == '__main__':

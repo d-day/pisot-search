@@ -36,7 +36,6 @@ sys.path.insert(0, HERE)
 import node_facts  # noqa: E402
 
 REFERENCE = os.path.join(REPO, 'analysis', 'reference_cells.json')
-FLEET = os.path.join(REPO, 'docs', 'fleet.json')
 SOUNDNESS_NOTE = 'Matching answers show nothing known was lost. They do not show the cut is sound.'
 SECONDS_MAX = 2500      # ledger seconds of a single reference cell
 PAIR_MAX = 15000        # ledger seconds of the first cell of a pair (see pick)
@@ -257,11 +256,11 @@ def build_verdict(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
     }
 
 
-def quote_cost(cells, reference_path=REFERENCE, fleet_path=None, rows=None):
+def quote_cost(cells, reference_path=REFERENCE, rows=None):
     """Estimate core-seconds, wall time, and dollar cost for a list of cells.
 
     Reads timings from reference_cells.json first, then ledger rows. Uses the cheapest wakeable
-    node in the cluster files and docs/fleet.json (state=exists, takes_jobs!=false, non-local, hourly_usd>0, vcpus).
+    node in this computer's cluster files (takes_jobs!=false, non-local, hourly_usd>0, vcpus).
     """
     ref_sec = {}
     if reference_path and os.path.isfile(reference_path):
@@ -291,11 +290,10 @@ def quote_cost(cells, reference_path=REFERENCE, fleet_path=None, rows=None):
             known.append(cell)
         else:
             unknown.append(cell)
-    fleet = node_facts.nodes(fleet_path or FLEET, None if fleet_path else node_facts.clusters_dir())
+    fleet = node_facts.nodes(node_facts.clusters_dir())
     wakeable = [
         n for n in fleet.values()
-        if n.get('state') == 'exists'
-        and n.get('takes_jobs', True) is not False
+        if n.get('takes_jobs', True) is not False
         and n.get('provider') != 'local'
         and (n.get('hourly_usd') or 0) > 0
         and (n.get('vcpus') or 0) > 0
@@ -311,7 +309,7 @@ def quote_cost(cells, reference_path=REFERENCE, fleet_path=None, rows=None):
         notes.append(f'{len(unknown)} cell(s) have no prior ledger timing: {", ".join(unknown[:5])}'
                      + ('...' if len(unknown) > 5 else ''))
     if node is None:
-        notes.append('no wakeable priced node found in fleet.json')
+        notes.append('no node with a price and a size in the cluster files on this computer')
     return {
         'cells': list(cells),
         'known_cells': known,

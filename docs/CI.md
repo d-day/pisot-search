@@ -34,7 +34,7 @@ Pictures and archives under `docs/` count too.
 
 - **Read by a test:** `AGENTS.md`, `docs/FABLE_REVIEW.md`, `docs/CUTS_AND_EXCLUSIONS.md`, `docs/COST_ACCOUNTING.md`, `docs/JOBS.md`, and a few more.
   These run `analysis`, `fleet` and `cluster`.
-- **Pages and data:** `docs/dashboard.html`, `docs/fleet.json` and the other `.html`, `.json` and `.js` files under `docs/` are never docs only.
+- **Pages and data:** `docs/dashboard.html`, `docs/disks.json` and the other `.html`, `.json` and `.js` files under `docs/` are never docs only.
 - **Renames:** the diff lists both the old and the new path, so code renamed into `docs/` is code.
 - **New mentions:** `checks/test_classify_paths.py` fails when a test names a documentation file that is in neither `READ_BY_TESTS` nor `MENTIONED_ONLY`.
 
@@ -60,12 +60,12 @@ The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `clus
 `make test-pages` runs every test that reads those files:\\
 
 - **Page tests:** the ones above.
-- **Node checks:** `checks/test_nodes.py` and `checks/test_fleet.py`.
+- **Node check:** `checks/test_nodes.py`.
 - **Run pages:** the 20 page-drawing tests of `analysis/test_test_runs.py` (`PAGES_RUN_TESTS` in the `Makefile`).
 
 `checks/test_classify_paths.py` fails when another test starts reading a page file, or when a new page-drawing test is not in the list.
 
-`docs/fleet.json`, `docs/disks.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster and frontier tests read them too.
+`docs/disks.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster and frontier tests read them too.
 
 A full run never uses the `pages` tier; `analysis`, `fleet` and `cluster` cover it.
 

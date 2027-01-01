@@ -25,9 +25,7 @@ def only(node_facts):
                 name = f[:-len('.env.example')]
                 shutil.copy(os.path.join(CLUSTERS, f), os.path.join(d, NODE_OF.get(name, name) + '.env'))
         real = node_facts.nodes
-        none = os.path.join(d, 'no-list.json')
-        # a caller that names its own list (path given, so no cluster files) still gets that list
-        with mock.patch.object(node_facts, 'nodes', lambda path, clusters=None: real(none, d) if clusters else real(path)):
+        with mock.patch.object(node_facts, 'nodes', lambda clusters: real(d)):
             yield
 
 

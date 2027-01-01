@@ -775,10 +775,9 @@ def build_report(recs, standing_rows, billed_rows, nodes_cloud, since, until, co
             'generated_ts': int(time.time())}
 
 
-def fleet_clouds(path=None):
-    """{node: cloud} from the cluster files and docs/fleet.json, or {} when neither can be read. path: that list alone."""
-    fleet = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'fleet.json')
-    known = node_facts.nodes(fleet, None if path else node_facts.clusters_dir())
+def fleet_clouds():
+    """{node: cloud} from the cluster files, or {} when there are none."""
+    known = node_facts.nodes(node_facts.clusters_dir())
     return {name: n['provider'] for name, n in known.items() if n.get('provider')}
 
 

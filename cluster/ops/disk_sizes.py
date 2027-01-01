@@ -7,7 +7,7 @@
 
 Run it where the cloud CLIs and docs/disk_ids.local.json are: in WSL on the laptop.
 It only lists and describes snapshots, which costs nothing, and it never prints a cloud id.
-After --write, run `python3 checks/check_fleet.py --write` so docs/FLEET.md follows.
+After --write, run `make check-fleet`, which checks the new figures.
 
 What "holds" means, per cloud (the dashboard shows it next to the disk's size):
   * AWS:    FullSnapshotSizeInBytes, the data in the snapshot. AWS bills only the blocks a snapshot adds to its
@@ -163,7 +163,7 @@ def main(argv=None, run=check_nodes.real_run, today=None):
             return 1
         day = today or datetime.date.today().isoformat()
         save(apply(doc, todo, day))
-        print(f"wrote stored_gb for {len(todo)} frozen disk(s) into docs/disks.json; now run `python3 checks/check_fleet.py --write`")
+        print(f"wrote stored_gb for {len(todo)} frozen disk(s) into docs/disks.json; now run `make check-fleet`")
     else:
         print(f"read {len(found)} of {len(doc['disks']['frozen'])}; nothing was changed (add --write to record it)")
     return 1 if notes and not found else 0

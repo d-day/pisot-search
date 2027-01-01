@@ -77,7 +77,7 @@ def aws(run, region, *args, timeout=900):
 
 def load_fleet():
     """The frozen disks (docs/disks.json) and this computer's nodes (their cluster files)."""
-    return {**check_nodes.load_disks(), 'nodes': list(node_facts.nodes(None, node_facts.clusters_dir()).values())}
+    return {**check_nodes.load_disks(), 'nodes': list(node_facts.nodes(node_facts.clusters_dir()).values())}
 
 
 def snapshot_of(fleet, ids, alias):

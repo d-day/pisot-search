@@ -1051,7 +1051,9 @@ class FleetStatusTest(unittest.TestCase):
             {'name': 'aws-east2', 'mode': 'watch', 'provider': 'aws', 'state': 'stopped', 'spend_usd': 1.25, 'hold': 'stop.sh'},
             {'name': 'aws-east1', 'mode': 'watch', 'provider': 'aws', 'state': 'running', 'spend_usd': 2.0},
         ]
-        doc = w.fleet_status(rows, now=1030)
+        import example_nodes
+        with example_nodes.only(self.wd.node_facts):        # whether a node is spot comes from its cluster file
+            doc = w.fleet_status(rows, now=1030)
         self.assertEqual(doc['v'], 1)
         self.assertEqual(doc['age_sec'], 30)
         self.assertEqual(doc['stale_after_sec'], 300)
