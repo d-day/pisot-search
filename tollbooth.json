@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T10:46:02Z",
+ "generated_at": "2027-01-01T10:48:22Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,45 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/ledger-store-manifest-no-delete",
-   "conclusion": "success",
-   "created": "2027-01-01T09:22:49Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53118789165,
-   "jobs": 19,
-   "longest_job": 91.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 1017,
-   "slowest_checkout": 9.0,
-   "start_spread": 108.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     74.3,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     64.5,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 48.9,
-    "changes": 1.5,
-    "checks": 9.1,
-    "cluster": 24.9,
-    "enum": 1.6,
-    "fleet": 15.9,
-    "gap": 6.0,
-    "turnstile": 3.0,
-    "wait": 3.0
-   },
-   "wall": 114.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/live-budget-cap",
    "conclusion": "success",
@@ -1355,6 +1316,51 @@
     "wait": 3.0
    },
    "wall": 146.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/proven-margins-backbone",
+   "conclusion": "success",
+   "created": "2027-01-01T10:46:07Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53127541985,
+   "jobs": 21,
+   "longest_job": 103.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 1012,
+   "slowest_checkout": 4.0,
+   "start_spread": 113.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     94.3,
+     60.0
+    ],
+    [
+     "bash cluster/ops/test_ops.sh",
+     62.1,
+     60.0
+    ],
+    [
+     "analysis/test_a14_backbone_margins.py",
+     61.8,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 51.9,
+    "changes": 3.5,
+    "checks": 4.5,
+    "cluster": 20.9,
+    "enum": 2.0,
+    "fleet": 7.8,
+    "gap": 2.0,
+    "rust": 20.4,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 118.0,
    "warn_sec": 200.0
   }
  ],
