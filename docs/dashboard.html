@@ -504,7 +504,7 @@
   @media(max-width:640px){.action-slots.many{grid-template-columns:repeat(var(--cols,4),10px);width:auto;min-width:0;max-width:none}}
   @keyframes heatPulse{50%{opacity:.55}}
   .hcell .x{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#c7d2ea;text-shadow:0 1px 4px #000;pointer-events:none}
-  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}#heatEventKey .ev:last-child{flex-basis:100%;text-align:right;color:#64748b}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}
+  .peak-caption{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#2ee6a8;opacity:.85;text-align:center;margin-top:8px}.event-key{display:flex;flex-wrap:wrap;justify-content:center;gap:3px 11px;margin-top:7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:#8d9cbd}.event-key .ev{white-space:nowrap}#heatEventKey .ev:last-child{flex-basis:100%;text-align:right;color:#64748b}.event-key .emo{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-3px;font-size:13px;line-height:1}.event-key b{color:#c4d2ee}.event-key .ev.tick .emo{animation:evTick .26s ease-out var(--tick-delay,0s)}@keyframes evTick{0%{transform:none}35%{transform:translateY(-3px) scale(1.25)}100%{transform:none}}
   .cell-detail{display:flow-root;background:#0e1528;border:1px solid #1f2b4d;border-radius:10px;padding:11px 14px;margin-top:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#c4d2ee;min-height:44px}
   #heatTooltip{position:fixed;z-index:50;pointer-events:none;background:#0d1428;border:1px solid #2a3a66;border-radius:10px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.65;color:#c4d2ee;box-shadow:0 12px 32px rgba(0,0,0,.55);max-width:280px;opacity:0;transition:opacity .12s}
   @media(max-width:640px){.heat-card{padding:14px 12px}.heat-row{grid-template-columns:46px repeat(14,minmax(0,1fr)) 40px;gap:2px}.heat-row.certified::before{width:5px;box-shadow:0 0 7px rgba(34,197,94,.85)}.rowlabel{font-size:11px;padding-left:8px}.rowlabel small{display:none}.rowlabel .cert-word{display:none}.rowlabel .cert{margin-top:1px}.rowlabel .cert .emoji-fixed{width:16px;min-width:16px;max-width:16px;font-size:14px}.emoji-fixed{width:13px;min-width:13px;max-width:13px;font-size:12px}.action-slots{grid-template-columns:repeat(4,10px);gap:1px;width:43px;min-width:43px;max-width:43px}.action-slot{width:10px;min-width:10px;max-width:10px;height:13px;font-size:9px}.action-slot span{width:10px;min-width:10px;max-width:10px}.rowpct{font-size:10.5px}.event-key{font-size:9.5px;gap:3px 8px}.colhead{font-size:9.5px}.hcell{padding:1px;gap:1px;border-radius:4px}.hcell .x{font-size:11px}.rowlabel{white-space:nowrap}.exp-star{display:inline}.heat-legend{gap:3px 8px;font-size:10px;margin-bottom:7px}.heat-legend .li{gap:3px}.heat-legend .sw{width:10px;height:10px;border-radius:3px;font-size:7.5px;line-height:10px}.heat-legend .emoji-fixed{width:10px;min-width:10px;max-width:10px;font-size:9px}}
@@ -557,7 +557,7 @@
   .ping-ring.beat{opacity:1}
   .ping-ring.beat:after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid #2ee6a8;animation:pingRing .9s ease-out}
   @keyframes pingRing{0%{transform:scale(.6);opacity:1}100%{transform:scale(1.9);opacity:0}}
-  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.beat:after{animation:none}}
+  @media(prefers-reduced-motion:reduce){.work-fill{transition:none}.ping-ring.beat:after,.dot.beat:after,.event-key .ev.tick .emo{animation:none}}
   /* flex Oracle nodes: ordinary rows of the Nodes list, with the machine and the last tries folded behind the name */
   .flex-more-btn { all: unset; cursor: pointer; color: var(--text); font-weight: 600; }
   .flex-more-btn:focus-visible { outline: 2px solid #38bdf8; border-radius: 4px; }
@@ -2690,7 +2690,7 @@ function actionTip(ev) {
   if (!ev) return 'Normal — no unusual action';
   const task = ev.case != null && ev.L != null ? ` · ${ev.case}${ev.t} d${ev.delta} L${ev.L}` : '';
   const ts = Date.parse(ev.ts || '');
-  const age = Number.isFinite(ts) ? ` · ${Math.max(0, Math.round((Date.now() - ts) / 1000))}s ago` : '';
+  const age = Number.isFinite(ts) ? ` · at ${new Date(ts).toISOString().slice(11, 23)} UTC` : '';
   return `${ev.action}${task}${age}`;
 }
 const _selT = parseInt(params.get('t') || '', 10);
@@ -2700,7 +2700,6 @@ let heatSelected = (_selT >= 8 && _selT <= 17 && _selL >= 2 && _selL <= 15)
 let certifiedRows = new Map();
 let undecidedRows = new Map();
 const heatActionSeen = new Set();
-const heatActionQueues = new Map();
 const heatActionActive = new Map();
 function heatFeedMode(data) {
   const mode = String((data && data.run_mode) || 'proof').toLowerCase();
@@ -2893,10 +2892,10 @@ function runActionNames(run) {
   if (Object.hasOwn(RUN_ACTIONS, run.work)) return RUN_ACTIONS[run.work];
   return ACTION_DEFS.map(([name]) => name).filter(name => run.shared || name !== 'steal');
 }
-function eventKeyHtml(feeds, note, noteTip, names = null) {
+function eventKeyHtml(feeds, note, noteTip, names = null, mode = 'proof') {
   const counts = mergeActionCounts(feeds);
   return ACTION_DEFS.filter(([name]) => !names || names.includes(name) || counts[name] > 0).map(([name, emoji, label]) =>
-    `<span class="ev" data-action="${name}" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
+    `<span class="ev" data-action="${name}" data-tick="${mode}|${name}" title="${ACTION_TIPS[name]} · count ${note}"><span class="emo">${emoji}</span>${label} <b>${counts[name]}</b></span>`
   ).join('') + `<span class="ev" title="${noteTip}">· ${note}</span>`;
 }
 const testKindName = run => Object.hasOwn(TEST_KINDS, run.kind) ? TEST_KINDS[run.kind] : run.kind || 'Test';
@@ -2969,7 +2968,7 @@ function testBoxHtml(run, headHtml, linesHtml) {
     `<div class="heat-grid">${headHtml}${linesHtml}</div>` +
     (run.work === 'recheck' ? `<div class="test-note"><b>A finished cell means every saved certificate in it passed the Python checker and every claim was covered.</b> It does not mean the search cell has no survivors, and it is not a review of the checker or the mathematics.</div>` : '') +
     `<div class="task-list">${checkpointRows(tasks, marks, new Set(Array.isArray((run.stages || {}).shared_cells) ? run.stages.shared_cells : []))}</div>` +
-    (!marks.eventKey ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started', runActionNames(run))}</div>`) +
+    (!marks.eventKey ? '' : `<div class="event-key">${eventKeyHtml(run.feeds, 'this test only', 'Events of this test run since its watchers started', runActionNames(run), `test:${run.id}`)}</div>`) +
     '</section>';
 }
 let heatLiveTags = new Set();
@@ -2985,7 +2984,7 @@ function heatActionSlotHtml(mode, t, active) {
   const lay = heatSlotLayout(nodes.length);
   return `<span class="action-slots${lay.cls}" style="--cols:${lay.cols}" data-slots="${nodes.length}" aria-label="in-flight node actions">` +
     nodes.map(({ node, color, tag }) => {
-      const ev = heatActionActive.get(`${mode}|${t}|${node}`);
+      const { ev } = heatActionActive.get(`${mode}|${t}|${node}`) || {};
       const emoji = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       return `<span class="action-slot${active.has(tag) ? '' : ' off'}" style="--slot:${color}" ` +
         `data-action-slot="${mode}|${t}|${node}" data-node="${tag}" ` +
@@ -2993,34 +2992,68 @@ function heatActionSlotHtml(mode, t, active) {
     }).join('') + '</span>';
 }
 function updateHeatActionSlot(key) {
-  const ev = heatActionActive.get(key);
+  const { ev } = heatActionActive.get(key) || {};
   document.querySelectorAll(`[data-action-slot="${key}"]`).forEach(el => {
     el.title = actionTip(ev);
     const span = el.querySelector('span');
     if (span) {
       span.textContent = ev ? (ACTION_EMOJI[ev.action] || '') : '';
       span.classList.remove('fade', 'pop');
+      span.style.animationDelay = '';
       if (ev) { void span.offsetWidth; span.classList.add('pop'); }
     }
   });
 }
-function startHeatAction(key) {
-  if (heatActionActive.has(key)) return;
-  const queue = heatActionQueues.get(key) || [];
-  const ev = queue.shift();
-  if (!ev) { heatActionQueues.delete(key); return; }
-  heatActionQueues.set(key, queue);
-  heatActionActive.set(key, ev);
+const TICK_BEHIND_MS = 1200, TICK_MS = 260, SLOT_FADE_MS = 2600, SLOT_CLEAR_MS = 3800;
+const nodeLags = new Map();      // tag -> {ms: newest feed time, lags: recent (arrival - feed time)}
+const actionTicks = new Map();   // "mode|action" -> when its chip last ticked
+function nodeLag(tag, data, now) {
+  const s = nodeLags.get(tag) || { ms: 0, lags: [] };
+  nodeLags.set(tag, s);
+  const ms = feedMs(data);
+  if (ms > s.ms) { s.ms = ms; s.lags.push(now - ms); if (s.lags.length > 30) s.lags.shift(); }
+  return s.lags.length ? Math.min(...s.lags) : 0;
+}
+function playDelayMs(ts, lag, now) {
+  if (!Number.isFinite(ts)) return 0;
+  return Math.max(0, Math.min(TICK_BEHIND_MS, ts + lag + TICK_BEHIND_MS - now));
+}
+function showTicks(only = null) {
+  const now = Date.now();
+  for (const [k, at] of actionTicks) {
+    if (now - at >= TICK_MS) { actionTicks.delete(k); continue; }
+    if (only && k !== only) continue;
+    document.querySelectorAll(`[data-tick="${k}"]`).forEach(el => {
+      el.classList.remove('tick'); void el.offsetWidth;
+      el.style.setProperty('--tick-delay', `-${now - at}ms`);
+      el.classList.add('tick');
+    });
+  }
+}
+function settleSlots() {
+  const now = Date.now();
+  for (const [key, { at }] of heatActionActive)
+    document.querySelectorAll(`[data-action-slot="${key}"] span`).forEach(span => {
+      span.style.animationDelay = `-${now - at}ms`;
+      if (now - at >= SLOT_FADE_MS) span.classList.add('fade');
+    });
+}
+function playHeatAction(key, mode, ev) {
+  const shown = { ev, at: Date.now() };
+  heatActionActive.set(key, shown);
+  actionTicks.set(`${mode}|${ev.action}`, shown.at);
   updateHeatActionSlot(key);
+  showTicks(`${mode}|${ev.action}`);
   setTimeout(() => {
+    if (heatActionActive.get(key) !== shown) return;
     document.querySelectorAll(`[data-action-slot="${key}"] span`)
       .forEach(span => span.classList.add('fade'));
-  }, 2600);
+  }, SLOT_FADE_MS);
   setTimeout(() => {
+    if (heatActionActive.get(key) !== shown) return;
     heatActionActive.delete(key);
     updateHeatActionSlot(key);
-    startHeatAction(key);
-  }, 3800);
+  }, SLOT_CLEAR_MS);
 }
 function ingestHeatActions(feeds) {
   const now = Date.now();
@@ -3029,6 +3062,7 @@ function ingestHeatActions(feeds) {
     if (node < 0) continue;
     const run = testRunOf(feed.data);
     const mode = run ? `test:${run.id}` : 'proof';
+    const lag = nodeLag(feed.tag, feed.data, now);
     for (const ev of ((feed.data.action_feed || {}).recent || [])) {
       const seenKey = `${feed.tag}|${ev.id || `${ev.ts}|${ev.action}|${ev.t}`}`;
       if (heatActionSeen.has(seenKey)) continue;
@@ -3042,9 +3076,9 @@ function ingestHeatActions(feeds) {
       if (Number.isFinite(ts) && now - ts > 15 * 60 * 1000) continue;
       if (ev.mode && (ev.mode !== 'proof') !== (mode !== 'proof')) continue;
       const key = `${mode}|${ev.t}|${node}`;
-      const queue = (heatActionQueues.get(key) || []).filter(e => e.action !== ev.action);
-      queue.push(ev);
-      heatActionQueues.set(key, queue.slice(-3));
+      const wait = playDelayMs(ts, lag, now);
+      if (wait > 0) setTimeout(() => playHeatAction(key, mode, ev), wait);
+      else playHeatAction(key, mode, ev);
     }
   }
 }
@@ -3164,7 +3198,6 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
   const operating = new Set();
   for (const k of act.keys()) operating.add(k >> 8);
   for (const key of heatActionActive.keys()) { const [mode, t] = key.split('|'); if (mode === 'proof') operating.add(Number(t)); }
-  for (const key of heatActionQueues.keys()) { const [mode, t] = key.split('|'); if (mode === 'proof') operating.add(Number(t)); }
   const propOn = typeof proposedExclusions !== 'undefined' && proposedExclusions;
   const stateOfInt = (t, L, qi) => {
     const ik = (t << 8) | (L << 2) | qi;
@@ -3389,11 +3422,12 @@ function renderHeatmap(gcp, aws, cov, local, ora = null) {
     }
   }
   const grid = $('heatGrid');
-  setHtmlIfChanged(grid, html);
+  let redrawn = setHtmlIfChanged(grid, html);
   const boxes = $('testBoxes');
-  setHtmlIfChanged(boxes, [...testRuns.values()].map(run =>
-    testBoxHtml(run, marksFor(run).countsSteps ? HEAT_PROGRAM_HEAD : HEAT_HEAD_HTML, testLines.get(run.id) || '')).join(''));
-  for (const key of [...heatActionQueues.keys()]) startHeatAction(key);
+  redrawn = setHtmlIfChanged(boxes, [...testRuns.values()].map(run =>
+    testBoxHtml(run, marksFor(run).countsSteps ? HEAT_PROGRAM_HEAD : HEAT_HEAD_HTML, testLines.get(run.id) || '')).join('')) || redrawn;
+  if (redrawn) settleSlots();
+  showTicks();
   testAbout = new Map([...testRuns.values()].map(run => [run.id, testAboutHtml(run)]));
   refreshTestAbout();
   const showDetail = (mode, t, L) => {
@@ -4204,7 +4238,7 @@ function render() {
     orchNode);
   lastRender = Date.now();
 }
-const RENDER_GAP_MS = 900;
+const RENDER_GAP_MS = 450;
 let lastRender = 0, renderQueued = false, polling = false;
 const HOLD_MAX_MS = 8000;
 let drawn = false, resuming = false, pollStartedAt = 0;
