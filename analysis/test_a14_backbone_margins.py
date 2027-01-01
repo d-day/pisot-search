@@ -121,6 +121,10 @@ FAULT = (
     ('    int a14x_brk = !ok;\n', '    if(a14x_fault & 4) ok = 0;\n',                   # 4: the bracket test
      '    if(ok && (a14x_fault & 16)) rr[n-1] = 4.0;\n'),                               # 16: a root at 4
     ('    if(!ok && a14x_on){\n', '    if(a14x_fault & 8) ok = 0;\n', None),            # 8: the gap test
+    ('  if(v->guard || !a14x_m1(v) || !(r > 0.0 && r < 4.0) || t > 17 || L > 120 || !a14x_kcoefs(n)){',
+     '  if(a14x_fault & 32){ a14x_kern_why[1]++; return 0; }\n', None),                  # 32: the kernel finds no bracket
+    ('    *lower = low; *bound = (long long)bd;\n',
+     '    if(a14x_fault & 64) bd += low ? -50 : 50;\n', None),                              # 64: the kernel is too timid by 50
     ('    const char *a14e=getenv("ENUM_Q_BACKBONE_MARGINS");',
      '    { const char *fl=getenv("A14X_TEST_FAULT"); if(fl) a14x_fault = atoi(fl); }\n', None),
 )
@@ -243,6 +247,8 @@ class A14Exact(unittest.TestCase):
     def run_q(self, exe, t, L, E, **env):
         """One pinned polynomial, RAW mode. Returns (stdout, stderr without elapsed, counters)."""
         full = {'PATH': os.environ.get('PATH', ''), 'ENUM_Q_MODE': 'RAW'}
+        if L > 120:
+            full[SWITCH + '_LIMIT_OFF'] = '1'     # the integer-boundary cubics lie outside the design's limit
         full.update(env)
         args = [str(t), str(L), str(4 * t), '1'] + [str(e) for e in E for _ in (0, 1)]
         r = subprocess.run([os.path.join(self.dir, exe)] + args, capture_output=True, text=True, env=full, timeout=60)
@@ -565,10 +571,10 @@ class A14Exact(unittest.TestCase):
                 self.assertEqual(COUNTER.sub('', on[1]), ref[1])
 
     # ---- (i) small cells: off is the default search; on gives the same answers ----
-    def run_cell(self, args, **env):
+    def run_cell(self, args, exe='plain', **env):
         full = {'PATH': os.environ.get('PATH', ''), 'ENUM_Q_MODE': 'RAW'}
         full.update(env)
-        r = subprocess.run([os.path.join(self.dir, 'plain')] + [str(a) for a in args], capture_output=True, text=True,
+        r = subprocess.run([os.path.join(self.dir, exe)] + [str(a) for a in args], capture_output=True, text=True,
                            env=full, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         return r.stdout, ELAPSED.sub('', r.stderr)
@@ -590,6 +596,37 @@ class A14Exact(unittest.TestCase):
             self.assertEqual(sum(v for k, v in c.items() if k.endswith('_kept')), 0, (args, c))   # nothing kept unconfirmed
             self.assertEqual(sum(c['a14x_%s_conf' % s] for s in ('lo', 'hi', 'leaf', 'brk', 'near4', 'gap')),
                              sum(c['a14x_%s_prop' % s] for s in ('lo', 'hi', 'leaf', 'brk', 'near4', 'gap')), c)
+
+    # ---- (k) the interval kernel: proposes, confirms, falls back to the exact routine ----
+    def test_k_kernel_on_equals_exact_only(self):
+        for args in ((5, 2, 20, 1), (5, 3, 24, 1), (6, 2, 20, 1), (7, 2, 28, 1)):
+            ex = self.run_cell(args, **{SWITCH: '1', SWITCH + '_KERNEL': '0'})
+            ker = self.run_cell(args, **{SWITCH: '1'})
+            self.assertEqual(ker[0], ex[0], args)                               # the same survivors
+            ce, ck = self.counters(ex[1]), self.counters(ker[1])
+            self.assertEqual(ce.get('a14x_kern_calls', 0), 0, ce)
+            self.assertGreater(ck['a14x_kern_calls'], 0, (args, ck))            # the kernel ran
+            self.assertGreater(ck['a14x_kern_lo'] + ck['a14x_kern_hi'], 0, (args, ck))
+            self.assertLessEqual(ck.get('a14x_full', 0), ce.get('a14x_full', 0), (args, ck, ce))   # it saves exact work
+            self.assertEqual(sum(v for k, v in ck.items() if k.endswith('_kept')), 0, (args, ck))
+
+    def test_k_kernel_faults_fall_back(self):
+        args = (6, 2, 20, 1)
+        ref = self.run_cell(args, **{SWITCH: '1', SWITCH + '_KERNEL': '0'})
+        for bit in (32, 64):                                                    # blind kernel; too-timid kernel
+            got = self.run_cell(args, 'fault', A14X_TEST_FAULT=str(bit), **{SWITCH: '1'})
+            self.assertEqual(got[0], ref[0], bit)
+            c = self.counters(got[1])
+            self.assertGreater(c['a14x_exact_fallback'], 0, (bit, c))           # it fell through to the exact routine
+            self.assertGreater(c['a14x_full'], 0, (bit, c))
+
+    def test_k_limit_refused(self):
+        full = {'PATH': os.environ.get('PATH', ''), 'ENUM_Q_MODE': 'RAW', SWITCH: '1'}
+        for args in ((18, 2, 72, 1), (5, 121, 20, 1)):
+            r = subprocess.run([os.path.join(self.dir, 'plain')] + [str(a) for a in args], capture_output=True,
+                               text=True, env=full, timeout=60)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn('only valid for t <= 17', r.stderr)
 
     # ---- (j) every certificate belongs to its prefix ----
     def sibling_case(self):
