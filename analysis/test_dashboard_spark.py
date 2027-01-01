@@ -52,6 +52,22 @@ def test_axes_idle_and_names():
     print('[ok] chart: axes, idle line faint and unnamed, busy lines dotted and named')
 
 
+def test_the_live_end_moves_with_each_pulse():
+    # The saved samples are the same in all three; only the live figure a pulse carries differs.
+    def at(cpu, later):
+        feed = _feed(49.0, updated_ms=(NOW // 1000 + later) * 1000, updated_ts=NOW // 1000 + later)
+        return {'now': NOW + later * 1000, 'aws': {'AWS-E2': dict(feed, cpu_pct=cpu)}}
+    pages = tr.render(at(49.0, 0), at(80.0, 1), at(20.0, 2))
+    if pages is None:
+        return
+    lines = [re.findall(r'points="([^"]*)"', p['spark'])[-1].split() for p in pages]
+    assert [len(x) for x in lines] == [60, 61, 61], [len(x) for x in lines]   # no newer figure, no extra point
+    ends = [float(x[-1].split(',')[1]) for x in lines]
+    assert ends[1] < ends[0] < ends[2], ends          # higher CPU is higher up (smaller y)
+    assert '80%</tspan>' in pages[1]['spark'] and '20%</tspan>' in pages[2]['spark'], 'the name at the end shows the live figure'
+    print('[ok] chart: the right end follows the live figure between samples')
+
+
 def test_many_busy_lines_lose_end_names():
     aws = {t: _feed(80.0 + i) for i, t in enumerate(('AWS-E1', 'AWS-E2', 'AWS-W2'))}
     ora = {t: _feed(70.0 + i) for i, t in enumerate(('ORA-E5', 'ORA-E3', 'ORA-S3'))}
@@ -82,6 +98,7 @@ def test_quiet_hides_the_whole_widget():
 if __name__ == '__main__':
     test_markup_is_not_stretched()
     test_axes_idle_and_names()
+    test_the_live_end_moves_with_each_pulse()
     test_many_busy_lines_lose_end_names()
     test_quiet_hides_the_whole_widget()
     print('all node activity chart checks passed')

@@ -1878,6 +1878,11 @@ function sparkNiceMax(v) {
   for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p * 1.0000001) return m * p;
   return 10 * p;
 }
+// A node saves a sample every 30 s; between two samples the line ends at the live figure its pulses carry every second.
+function liveTip(d, cpu) {
+  const v = d && isLive(d) ? (cpu ? d.cpu_pct : d.current_nps / 1e6) : NaN;
+  return Number.isFinite(v) ? { ts: Math.floor(feedMs(d) / 1000), v } : null;
+}
 function drawSpark(nodes) {
   sparkNodesLast = nodes;
   const svg = $('spark'), leg = $('sparkLeg');
@@ -1887,6 +1892,8 @@ function drawSpark(nodes) {
     const h = n.d ? historyToNow(n.d) : [];
     const pts = h.map(x => ({ ts: x.ts || 0, v: cpu ? Number(x.cpu) : (x.nps || 0) / 1e6 }))
       .filter(p => Number.isFinite(p.v));
+    const tip = liveTip(n.d, cpu);
+    if (tip && pts.length && tip.ts > pts[pts.length - 1].ts) pts.push(tip);
     const i = perSvc[n.svc] = (perSvc[n.svc] ?? -1) + 1;
     return { ...n, pts, short: sparkShortName(n.svc, n.name), color: flexInk(flexTagOf.get(n.name)) || SVC_COLOR[n.svc] || '#94a3b8',
       dash: SPARK_DASH[i % SPARK_DASH.length], lineStyle: SPARK_LINE_STYLE[i % SPARK_LINE_STYLE.length] };

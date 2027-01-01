@@ -191,7 +191,9 @@ It shows CPU use by default; the `Throughput` button switches it to nodes search
 * **Hover:** a crosshair and a tooltip list every busy node's value at that sample.\
   Under a mouse the drawing is held still; leaving it catches up at once.
 * **Saved on this device:** the choice of CPU or throughput is kept in `localStorage`.
-* **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu`.
+* **Where the samples come from:** each feed's `history`, which `watch_status.py` writes with `ts`, `nps` and `cpu` every 30 s.
+* **Live end:** the right end of a live node's line follows the newest pulse, so it moves every second between samples.\
+  The CPU figure is the node's average over the last 10 s, so the end moves smoothly rather than jumping.
 
 ## One row for every t
 
