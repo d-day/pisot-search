@@ -51,8 +51,8 @@
   @media(prefers-reduced-motion:reduce){ .feed-pills .pill:not(.billed){ transition: none; } }
   .feed-pills .pill .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 2px solid var(--card); box-sizing: content-box; }
   .feed-pills .pill .dot.live { box-shadow: none; }
-  .ddb-cap { display:inline-flex; align-items:center; gap:5px; font:600 0.72rem ui-monospace,Menlo,Consolas,monospace; padding:2px 9px; border:1px solid #38bdf8; border-radius:999px; color:#7dd3fc; background:rgba(14,116,144,.16); white-space:nowrap; transition:box-shadow .18s ease, border-color .18s ease; }
-  .ddb-cap svg.ddb-ico { width:12px; height:12px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; }
+  .ddb-cap { display:inline-flex; align-items:center; gap:4px; font:600 0.68rem ui-monospace,Menlo,Consolas,monospace; padding:1px 7px; border:1px solid #38bdf8; border-radius:999px; color:#7dd3fc; background:rgba(14,116,144,.16); white-space:nowrap; transition:box-shadow .18s ease, border-color .18s ease; }
+  .ddb-cap svg.ddb-ico { width:11px; height:11px; flex:none; stroke:currentColor; fill:none; stroke-width:1.7; }
   .ddb-cap.ddb-unk { color:#94a3b8; border-color:#475569; background:rgba(71,85,105,.18); }
   /* Heat: --heat runs 0 (25 units) to 1 (the table's maximum) and drives the hue, blue to red, and the glow.
      Everything that moves hangs off the pill itself, because its contents are redrawn on every pulse. */
@@ -86,7 +86,7 @@
   #ddbNote button:not(:last-child) { background:#ea580c; border-color:#fb923c; }
   .ddb-cap .ddb-text { display:inline-flex; align-items:center; justify-content:center; gap:5px; }
   .ddb-cap .ddb-arrow { font:800 0.8rem/1 ui-sans-serif,system-ui,sans-serif; color:inherit; background:rgba(255,255,255,.1); border:0; border-radius:999px;
-    min-width:20px; height:20px; padding:0; margin:0 -4px; flex:none; cursor:pointer; text-shadow:none; }
+    min-width:18px; height:18px; padding:0; margin:0 -4px; flex:none; cursor:pointer; text-shadow:none; }
   .ddb-cap .ddb-arrow:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
   .ddb-cap .ddb-arrow:disabled { opacity:.28; cursor:default; background:none; }
   .ddb-cap.ddb-can { cursor:pointer; user-select:none; }
@@ -101,7 +101,7 @@
   .ddb-cap[data-aim=down] .ddb-arrow:first-of-type { transform:translateY(2px) scale(1.3); background:#e0f2fe; color:#075985; }
   .ddb-cap[data-aim=up] .ddb-arrow:last-child { transform:translateY(-2px) scale(1.3); background:#fff7ed; color:#c2410c; }
   .ddb-cap[data-aim=down] .ddb-arrow:last-child, .ddb-cap[data-aim=up] .ddb-arrow:first-of-type { opacity:.3; }
-  @media(pointer:coarse){ .ddb-cap .ddb-arrow { min-width:30px; height:28px; } }
+  @media(pointer:coarse){ .ddb-cap .ddb-arrow { min-width:24px; height:24px; } }
   .ddb-cap .ddb-flame { line-height:1; flex:none; margin-left:2px; transform-origin:50% 90%;
     transform:scale(calc(.35 + .85 * var(--heat) + .09 * var(--flick))) rotate(calc(7deg * var(--flick))); }
   @media(prefers-reduced-motion:reduce){ .ddb-cap, .ddb-cap.ddb-max, .ddb-cap.ddb-peak, .ddb-cap.ddb-peak::before, .ddb-cap.ddb-peak::after, .ddb-cap .ddb-arrow, .ddb-cap .ddb-wash { animation:none; transition:none; } }
@@ -396,7 +396,6 @@
   a.tab-btn { display: inline-block; text-decoration: none; }
   a.tab-btn:hover { color: var(--text); }
   a.tab-btn.icon-tab { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 23px; padding: 0; white-space: nowrap; }
-  a.tab-btn.icon-tab.excl { color: #fda4af; background: rgba(225,29,72,.13); box-shadow: inset 0 0 0 1px rgba(251,113,133,.45); font-weight: 800; }
   .icon-tab svg { display: block; }
   .icon-tab .ext { font-size: 0.62rem; opacity: 0.7; }
   .icon-tab.toll { font-size: 0.86rem; line-height: 1; }
@@ -451,7 +450,7 @@
   .colhead,.corner,.donehead{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#5f6f94;padding:2px 0 4px;text-align:center}
   .corner{text-align:left}.donehead{text-align:right}
   .colhead.peak{color:#2ee6a8;font-weight:700;border-top:2px solid rgba(46,230,168,.55)}
-  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot.off{opacity:.4}.slots-work .action-slot.off{display:none}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
+  .rowlabel{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#c4d2ee;line-height:1.25;align-self:center;min-width:0;padding-left:6px}.rowlabel .cert{display:block;font-size:8.5px;font-weight:800;letter-spacing:.04em;color:#4ade80;margin-top:2px;white-space:nowrap}.emoji-fixed{display:inline-block;width:16px;min-width:16px;max-width:16px;text-align:center;overflow:hidden;vertical-align:-2px;font-size:14px;line-height:1}.action-slots{display:grid;grid-template-columns:repeat(4,17px);gap:2px;margin-top:3px;width:74px;min-width:74px;max-width:74px}.action-slot{width:17px;min-width:17px;max-width:17px;height:17px;display:flex;align-items:center;justify-content:center;border-radius:4px;background:rgba(15,23,42,.72);border:1px solid rgba(51,65,85,.65);border-bottom:2px solid var(--slot);font-size:14px;line-height:1;overflow:hidden}.action-slot.off{opacity:.4}.action-slot span{display:block;width:17px;min-width:17px;max-width:17px;text-align:center;overflow:hidden;opacity:1;transform:scale(1.12);transition:opacity 1.1s ease,transform 1.1s ease}.action-slot span.pop{animation:heatActionPop .16s ease-out}.action-slot span.fade{opacity:0;transform:scale(.88)}@keyframes heatActionPop{from{transform:scale(1.45)}to{transform:scale(1.12)}}
   .exp-star{color:#fbbf24}.rowlabel .exp-sub{color:#fbbf24}.rowlabel small{display:block;font-size:10.5px;color:#5f6f94}.rowlabel .test-label{display:flex;justify-content:space-between;align-items:center;width:74px;max-width:100%}.test-tag{color:var(--rc);font-size:9px;font-weight:800;letter-spacing:.04em;border:1px dashed var(--rc);border-radius:3px;padding:0 3px;text-align:right;white-space:nowrap}
   .test-box{border-color:color-mix(in srgb,var(--rc) 45%,transparent);border-left:3px solid var(--rc)}.test-box .test-name{color:var(--rc);font-weight:700}.test-box .heat-grid{margin-bottom:10px}.test-box .task-list{color:var(--muted);font-size:.82rem}.test-box .event-key{border-top:1px solid #1f2b4d;margin-top:10px;padding-top:9px}
   .test-note{font-size:.8rem;color:var(--muted);line-height:1.45;margin:2px 0 10px}.test-note b{color:#c4d2ee;font-weight:600}
@@ -577,7 +576,7 @@
     .tab-btn, .orch-btn, .cull-btn, .copy-cell, .test-info button, button[data-dismiss-warn], #tollClose, .fleet-btns button, [data-fleet] { min-height: 40px; min-width: 40px; }
     .provider-switches label, .heat-legend label.li { min-height: 40px; }
     .provider-switches { gap: 0 14px; }
-    a.icon-tab { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; }
+    a.icon-tab { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; min-width: 36px; }
   }
   @media (max-width: 640px) {
     #orchExpand { width: 40px; height: 40px; border-radius: 50%; border-color: transparent; background: transparent; position: relative; }
@@ -599,7 +598,6 @@
         <a class="tab-btn icon-tab" href="https://github.com/d-day/pisot-search" target="_blank" rel="noopener noreferrer" title="Open the project on GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
         <a id="tollBtn" class="tab-btn icon-tab toll" href="tollbooth.html" target="_blank" rel="noopener" title="tollbooth: how long CI takes, and which limits it hit" aria-label="tollbooth: CI times" aria-haspopup="dialog" aria-expanded="false">🚧</a>
         <a class="tab-btn icon-tab" href="sampler.html" title="Cutboard: cut inventory, sampled cell cost, tree width by depth" aria-label="Cutboard">✂️</a>
-        <a class="tab-btn icon-tab excl" href="exclusion_library.html" title="Exclusion explorer: every exclusion, work in progress and tree cut" aria-label="Exclusion explorer">⊘</a>
       </div>
       <div class="view-tabs">
         <button id="btnLive" class="tab-btn active" onclick="setView('live')">Live</button>
@@ -687,7 +685,6 @@
       <div class="heat-legend heat-options" role="group" aria-label="Show">
         <span class="leg-k">Show</span>
         <label class="li" title="Quadrants Cellblock (root-coordinate certificates, merged #920, reviewed, in proof) closes: t=14 A0/B0/B1 L=7,8 and A1 L=7. Workers skip these cells."><input type="checkbox" id="heatRc" checked aria-label="Show quadrants closed by root-coordinate certificates"><span class="sw rc"></span>closed by Cellblock, reviewed (#920)</label>
-        <label class="li" title="Each row's little node marks: one for every node that is online (switched-off boxes leave out theirs), dimmed unless that node is working for the row. Tick to draw only the nodes that are working for the row."><input type="checkbox" id="heatWorkOnly" aria-label="Show node marks only for nodes working on the row">only working nodes' marks</label>
       </div>
       <div class="peak-caption" title="Peak-cost columns">▲ L = 4–7: peak-cost band</div>
     </div>
@@ -1547,7 +1544,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
         table, id: entry.id,
         cap: a, maxCap, demand: 0, wanted: 0, paced: 0, retried: 0, nodes: 0,
         pending: false, tier, throttled: false, ...ddbSteps(a, maxCap, 0),
-        text: `${label}0 of ${a}`, cls: 'ddb-cap ' + tier,
+        text: `${label}0/${a}`, cls: 'ddb-cap ' + tier,
         title: `${who}: idle at ${a} (symmetric, watchdog${why}${ageTxt})`,
       };
     }
@@ -1567,7 +1564,7 @@ function ddbCapState(feeds, table = DDB_DEFAULT_TABLE) {
   const tier = ddbTier(cap, maxCap);
   const throttled = !pending && cap < maxCap && (wanted > cap || paced >= 5 * nodes || retried > 0);
   const { nextTarget, lowerTarget } = pending ? { nextTarget: null, lowerTarget: null } : ddbSteps(cap, maxCap, wanted);
-  const text = pending ? `${label}${demand} of ${cap} → ${pend.target}…` : `${label}${demand} of ${cap}`;
+  const text = pending ? `${label}${demand}/${cap}→${pend.target}…` : `${label}${demand}/${cap}`;
   const parts = [`${who}: ${demand} of ${cap} (symmetric, max ${maxCap}, ${nodes} node${nodes === 1 ? '' : 's'})`];
   if (paced > 0) parts.push(`paced ${paced.toFixed(1)}s`);
   if (retried > 0) parts.push(`sdk_retried ${retried}`);
@@ -2661,14 +2658,6 @@ function proposedRange(t, nodes) {
 }
 $('heatRc').addEventListener('change', e =>
   document.querySelector('.heat-card').classList.toggle('rc-off', !e.target.checked));
-const heatWorkOnlyBox = $('heatWorkOnly');
-const applyHeatWorkOnly = on => document.body.classList.toggle('slots-work', on);
-try { heatWorkOnlyBox.checked = localStorage.getItem('pisotHeatWorkOnly') === '1'; } catch (e) {}
-applyHeatWorkOnly(heatWorkOnlyBox.checked);
-heatWorkOnlyBox.addEventListener('change', e => {
-  applyHeatWorkOnly(e.target.checked);
-  try { localStorage.setItem('pisotHeatWorkOnly', e.target.checked ? '1' : '0'); } catch (err) {}
-});
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },

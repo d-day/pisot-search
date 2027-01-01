@@ -86,13 +86,13 @@ def test_visible_idle_without_ddb_and_defaults_safely():
     assert absent['up'] is None and absent['down'] is None, absent      # size unknown: nowhere to go
 
     assert not empty['hidden'], empty
-    assert '0 of 25' in empty['html'] and '/' not in empty['html'].split('</span>')[0].split('<span>')[-1], empty
+    assert '0/25' in empty['html'], empty
     assert 'ddb-free' in empty['cls'] and 'throttled' not in empty['cls'], empty
 
-    assert '0 of 400' in idle_high['html'] and 'ddb-max' in idle_high['cls'] and 'ddb-flame' in idle_high['html'], idle_high
+    assert '0/400' in idle_high['html'] and 'ddb-max' in idle_high['cls'] and 'ddb-flame' in idle_high['html'], idle_high
     assert 'active' in idle_high['title'], idle_high
 
-    assert '0 of 25' in idle_base['html'] and 'ddb-free' in idle_base['cls'], idle_base
+    assert '0/25' in idle_base['html'] and 'ddb-free' in idle_base['cls'], idle_base
     assert 'already_base' in idle_base['title'], idle_base
     print('[ok] ddb pill: honest no data when unknown, real status_ddb.json cap when idle')
 
@@ -106,13 +106,13 @@ def test_three_visual_tiers_and_of_wording():
     if pages is None:
         return
     free, mid, mx = (p['ddbCap'] for p in pages)
-    assert '14 of 25' in free['html'] and 'ddb-free' in free['cls'] and '<svg' in free['html'], free
+    assert '14/25' in free['html'] and 'ddb-free' in free['cls'] and '<svg' in free['html'], free
     assert 'throttled' not in free['cls'] and 'ddb-flame' not in free['html'], free
 
-    assert '155 of 200' in mid['html'] and 'ddb-mid' in mid['cls'] and '<svg' in mid['html'], mid
+    assert '155/200' in mid['html'] and 'ddb-mid' in mid['cls'] and '<svg' in mid['html'], mid
     assert 'throttled' not in mid['cls'] and 'ddb-flame' not in mid['html'], mid
 
-    assert '420 of 500' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
+    assert '420/500' in mx['html'] and 'ddb-max' in mx['cls'] and 'ddb-flame' in mx['html'], mx
     assert 'throttled' not in mx['cls'] and 'ddb-alert' not in mx['html'], mx
     assert mx['up'] is None and mx['down'] == 'Lower 500 → 100', mx
     print('[ok] ddb pill: three tiers (25 blue, 100-300 amber, 400-500 fiery + flame) and hard ceiling')
@@ -171,7 +171,7 @@ def test_arrows_lead_up_a_step_and_down_to_100_or_25():
     assert (idle['down'], idle['up']) == ('Lower 400 → 25', 'Raise 400 → 500'), idle
     assert aim_down['aim'] == 'down' and 'Lower to 100' in aim_down['html'], aim_down
     assert aim_up['aim'] == 'up' and 'Raise to 400' in aim_up['html'], aim_up
-    assert aim_none['aim'] is None and '212 of 700' in aim_none['html'], aim_none
+    assert aim_none['aim'] is None and '212/700' in aim_none['html'], aim_none
     print('[ok] ddb pill: up one step, down to 100, to 25 only at zero demand; the aimed half says so')
 
 
@@ -185,7 +185,7 @@ def test_a_size_change_heard_from_the_relay_beats_the_older_status_file():
     if pages is None:
         return
     got = [p['ddbCap']['html'] for p in pages]
-    for html, want in zip(got, ('0 of 100', '0 of 25', '0 of 25', '0 of 100')):   # an older message and a newer file
+    for html, want in zip(got, ('0/100', '0/25', '0/25', '0/100')):   # an older message and a newer file
         assert want in html, (want, got)
     print('[ok] ddb pill: a change made elsewhere shows at once')
 
@@ -197,7 +197,7 @@ def test_pulse_updates_ddb_pill():
     if pages is None:
         return
     pill = pages[0]['ddbCap']
-    assert '130 of 100' in pill['html'] and 'ddb-mid' in pill['cls'] and 'throttled' in pill['cls'], pill
+    assert '130/100' in pill['html'] and 'ddb-mid' in pill['cls'] and 'throttled' in pill['cls'], pill
     print('[ok] ddb pill: 1 s pulse overrides stale full feed ddb state')
 
 
@@ -210,7 +210,7 @@ def test_sums_live_nodes_and_skips_stale():
     if pages is None:
         return
     pill = pages[0]['ddbCap']
-    assert '103 of 100' in pill['html'] and 'throttled' in pill['cls'], pill
+    assert '103/100' in pill['html'] and 'throttled' in pill['cls'], pill
     assert '3 nodes' in pill['title'], pill
     print('[ok] ddb pill: sums wanted_s/paced_s across live nodes and ignores stale feeds')
 
@@ -225,9 +225,9 @@ def test_second_table_has_its_own_pill():
     if pages is None:
         return
     one, two = pages[0]['ddbCap'], pages[0]['ddbCap2']
-    assert '1 · 14 of 25' in one['html'] and '1 node' in one['title'] and 'pisot-pieces:' in one['title'], one
+    assert '1 · 14/25' in one['html'] and '1 node' in one['title'] and 'pisot-pieces:' in one['title'], one
     assert not two['hidden'], two
-    assert '2 · 142 of 300' in two['html'] and 'ddb-mid' in two['cls'], two
+    assert '2 · 142/300' in two['html'] and 'ddb-mid' in two['cls'], two
     assert '2 nodes' in two['title'] and 'pisot-pieces-2' in two['title'], two
     print('[ok] ddb pills: each table sums only the nodes that report it')
 
@@ -243,10 +243,10 @@ def test_second_pill_is_always_shown():
     alone, idle_base, idle_hot = (p['ddbCap2'] for p in pages)
     assert not alone['hidden'] and '2 · no data' in alone['html'] and 'unknown' in alone['title'], alone
     assert 'ddb-unk' in alone['cls'] and 'throttled' not in alone['cls'], alone
-    assert not idle_base['hidden'] and '2 · 0 of 25' in idle_base['html'] and 'already_base' in idle_base['title'], idle_base
-    assert not idle_hot['hidden'] and '2 · 0 of 300' in idle_hot['html'] and 'ddb-mid' in idle_hot['cls'], idle_hot
+    assert not idle_base['hidden'] and '2 · 0/25' in idle_base['html'] and 'already_base' in idle_base['title'], idle_base
+    assert not idle_hot['hidden'] and '2 · 0/300' in idle_hot['html'] and 'ddb-mid' in idle_hot['cls'], idle_hot
     # the first pill never reads the second table's status file
-    assert '0 of 300' not in pages[2]['ddbCap']['html'], pages[2]['ddbCap']
+    assert '0/300' not in pages[2]['ddbCap']['html'], pages[2]['ddbCap']
     print('[ok] ddb pills: the second one shows from its own feed or status file, never the first table\'s')
 
 
