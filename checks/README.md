@@ -1,6 +1,6 @@
 # Repository checks
 
-*Future home: `pisot-lab` (primary; `check_results.py`/`check_survivors.py` → `pisot-ledger`/`pisot-check`, `check_fleet.py`/`ci_run_time.py`/`test_node_work_is_visible.py` → `pisot-fleet`)*
+*Future home: `pisot-lab` (primary; `check_results.py`/`check_survivors.py` → `pisot-ledger`/`pisot-check`, `check_nodes.py`/`ci_run_time.py`/`test_node_work_is_visible.py` → `pisot-fleet`)*
 
 Six stdlib+git checks enforce [AGENTS.md](../AGENTS.md) rules.
 Run all six with `make check`; GitHub Actions runs them alongside `make test` on every PR and push to `main`.
@@ -36,10 +36,9 @@ Each check targets a distinct failure mode.
   Does not prove search completeness or re-run LLL.
 - **Test descriptions:** validates `docs/test_notes.json` per `cluster/run_about.py` rules (three answers, short sentences, no code words, no copied text).
 - **Nodes and disks:** `check_nodes.py` checks the cluster example files, the dashboard's node names and feeds, and `docs/disks.json` (disk limits, frozen disks), with no list of nodes.
-- **Fleet list:** `check_fleet.py` validates `docs/fleet.json`, until that file is deleted, ([FLEET.md](../docs/FLEET.md)) against plan counts, cluster example files, dashboard, disk min/max bounds, and frozen disks by alias (no cloud IDs).
   Compares aliases with private `docs/disk_ids.local.json` on the laptop.
   Offline only; `verified_on` >30 days only warns.
-  Tracks existence, not running state; `python3 checks/check_fleet.py --refresh` (read-only, WSL) diffs against clouds.
+  Never talks to a cloud; `bash cluster/ops/node.sh describe all` (read-only, WSL) shows what each cloud says.
 - **Docs lint:** checks changed Markdown files for paragraphs >3 sentences or 50 words, tables >3 columns, headers >2 words, cells >6 words, sections opening without prose, and `Plain English:` labels.
   Does not judge jargon, rendered pages, or screenshot currency.
 
@@ -85,7 +84,7 @@ Unit test: `checks/test_ci_run_time.py` (runs in `make test`, not `make check`).
 - **Runners:** program runner and watcher refuse undescribed runs; a refused watch still prevents power-off under the program.
 - **Doors:** every script that runs commands on a node must be wrapped as a job or listed in `HARNESS` with a PR-reviewed reason.
 - **Open doors:** `OUTSIDE_THE_HARNESS` (from the 2026-12-26 audit) must stay empty.
-- **Library:** only `cluster/ops/` and `LIBRARY_USERS` (orchestrator `watchdog.py`, `check_fleet.py`) may source `cluster/ops/lib.sh` (`node_ssh`); stale entries fail too.
+- **Library:** only `cluster/ops/` and `LIBRARY_USERS` (orchestrator `watchdog.py`) may source `cluster/ops/lib.sh` (`node_ssh`); stale entries fail too.
 - **Limit:** cannot stop direct SSH typing; the dashboard flags that as `unmanaged activity`.
 
 ## Base, allowlist, opt-out, and audit

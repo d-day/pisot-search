@@ -813,8 +813,8 @@ class Nodes(unittest.TestCase):
         self.assertNotIn('micro-1', self.ok('list'))
         p = self.job('start', 'micro-2', '--t', '9', '--node', 'aws-east1', '--node', 'oci-free-micro')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)             # one bad name among good ones
-        self.assertEqual(cli.nodes_that_take_no_jobs('/no/such/file.json'), set())   # cannot look: does not block
-        self.assertIn('oci-free-micro', cli.nodes_that_take_no_jobs())
+        with tempfile.TemporaryDirectory() as none, mock.patch.object(cli.wake.W, 'clusters_dir', lambda: none):
+            self.assertEqual(cli.nodes_that_take_no_jobs(), {'oci-free-micro'})      # holds with no cluster files
 
     def test_node_stopped_at_its_budget_cap_takes_no_more_jobs(self):
         self.ok('start', 'a', '--t', '9')

@@ -219,7 +219,7 @@ Nothing starts a node for a waiting job by itself: `wake auto` in the fleet tabl
 Up idle node first (no job, no `unmanaged` CPU <`5 min`, no waiting `on` job; pinned `--node`/`--alone`/`--same-node-as` ignore busy checks), else cheapest eligible stopped node (1).
 
 - **Grace=off:** `grace_until` (`GRACE 0:32 left`) judged stopped (asks go/defer; skips if queued jobs await, `stay_up`, <`90 s` past deadline, or `powering_off`). Race with `5 s` poll: re-run `job.py wake <id>`.
-- **Output/flags:** prints `placement: ...` (unattended: `not started: no one to ask here` + `job.py wake <id> --wake auto --yes`). `--pick-only` previews (`docs/TEST_RUNS.md`). `--wake N`: ≤2 (1 for `--alone`). `--prefer fastest`: max `vcpus` (`docs/fleet.json`). `--expedite`: implies `--prefer fastest`, heats 2nd DynamoDB table (`docs/PIECE_QUEUE.md`, "The table pool"). `--table auto|NAME`: immutable (`auto` writes name; older nodes refuse). `PISOT_WAKE_PARALLEL=0` disables parallel cloud reads.
+- **Output/flags:** prints `placement: ...` (unattended: `not started: no one to ask here` + `job.py wake <id> --wake auto --yes`). `--pick-only` previews (`docs/TEST_RUNS.md`). `--wake N`: ≤2 (1 for `--alone`). `--prefer fastest`: max cores (from the cluster files). `--expedite`: implies `--prefer fastest`, heats 2nd DynamoDB table (`docs/PIECE_QUEUE.md`, "The table pool"). `--table auto|NAME`: immutable (`auto` writes name; older nodes refuse). `PISOT_WAKE_PARALLEL=0` disables parallel cloud reads.
 
 Eligibility (unreadable = no):
 
@@ -304,7 +304,7 @@ Needs `--yes`; GCP only; `simulate-maintenance-event` unused (Spot behavior undo
 | `--how notice` | `gcloud compute instances stop` | Graceful stop; restarts |
 | `--how abrupt` | `gcloud compute instances reset` | Power cut; waits lease |
 
-- **Requires all:** `on`, `search` test, `--pin`, `--copy-results`, non-proof; 1 node marked `spot`, `gcp`, job node in `docs/fleet.json`; `abrupt`: `PISOT_TEST_LEASE_TTL<=600` (default `1800`); boot id in `queue/up/<node>.json`; running now.
+- **Requires all:** `on`, `search` test, `--pin`, `--copy-results`, non-proof; 1 node marked `spot`, `gcp`, job node with a cluster file on this computer; `abrupt`: `PISOT_TEST_LEASE_TTL<=600` (default `1800`); boot id in `queue/up/<node>.json`; running now.
 - **Run/record:** reads boot id, cuts, starts if stopped (costs money; preview warns), waits `600 s` for new boot id. Never stops job/repairs node. Saves `<job>-interrupt.json` next to results (`planned` before cut—refuses if save fails; updated after cut/new boot; post-cut fail warns). One finished cut/job. Sends node `stop` notice after cloud command.
 - **Check (`job.py interrupt <job> --how <how> --check [--baseline <job>]`):** same host (needs finished matching-pin record; else exit `2`). Copies results; requires: (1) `shadow_ledger.jsonl` `run_id` starting before and after cut (by first event); (2) `worker_excerpt.log` `[pin] ready pin=`; (3) every `run_start` + `run.json` has pinned `git_sha`, clean tracked files; (4) `analysis/check_test_run.py` passes (no `--strict`), 0 `note:` lines (unless `--baseline <job>` names a finished, uncut job of the same cells and pin with identical checker notes; any difference or unqualified baseline gives `NOT CONFIRMED`), >0 cells compared. Prints compared/ledger-missing counts.
 - **Lease wait (`abrupt`):** every cell claimed and unfinished at the cut must be taken back by a `task_claim` steal whose `prev_age_sec` exceeds `lease_ttl`, from another session, of a lease not released.\
@@ -345,7 +345,7 @@ A flex Oracle node has no fixed size: the system makes a machine for it when a j
 Skips jobs where `--disk-gb` + 20% exceeds free disk (`skipped_disk`), crediting prior growth (`jobs_disk_growth.json`).
 
 - **Wake/records:** `--wake` skips too-small/unreported nodes. Free GB in `5 GB` steps; growth kept locally (`30` report, `100` `jobs_ran.json`), polled `10 s`.
-- **Sizing:** keep small (`50 GB` Oracle); size from `--disk-gb` + system/headroom (`docs/FLEET.md`, "Disk sizes"); cloud changes need approval (`AGENTS.md`).
+- **Sizing:** keep small (`50 GB` Oracle); size from `--disk-gb` + system/headroom (limits per cloud: `docs/disks.json`); cloud changes need approval (`AGENTS.md`).
 
 ## Local datasets and node affinity
 

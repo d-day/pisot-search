@@ -2126,7 +2126,7 @@ class RateLimit:
 def read_disk(path):
     """How full the disk holding `path` is, in the clouds' own GB (2**30 bytes), or None.
 
-    Measured, not planned: docs/fleet.json has the planned size. The feed carries
+    Measured, not planned: the cluster file has the planned size. The feed carries
     no path, only the three numbers (the feed is public)."""
     try:
         u = shutil.disk_usage(path)

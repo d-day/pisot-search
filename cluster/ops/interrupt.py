@@ -35,10 +35,9 @@ class Refused(Exception):
         self.reasons = list(reasons)
 
 
-def fleet_entry(node, path=None):
-    """What we know about `node` (cluster/node_facts.py), or None when nothing does. path: that fleet list alone."""
-    clusters = None if path else node_facts.clusters_dir()
-    return node_facts.nodes(path or os.path.join(REPO, 'docs', 'fleet.json'), clusters).get(node)
+def node_entry(node):
+    """What `node`'s cluster file says (cluster/node_facts.py), or None when this computer has none for it."""
+    return node_facts.nodes(node_facts.clusters_dir()).get(node)
 
 
 def running_nodes(job_id, reports, now, fresh_sec):
@@ -46,7 +45,7 @@ def running_nodes(job_id, reports, now, fresh_sec):
     return sorted(n for n, r in reports.items() if r.get('job') == job_id and now - r.get('ts', 0) < fresh_sec)
 
 
-def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=fleet_entry):
+def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=node_entry):
     """The facts for one interruption, or `Refused` naming every reason. Reads nothing from the cloud.
     work_of(job) and copies_results(job) come from cluster/jobs.py."""
     bad = []
@@ -74,7 +73,7 @@ def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=fl
     else:
         entry = entry_of(nodes[0])
         if entry is None:
-            bad.append(f'{nodes[0]} has no cluster file here and no entry in docs/fleet.json')
+            bad.append(f'{nodes[0]} has no cluster file on this computer')
         else:
             if not entry.get('spot'):
                 bad.append(f'{nodes[0]} is not a Spot machine')
@@ -82,8 +81,6 @@ def plan(job, how, reports, now, fresh_sec, work_of, copies_results, entry_of=fl
                 bad.append(f'{nodes[0]} runs on {entry.get("provider")}; only {", ".join(PROVIDERS)} is built so far')
             if entry.get('takes_jobs') is False:
                 bad.append(f'{nodes[0]} takes no jobs')
-            if not entry.get('cluster_file'):
-                bad.append(f'{nodes[0]} has no cluster_file in docs/fleet.json')
     if bad:
         raise Refused(bad)
     return {'job': job['id'], 'how': how, 'pin': job['pin'], 'node': nodes[0], 'cluster': entry['cluster_file'],

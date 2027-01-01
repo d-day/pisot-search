@@ -27,7 +27,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 ### Where things are
 
 - INDEX: Project map, archive (`archive-2026-12`), cost docs, certificates, Fable review queue and cluster docs live in [README.md](README.md) and `docs/`.
-- FLEET: [docs/FLEET.md](docs/FLEET.md), generated from `docs/fleet.json`. Update `docs/fleet.json` in the same PR that deploys, resizes or deletes a node (`make check` enforces it).
+- FLEET: A node is its own cluster file (`PRIVATE-CONFIG`); there is no other list to update. When you deploy, resize or delete a node, change that file. `bash cluster/ops/node.sh describe all` shows each node and its state.
 - FLEET-STATUS: Live node states and queued jobs are read via `python3 cluster/ops/job.py status` (`~0.7 s`, no cluster files or credentials needed) from `https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_fleet.json` and `.../status_jobs.json`. Use `job.py fleet --live` for a fresh cloud check.
 - STALE-WARNING: When `job.py status` or `job.py fleet` prints `WARNING: this checkout is N commits behind origin/main`, run `git fetch` and read `git show origin/main:AGENTS.md` before you propose or run anything. The tool fetches by itself once an hour, so with no warning you need no extra git.
 - TESTS: `analysis/`, `cluster/` and `checks/` (follow `TEN-SECOND-RULE`: single <=10s file locally, full suites in CI or on a node).

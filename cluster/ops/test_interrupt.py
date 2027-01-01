@@ -125,10 +125,7 @@ class Plan(unittest.TestCase):
         self.assertTrue(has(reasons(entry=dict(ENTRY, takes_jobs=False)), 'takes no jobs'))
 
     def test_a_node_without_a_cluster_file(self):
-        self.assertTrue(has(reasons(entry=dict(ENTRY, cluster_file='')), 'cluster_file'))
-
-    def test_a_node_missing_from_the_fleet_file(self):
-        self.assertTrue(has(reasons(entry=None), 'no entry in docs/fleet.json'))
+        self.assertTrue(has(reasons(entry=None), 'no cluster file on this computer'))
 
     def test_every_reason_is_named_at_once(self):
         rs = reasons(j=job(proof=True, pin=None, copy=False), entry=dict(ENTRY, spot=False))
@@ -136,14 +133,14 @@ class Plan(unittest.TestCase):
 
     def test_the_cluster_files_give_a_google_spot_node_this_accepts(self):
         with example_nodes.only(INT.node_facts):
-            e = INT.fleet_entry('gcs-cent1')
+            e = INT.node_entry('gcs-cent1')
         self.assertIsNotNone(e)
         self.assertTrue(e['spot'] and e['provider'] == 'gcp' and e['cluster_file'])
 
-    def test_the_fleet_entry_of_an_unknown_node_or_file_is_none(self):
+    def test_the_entry_of_an_unknown_node_is_none(self):
         with example_nodes.only(INT.node_facts):
-            self.assertIsNone(INT.fleet_entry('no-such-node'))
-        self.assertIsNone(INT.fleet_entry('x', path=os.path.join(HERE, 'no-such-file.json')))
+            self.assertIsNone(INT.node_entry('no-such-node'))
+        self.assertIsNone(INT.node_entry('gcs-cent1'))           # no cluster files at all: see setUpModule
 
 
 class Preview(unittest.TestCase):
@@ -492,7 +489,7 @@ class Command(unittest.TestCase):
         self.addCleanup(clusters.stop)
 
     def patched(self):
-        """work_of / copies_results as the tests say, and a fleet entry that is not read from docs/fleet.json."""
+        """work_of / copies_results as the tests say, and a node entry that is not read from a cluster file."""
         real_plan = INT.plan
         return [mock.patch.object(self.cli.J, 'work_of', work_of),
                 mock.patch.object(self.cli.J, 'copies_results', copies),

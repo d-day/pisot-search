@@ -1,17 +1,16 @@
-"""What we know about each node, in one place: its own cluster file first, docs/fleet.json second.
+"""What we know about each node, in one place: its own cluster file. There is no other list of nodes.
 
-docs/fleet.json is being retired (issue 968). Until it is gone, a fact missing from a cluster file, or a node with
-no cluster file on this computer, still comes from it. With the file gone, the cluster files alone answer.
-
-The facts have the names docs/fleet.json uses: name, provider, cluster_file, place, vcpus, spot, hourly_usd, takes_jobs, state.
+The facts are: name, provider, cluster_file, place, vcpus, spot, hourly_usd, takes_jobs. A node with no cluster file on
+this computer is unknown here; `job.py status` shows it from the orchestrator's published list.
 Nothing secret is read out: only the settings in `_from_settings` leave a cluster file.
 """
-import json
 import os
 import re
 
 OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ops')
 NO = ('0', 'no', 'false', 'off')
+# The machine that runs the orchestrator. It takes no jobs, and that must hold on a computer with no cluster files too.
+ORCHESTRATOR_HOST = 'oci-free-micro'
 
 
 def _has_env_files(d):
@@ -87,7 +86,7 @@ def _vcpus(s):
 
 
 def _from_settings(cluster, s):
-    """The facts one cluster file states. A fact it does not state is absent, so the caller can look elsewhere."""
+    """The facts one cluster file states. A fact it does not state is absent: unknown."""
     provider = s.get('PROVIDER')
     out = {'name': s.get('PISOT_NODE_NAME') or cluster, 'cluster_file': cluster, 'provider': provider}
     # the same defaults as node.sh: AWS and Google are Spot unless the file says 0, Oracle is not unless it says 1
@@ -98,18 +97,15 @@ def _from_settings(cluster, s):
     out['hourly_usd'] = _positive(s.get('PISOT_HOURLY_USD'))
     if s.get('PISOT_TAKES_JOBS'):
         out['takes_jobs'] = s['PISOT_TAKES_JOBS'].lower() not in NO
+    if out['name'] == ORCHESTRATOR_HOST:
+        out['takes_jobs'] = False
     return {k: v for k, v in out.items() if v is not None}
 
 
-def nodes(fleet_path, clusters=None):
-    """{node name: facts}. clusters: the folder of cluster files, or None to use docs/fleet.json alone.
-    A file that cannot be read adds nothing; neither file readable gives {}."""
+def nodes(clusters):
+    """{node name: facts}. clusters: the folder of cluster files. A file that cannot be read, or that names no cloud,
+    adds nothing; an unreadable folder gives {}."""
     out = {}
-    try:
-        with open(fleet_path, encoding='utf-8') as f:
-            out = {n['name']: dict(n) for n in json.load(f).get('nodes', []) if isinstance(n, dict) and n.get('name')}
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
     try:
         files = sorted(f for f in os.listdir(clusters) if f.endswith('.env')) if clusters else []
     except OSError:
@@ -119,8 +115,7 @@ def nodes(fleet_path, clusters=None):
             s = read_settings(os.path.join(clusters, f))
         except (OSError, ValueError):
             continue
-        if not s.get('PROVIDER'):
-            continue
-        facts = _from_settings(f[:-len('.env')], s)
-        out[facts['name']] = {'state': 'exists', **out.get(facts['name'], {}), **facts}
+        if s.get('PROVIDER'):
+            facts = _from_settings(f[:-len('.env')], s)
+            out[facts['name']] = facts
     return out

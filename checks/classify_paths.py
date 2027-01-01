@@ -38,7 +38,6 @@ READ_BY_TESTS = frozenset((
     'docs/COST_ACCOUNTING.md',                  # analysis/test_dashboard_eta.py
     'docs/CUTS_AND_EXCLUSIONS.md',              # analysis/test_exclusion_library.py
     'docs/FABLE_REVIEW.md',                     # analysis/test_exclusion_library.py
-    'docs/FLEET.md',                            # checks/check_fleet.py, run by checks/test_fleet.py
     'docs/JOBS.md',                             # cluster/ops/test_wake.py
     'docs/NOTIFICATIONS.md',                    # cluster/node/test_notices.py
     'docs/ORACLE.md',                           # cluster/orchestrator/test_keepalive.py
@@ -97,11 +96,11 @@ def is_docs_only(path):
 # `make test-pages` runs: `checks/test_classify_paths.py` scans the test sources to prove it.
 #   docs/dashboard.html, analysis/dashboard_page.js: analysis/test_dashboard_*.py, test_exclusion_library.py,
 #     test_watch_speed.py, the page-drawing tests of test_test_runs.py (PAGES_RUN_TESTS in the Makefile),
-#     and checks/test_nodes.py and test_fleet.py (the two checks compare the page's node tags with their files).
+#     and checks/test_nodes.py (the node check compares the page's node tags with their feeds).
 #   docs/dashboard_sim.js: its own analysis/test_dashboard_sim.py.
 #   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
 #   docs/tollbooth.html: test_dashboard_tollbooth.py (it is also opened by the dashboard's 🚧 button).
-# Not eligible: docs/fleet.json, docs/disks.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
+# Not eligible: docs/disks.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
 # tests and frontier tests read too.
 PAGES_FILES = frozenset((
     'docs/dashboard.html', 'docs/dashboard_sim.js',

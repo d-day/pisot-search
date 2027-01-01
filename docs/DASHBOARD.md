@@ -154,12 +154,12 @@ They are only as new as the day they were read, which the hover shows.
 * **Read them:** `python3 cluster/ops/disk_sizes.py`, in WSL where the cloud tools and the private id file are.\
   It lists and describes snapshots, which is free, and matches each one to its alias by the id file.\
   It prints no id and writes nothing.
-* **Record them:** add `--write`, then run `python3 checks/check_fleet.py --write` so `docs/FLEET.md` follows.
+* **Record them:** add `--write`, then run `make check-fleet`.
 * **Rates:** `disks.rates` in `docs/disks.json`, each with its source and the day it was read.\
   Change them by hand when a cloud changes its price.
 * **Checked:** `make check-fleet` fails on a missing rate, a stored size above the disk's size, or a stored size with no date.\
   It only warns about a disk whose data has not been read.
-* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_fleet.py`, `checks/test_nodes.py` (the checks).
+* **Tests:** `analysis/test_dashboard_frozen.py` (what the page draws), `cluster/ops/test_disk_sizes.py` (the reader, against a fake cloud) and `checks/test_nodes.py` (the checks).
 
 ## Flex node colours
 

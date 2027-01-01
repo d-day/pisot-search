@@ -186,7 +186,7 @@ Grant each cloud only what the orchestrator uses.
 `cluster/orchestrator/keepalive.py measure` is read-only and checks Oracle's idle rule (`cluster/orchestrator/idle_rule.json`: 20%, 95th percentile, 7 days; [ORACLE.md](ORACLE.md#always-free)).
 
 - **Threshold:** needs >5% of minutes ≥20% (checks for 2× over last 24 h via Oracle CPU metric).
-- **No jobs:** `PISOT_TAKES_JOBS=no` in its cluster file, or `takes_jobs: false` in `docs/fleet.json`; `job.py` refuses `--node oci-free-micro` and never wakes it.
+- **No jobs:** `ORCHESTRATOR_HOST` in `cluster/node_facts.py` names this machine, so the rule holds on any computer. Another node is kept out with `PISOT_TAKES_JOBS=no` in its cluster file. `job.py` refuses `--node oci-free-micro` and never wakes it.
 - **Status:** not measured yet; exit 5 means too little data (normal on day 1).
 
 ## Daily billed cost sync (optional)

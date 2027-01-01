@@ -66,7 +66,6 @@ class Pages(unittest.TestCase):
                        'docs/DESIGN_SUMMARY.md'), pages=True)
 
     def test_anything_else_in_the_change_uses_the_normal_tiers(self):
-        self.check(run('docs/dashboard.html', 'docs/fleet.json'), analysis=True, fleet=True, cluster=True)
         self.check(run('docs/dashboard.html', 'docs/disks.json'), analysis=True, fleet=True, cluster=True)
         self.check(run('docs/dashboard.html', 'analysis/foo.py'), analysis=True, fleet=True, cluster=True)
         self.check(run('docs/dashboard.html', 'cluster/ops/job.py'), analysis=True, fleet=True, cluster=True)
@@ -75,7 +74,7 @@ class Pages(unittest.TestCase):
                    analysis=True, fleet=True, cluster=True, enum=True)
 
     def test_data_files_other_tests_read_are_not_pages(self):
-        for p in ('docs/fleet.json', 'docs/disks.json', 'docs/certified_rows.json', 'docs/exclusion_library.json', 'docs/test_notes.json'):
+        for p in ('docs/disks.json', 'docs/certified_rows.json', 'docs/exclusion_library.json', 'docs/test_notes.json'):
             self.check(run(p), analysis=True, fleet=True, cluster=True)
 
     def test_full_runs_have_no_pages_tier(self):
@@ -103,7 +102,7 @@ class Tiers(unittest.TestCase):
 
     def test_data_files_and_pages_with_other_changes_run_analysis(self):
         # (a page file changed alone runs the pages tier instead: see `Pages`)
-        for p in ('docs/fleet.json', 'docs/disks.json', 'docs/certified_rows.json', 'docs/exclusion_library.json', 'docs/dashboard_x.html'):
+        for p in ('docs/disks.json', 'docs/certified_rows.json', 'docs/exclusion_library.json', 'docs/dashboard_x.html'):
             out = run(p)
             self.assertTrue(out['analysis'] and out['cluster'] and out['fleet'], p)
             self.assertFalse(out['docs_only'] or out['rust'] or out['enum'] or out['full'], p)
@@ -156,7 +155,7 @@ class Tiers(unittest.TestCase):
 
     def test_command_line_prints_the_outputs(self):
         p = subprocess.run([sys.executable, os.path.join(HERE, 'classify_paths.py'), '--event', 'pull_request'],
-                           input='docs/fleet.json\n', capture_output=True, text=True, check=True)
+                           input='docs/disks.json\n', capture_output=True, text=True, check=True)
         lines = p.stdout.split()
         self.assertIn('analysis=true', lines)
         self.assertIn('docs_only=false', lines)
@@ -223,10 +222,9 @@ class TestsReadingDocs(unittest.TestCase):
 
     def test_page_files_are_read_only_by_the_tests_make_test_pages_runs(self):
         _files, text = self.sources()
-        # test_test_runs.py is run for its page-drawing tests (PAGES_RUN_TESTS); check_fleet.py and
-        # check_nodes.py by checks/test_fleet.py and checks/test_nodes.py.
-        covered = {'analysis/test_test_runs.py', 'checks/check_fleet.py', 'checks/test_fleet.py',
-                   'checks/check_nodes.py', 'checks/test_nodes.py'}
+        # test_test_runs.py is run for its page-drawing tests (PAGES_RUN_TESTS); check_nodes.py
+        # by checks/test_nodes.py.
+        covered = {'analysis/test_test_runs.py', 'checks/check_nodes.py', 'checks/test_nodes.py'}
         stray = []
         for page in sorted(cp.PAGES_FILES):
             for f, t in text.items():

@@ -185,7 +185,7 @@ class Main(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         self.assertEqual({d['alias']: d['stored_gb'] for d in saved[0]['disks']['frozen']},
                          {'aws-a': 9.0, 'aws-b': 10.5, 'aws-c': 8.0, 'gcp-d': 2.0})
-        self.assertIn('check_fleet.py --write', out)
+        self.assertIn('make check-fleet', out)
 
     def test_no_cloud_id_is_ever_printed(self):
         _, out, _ = self.run_main(['--write'], Cloud(fail={'us-east-2', 'gcloud'}))

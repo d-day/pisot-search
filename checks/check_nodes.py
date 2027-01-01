@@ -7,17 +7,18 @@ What it compares (all offline; it never talks to a cloud):
   * each cluster/ops/clusters/*.env.example names a known cloud, and is a node on the dashboard or a named template
   * each example file's disk is between the smallest and largest its cloud allows (docs/disks.json, `disk_limits`)
   * in docs/dashboard.html, every tag has a feed of its own, and the feed is named after the node the page gives the tag
+  * the page's orchestrator tag reads the feed of the machine that takes no jobs (cluster/node_facts.py)
   * docs/disks.json: the frozen disks (snapshots and the like that bill while nothing runs) and what a stored GB costs.
     Only aliases are written there; the cloud ids live in a gitignored file
 An out-of-date verified_on date only warns: the file records what a person last looked at.
-
-checks/check_fleet.py still checks docs/fleet.json itself, until that file is deleted (issue 970).
 """
 import datetime, json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_secrets
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'cluster'))
+import node_facts
 DISKS_JSON = os.path.join(ROOT, 'docs', 'disks.json')
 DASHBOARD = os.path.join(ROOT, 'docs', 'dashboard.html')
 CLUSTERS = os.path.join(ROOT, 'cluster', 'ops', 'clusters')
@@ -238,8 +239,12 @@ def dashboard_problems(feeds, names):
     err = []
     if not feeds or not names:
         return ['docs/dashboard.html: could not read its list of feeds or FEED_NODE_NAME']
-    for tag in sorted(set(feeds) | set(names)):
+    for tag in sorted(set(feeds) | set(names) | {'ORCH'}):
         if tag == 'ORCH':                        # the orchestrator's own machine is not in the page's node table
+            want = f"status_{node_facts.ORCHESTRATOR_HOST.replace('-', '_')}.json"
+            if feeds.get(tag) != want:
+                err.append(f"docs/dashboard.html reads `{feeds.get(tag)}` for `ORCH`, which is not the feed of "
+                           f"`{node_facts.ORCHESTRATOR_HOST}`, the machine that takes no jobs")
             continue
         if tag not in names:
             err.append(f"docs/dashboard.html shows `{tag}` but FEED_NODE_NAME does not name its node")

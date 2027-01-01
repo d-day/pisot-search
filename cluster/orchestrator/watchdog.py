@@ -94,7 +94,6 @@ CPU_DAILY_MIN_MINUTES = 60  # a day with fewer recorded minutes is not drawn
 CPU_WATCH_FACTOR = 3.0      # "watch": the last 24 h have under this many times the share of busy minutes the rule needs
 CPU_RISK_MIN_COVERAGE = 0.9  # no warning level is worked out from a window that is less recorded than this
 CPU_RISK_LEVELS = ('watch', 'low', 'idle')
-FLEET = os.path.join(REPO, 'docs', 'fleet.json')
 IDLE_RULE = os.path.join(HERE, 'idle_rule.json')
 IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if idle_rule.json cannot be read
 STATUS_STALE_SEC = 300
@@ -281,11 +280,11 @@ def sibling_s3_uri(status_uri, filename):
     return f's3://{bucket}/{filename}' if bucket else ''
 
 
-def load_fleet_meta(path=None):
-    """{node_name: {vcpus, hourly_usd, takes_jobs, spot}} from the cluster files, then docs/fleet.json. Cores and price
-    are a fallback for what a node's own feed does not say. `spot` is None when neither file says."""
+def load_fleet_meta():
+    """{node_name: {vcpus, hourly_usd, takes_jobs, spot}} from the cluster files. Cores and price are a fallback for
+    what a node's own feed does not say. `spot` is None when it is not known."""
     out = {}
-    for name, n in node_facts.nodes(path or FLEET, None if path else clusters_dir()).items():
+    for name, n in node_facts.nodes(clusters_dir()).items():
         v, h, spot = n.get('vcpus'), n.get('hourly_usd'), n.get('spot')
         out[name] = {
             'vcpus': int(v) if isinstance(v, (int, float)) and v > 0 else None,

@@ -558,7 +558,7 @@ def start(store, a, now):
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
     if bad:
         sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
-                 '(PISOT_TAKES_JOBS in its cluster file, or docs/fleet.json). Nothing was added.')
+                 '(or its cluster file says PISOT_TAKES_JOBS=no). Nothing was added.')
     if a.same_code:
         check_same_code(store, want.get('nodes'), now)
     # nothing is written; with --wake the job is, and only the start is dry. --pick-only writes nothing at all.
@@ -999,7 +999,7 @@ def finished_interrupt_record(jid):
 
 
 def interrupt_cluster_name(p):
-    """The cluster file that drives the node. docs/fleet.json names a shared one, but on a computer whose files are
+    """The cluster file that drives the node. A file may be shared or have its own name, but on a computer whose files are
     named after the nodes (`gcs-cent1.env`) only the node's own name exists: use it then. Never invent a copy."""
     d = wake.W.clusters_dir()
     if os.path.exists(os.path.join(d, p['cluster'] + '.env')) or not os.path.exists(os.path.join(d, p['node'] + '.env')):
