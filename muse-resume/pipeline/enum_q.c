@@ -1271,9 +1271,12 @@ static inline iv_t iv_mul(iv_t a, iv_t b){
   long double p0=a.lo*b.lo, p1=a.lo*b.hi, p2=a.hi*b.lo, p3=a.hi*b.hi;
   if(!(p0==p0 && p1==p1 && p2==p2 && p3==p3)) return iv_bad();
   long double lo = p0, hi = p0;                              // registers, no array: this is the hottest routine
-  if(p1<lo) lo=p1; if(p1>hi) hi=p1;
-  if(p2<lo) lo=p2; if(p2>hi) hi=p2;
-  if(p3<lo) lo=p3; if(p3>hi) hi=p3;
+  if(p1<lo) lo=p1;
+  if(p1>hi) hi=p1;
+  if(p2<lo) lo=p2;
+  if(p2>hi) hi=p2;
+  if(p3<lo) lo=p3;
+  if(p3>hi) hi=p3;
   return iv_mk(a6_dn(lo), a6_up(hi));
 }
 static inline iv_t iv_sqr(iv_t a){
