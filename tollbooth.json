@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T06:54:51Z",
+ "generated_at": "2027-01-01T06:56:28Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,31 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "hanna/grid-phone-fit",
-   "conclusion": "success",
-   "created": "2027-01-01T04:03:35Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53085916199,
-   "jobs": 10,
-   "longest_job": 32.0,
-   "longest_job_name": "pages",
-   "pr": 990,
-   "slowest_checkout": 6.0,
-   "start_spread": 40.0,
-   "suites": [],
-   "tiers": {
-    "changes": 3.5,
-    "checks": 5.5,
-    "gap": 2.0,
-    "pages": 29.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 45.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1188,6 +1163,44 @@
     "wait": 13.0
    },
    "wall": 43.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/record-astra-reviews-2027-01-01",
+   "conclusion": "success",
+   "created": "2027-01-01T06:54:17Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53103397287,
+   "jobs": 19,
+   "longest_job": 99.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1000,
+   "slowest_checkout": 4.0,
+   "start_spread": 109.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     91.9,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     61.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 57.2,
+    "changes": 6.0,
+    "checks": 3.2,
+    "cluster": 30.2,
+    "fleet": 8.2,
+    "gap": 4.0,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 114.0,
    "warn_sec": 200.0
   }
  ],
