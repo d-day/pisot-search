@@ -13,10 +13,15 @@ sys.path.insert(0, HERE)
 os.environ['PISOT_NO_BEHIND_CHECK'] = '1'
 os.environ['OPS_NOTIFY'] = '0'
 import wake  # noqa: E402
+import example_nodes  # noqa: E402
 import flex_budget as FB  # noqa: E402
 from test_wake import GOOD_REPORT, JOB, node  # noqa: E402
 
 BIG_JOB = dict(JOB, memory_gb=256)
+
+
+def setUpModule():
+    example_nodes.no_real_files(wake.NF, wake.W)      # a laptop's real cluster files must not change an answer
 
 
 def flex(name='oci-flex-1', state='none', **kw):

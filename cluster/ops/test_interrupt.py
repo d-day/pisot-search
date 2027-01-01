@@ -24,6 +24,10 @@ URI = 's3://bucket/queue/up/gcs-cent1.json'
 ENTRY = {'name': 'gcs-cent1', 'provider': 'gcp', 'spot': True, 'takes_jobs': True, 'cluster_file': 'gcp-central'}
 
 
+def setUpModule():
+    example_nodes.no_real_files(INT.node_facts)      # a laptop's real cluster files must not change an answer
+
+
 def job(**kw):
     j = {'id': 'int-1', 'state': 'on', 'proof': False, 'pin': PIN, 'program': False,
          'settings': {'PISOT_TEST_LEASE_TTL': '300'}, 'work': 'search', 'copy': True}
