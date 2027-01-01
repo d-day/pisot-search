@@ -27,6 +27,7 @@ enum_q run is one polynomial with all of its coefficients pinned. What this file
 Only the Python standard library is used. Tests that need gcc skip without it.
 """
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -1113,6 +1114,88 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(q_search.research_counter_fields(line, {SWITCH: '1'})['research_counters'], got)
         self.assertNotIn('research_counters', q_search.research_counter_fields(line, {}))
         self.assertIn('a14x', q_search.RESEARCH_MAX_COUNTERS)
+
+    # ---- (n) the split's own bounds ----
+    def test_n_split_bounds(self):
+        """With the switch on, the bounds the split puts on E_1..E_K are never below the integer forms of
+        the same inequalities; with it off they are the float values as before."""
+        import contextlib
+        import io
+        from unittest import mock
+        import q_search as q
+        on, off = mock.patch.dict(os.environ, {SWITCH: '1'}), mock.patch.dict(os.environ, {SWITCH: ''})
+        for a in list(range(0, 70)) + [10 ** 30, 10 ** 30 - 1, 2 ** 200 + 1]:
+            for k in (1, 2, 3, 7, 30):
+                r = q._iroot_floor(a, k)
+                self.assertTrue(r ** k <= a < (r + 1) ** k, (a, k))
+        # first E_1: the smallest with E_1^t >= q t^t L^(t-1); equality cases keep the boundary value
+        for t in (1, 2, 5, 14, 30):
+            for L in (1, 2, 3, 120, 100000):
+                for qf in (1, 2):
+                    e, n = q._a14x_e1min(t, L, qf), qf * t ** t * L ** (t - 1)
+                    self.assertTrue(e >= 1 and e ** t >= n and (e == 1 or (e - 1) ** t < n), (t, L, qf))
+            self.assertEqual(q._a14x_e1min(t, 1, 1), t)            # all roots 1
+            self.assertEqual(q._a14x_e1min(t, 2, 2), 2 * t)        # all roots 1, L = 2, |Q(0)| = 2
+        # equal roots y_j = 2, L = 1: E_k = C(t,k) 2^k makes Maclaurin and Newton equalities, so the exact
+        # bound is E_k itself (one less would lose the polynomial (y-2)^t)
+        for t in (3, 8, 14, 30):
+            ek = [comb(t, k) * 2 ** k for k in range(t + 1)]
+            for k in range(2, t):
+                self.assertEqual(q._a14x_prefix(t, 1, k, ek[k - 1], None), ek[k])
+                self.assertEqual(q._a14x_prefix(t, 1, k, ek[k - 1], ek[k - 2]), ek[k])
+                self.assertLess(q._a14x_prefix(t, 1, k, ek[k - 1] - 1, ek[k - 2]), ek[k])
+                # E_k < L C(t,k) (ceil/t)^k with ceil just above e_1 = 2t
+                self.assertEqual(q._a14x_emax(t, 1, Fraction(2 * t), k), ek[k] - 1)
+                self.assertGreaterEqual(q._a14x_emax(t, 1, Fraction(4 * t + 1, 2), k), ek[k])
+        # rational roots in (0, 4): no integer at or below the true E_k is cut off (E_k need not be an integer
+        # here, so the largest integer the bound allows is compared with its floor)
+        rnd = random.Random(14)
+        for _ in range(60):
+            t = rnd.randint(3, 14)
+            L = rnd.choice((1, 2, 7, 120))
+            ys = [Fraction(rnd.randint(1, 399), 100) for _ in range(t)]
+            e = [Fraction(1)]
+            for y in ys:
+                e = [a + b * y for a, b in zip(e + [Fraction(0)], [Fraction(0)] + e)]
+            E = [L * x for x in e]
+            for k in range(2, t + 1):
+                hi1, lo2 = -((-E[k - 1].numerator) // E[k - 1].denominator), E[k - 2].numerator // E[k - 2].denominator
+                self.assertGreaterEqual(q._a14x_prefix(t, L, k, hi1, lo2 if k >= 3 else None),
+                                        E[k].numerator // E[k].denominator, (t, L, k))
+                self.assertGreaterEqual(q._a14x_emax(t, L, sum(ys) + Fraction(1, 2), k), E[k] - 1, (t, L, k))
+        # in the proof's range the float bounds are already at or above the exact ones: the switch changes nothing
+        base = dict(q.A14X_SPLIT)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for t in (9, 12, 14):
+                for L in (1, 2, 37, 120):
+                    for c2 in range(4 * t - 6, 4 * t + 2):
+                        cl = Fraction(c2, 2)
+                        for k in range(1, 8):
+                            with off:
+                                a = q._emax(t, L, cl, k)
+                            with on:
+                                b = q._emax(t, L, cl, k)
+                            self.assertEqual(a, b)
+                            if k >= 2:
+                                spec = [[1, a]] * (k - 2) + [[3, a // 2]]
+                                with off:
+                                    a2 = q._emax_prefix(t, L, cl, k, spec)
+                                with on:
+                                    b2 = q._emax_prefix(t, L, cl, k, spec)
+                                self.assertEqual(a2, b2)
+            self.assertEqual(q.A14X_SPLIT, base)
+            # outside it the float bound can fall short: t = 30, L = 100000, E_12. Off keeps the old value.
+            big = (30, 100000, Fraction(103, 2), 12)
+            with off:
+                self.assertEqual(q._emax(*big), 5665180902229907)
+            self.assertEqual(q.A14X_SPLIT, base)
+            with on:
+                self.assertEqual(q._emax(*big), 5665180902229909)
+                self.assertEqual(q._emax(*big), q._a14x_emax(*big))
+                self.assertEqual(q._emax_prefix(30, 100000, Fraction(103, 2), 12, [[1, None]] * 11), 5665180902229909)
+        self.assertEqual(q.A14X_SPLIT['emax_raised'], base['emax_raised'] + 3)
+        self.assertEqual(out.getvalue().count('a14x_split emax_raised: t=30 L=100000 k=12'), 3)
 
 
 if __name__ == '__main__':
