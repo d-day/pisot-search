@@ -63,8 +63,10 @@ The `pages` tier runs `make test-pages` instead of `analysis`, `fleet` and `clus
 - **Node checks:** `checks/test_nodes.py` and `checks/test_fleet.py`.
 - **Run pages:** the 20 page-drawing tests of `analysis/test_test_runs.py` (`PAGES_RUN_TESTS` in the `Makefile`).
 
-`checks/test_classify_paths.py` fails when another test starts reading a page file, or when a new page-drawing test is not in the list.\\
-`docs/fleet.json`, `docs/disks.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster and frontier tests read them too.\\
+`checks/test_classify_paths.py` fails when another test starts reading a page file, or when a new page-drawing test is not in the list.
+
+`docs/fleet.json`, `docs/disks.json`, `docs/certified_rows.json` and `docs/exclusion_library.json` are not page files: cluster and frontier tests read them too.
+
 A full run never uses the `pages` tier; `analysis`, `fleet` and `cluster` cover it.
 
 ## Nightly-only analysis tests
