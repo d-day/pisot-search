@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T02:01:46Z",
+ "generated_at": "2027-01-01T02:10:13Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,73 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/wake-no-cap",
-   "conclusion": "success",
-   "created": "2026-12-31T19:18:28Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53024067397,
-   "jobs": 18,
-   "longest_job": 147.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 974,
-   "slowest_checkout": 4.0,
-   "start_spread": 430.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_consts_a.py",
-     135.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_fp16_eval.py",
-     99.1,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.test_evaluate -v",
-     98.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     84.0,
-     60.0
-    ],
-    [
-     "analysis/test_ledger_compact.py",
-     68.3,
-     60.0
-    ],
-    [
-     "python3 -m unittest cluster.ops.test_job_status -v",
-     66.1,
-     60.0
-    ],
-    [
-     "bash cluster/ops/test_ops.sh",
-     64.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     61.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 162.2,
-    "changes": 4.5,
-    "checks": 10.5,
-    "cluster": 157.7,
-    "fleet": 24.2,
-    "gap": 71.0,
-    "turnstile": 3.0
-   },
-   "wall": 148.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/b14-1-5-reference-only",
    "conclusion": "success",
@@ -1293,6 +1226,34 @@
     "wait": 2.0
    },
    "wall": 21.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "hanna/grid-jobs-timeline",
+   "conclusion": "failure",
+   "created": "2027-01-01T02:09:07Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "pages",
+    "turnstile"
+   ],
+   "id": 53073801040,
+   "jobs": 10,
+   "longest_job": 29.0,
+   "longest_job_name": "pages",
+   "pr": 985,
+   "slowest_checkout": 3.0,
+   "start_spread": 44.0,
+   "suites": [],
+   "tiers": {
+    "changes": 7.0,
+    "checks": 6.0,
+    "gap": 8.0,
+    "pages": 23.0,
+    "turnstile": 5.0,
+    "wait": 2.0
+   },
+   "wall": 52.0,
    "warn_sec": 200.0
   }
  ],
