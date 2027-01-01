@@ -119,7 +119,8 @@ for (const step of steps) {
   if (step.fleetFeed) page.setFleetFeed(step.fleetFeed);   // status_fleet.json: adopts unknown nodes, feeds the flex rows
   page.setDdbStatus(step.ddbStatus);   // status_ddb.json from idle watchdog, none unless a step brings it
   page.setDdbStatus(step.ddbStatus2, 'pisot-pieces-2');   // status_ddb_pisot-pieces-2.json, likewise
-  page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the recent jobs strip), none unless a step brings it
+  page.setJobsStatus(step.jobsStatus);   // status_jobs.json (the job queue timeline), none unless a step brings it
+  if (step.jobsClick) { const btn = el('jobsBtn'); for (const fn of btn.__listeners.click || []) fn({ target: btn }); }
   if (step.spark) page.setSparkMode(step.spark, false);
   if (step.pulse) step.gcp = page.withPulse(step.gcp, step.pulse);
   const aws = page.DEFAULT_AWS_LIST.map(x => ({ tag: x.tag, data: (step.aws || {})[x.tag] || null }));
@@ -185,8 +186,9 @@ for (const step of steps) {
       pill: !el('pill' + k[0].toUpperCase() + k.slice(1)).classList.contains('hidden') }])),
     warn: { cls: el('hiddenWarn').className, html: el('hiddenWarn').innerHTML },
     stored: { ...stored },
-    recentJobs: { sum: el('recentJobsSum').innerHTML, sumTitle: el('recentJobsSum').title, html: el('recentJobsBody').innerHTML,
-      hidden: el('recentJobs').classList.contains('hidden') },
+    jobsTimeline: { button: el('jobsBtn').textContent, buttonTitle: el('jobsBtn').title,
+      expanded: el('jobsBtn').getAttribute('aria-expanded'), html: el('jobsPanelBody').innerHTML,
+      hidden: el('jobsPanel').classList.contains('hidden') },
     ddbCap: { html: el('ddbCapText').innerHTML, aim: el('ddbCap').dataset.aim || null, down: el('ddbCapDown').disabled ? null : el('ddbCapDown').title, up: el('ddbCapUp').disabled ? null : el('ddbCapUp').title, cls: el('ddbCap').className, hidden: el('ddbCap').classList.contains('hidden'),
       title: el('ddbCap').title, role: el('ddbCap').getAttribute('role') },
     ddbCap2: { html: el('ddbCap2Text').innerHTML, aim: el('ddbCap2').dataset.aim || null, down: el('ddbCap2Down').disabled ? null : el('ddbCap2Down').title, up: el('ddbCap2Up').disabled ? null : el('ddbCap2Up').title, cls: el('ddbCap2').className, hidden: el('ddbCap2').classList.contains('hidden'),
