@@ -15,7 +15,7 @@ It runs once, on this machine, and starts nothing without a confirmation (or --y
 themselves off after the grace period when no job is left, so nothing here stops a machine.
 
 A node is started only when ALL of these hold; anything unreadable means no:
-  * it is not a machine docs/fleet.json marks `takes_jobs: false` (the orchestrator's);
+  * it is not a machine marked as taking no jobs (the orchestrator's);
   * its cluster file says WAKE=auto (not local, and inside the job's --node / owner / --same-node-as set);
   * if the job sets --disk-gb, its last report shows enough free disk (+ 20% room, crediting prior growth);
   * no person parked it. A marker the node wrote itself for "out of work", "idle" or "job done"
@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
 import flex_budget as FB  # noqa: E402  (money and size limits for flex nodes)
 import jobs as J  # noqa: E402
+import node_facts as NF  # noqa: E402
 import watchdog as W  # noqa: E402  (starting nodes from Python, reading S3 and the markers)
 
 AUTO = 'auto'           # --wake auto: the system decides which node, and how many
@@ -76,14 +77,22 @@ BUDGET_FRACTION = 0.95
 OK_NODE_REASONS = ('out of work', 'idle', 'job done', 'test run done', 'job done earlier')
 
 
+def node_facts(path=None):
+    """{node: facts} from the cluster files, then docs/fleet.json (cluster/node_facts.py). path: that list alone."""
+    return NF.nodes(path or os.path.join(REPO, 'docs', 'fleet.json'), None if path else W.clusters_dir())
+
+
+def facts_of(c, path=None):
+    """The facts of one cluster, looked up by its node name, then its cluster name; {} when there are none."""
+    known = node_facts(path)
+    return known.get(c.get('node')) or known.get(c.get('name')) or {}
+
+
 def nodes_that_take_no_jobs(path=None):
-    """Names of the nodes docs/fleet.json marks `takes_jobs: false` (the machine that runs the orchestrator).
-    An unreadable file gives none: a guard that cannot look does not block."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            return {n['name'] for n in json.load(f).get('nodes', []) if n.get('takes_jobs') is False}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return set()
+    """Names of the nodes that take no jobs (the machine that runs the orchestrator): PISOT_TAKES_JOBS=no in the
+    cluster file, or `takes_jobs: false` in docs/fleet.json. Unreadable files give none: a guard that cannot look
+    does not block."""
+    return {name for name, n in node_facts(path).items() if n.get('takes_jobs') is False}
 
 
 def marker_verdict(marker):
@@ -118,14 +127,9 @@ def pacing_cap(c, path=None):
 
 
 def node_vcpus(c, path=None):
-    """Cores of one node: `vcpus` on its entry in docs/fleet.json (looked up like `pacing_cap`), or None when
-    unknown. `--prefer fastest` uses this: more cores is faster, and a node with none known comes last."""
-    try:
-        with open(path or os.path.join(REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            nodes = {n['name']: n for n in json.load(f).get('nodes', [])}
-        v = (nodes.get(c.get('node')) or nodes.get(c.get('name')) or {})['vcpus']
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        v = None
+    """Cores of one node, from its machine type or size in its cluster file, else `vcpus` in docs/fleet.json, or None
+    when unknown. `--prefer fastest` uses this: more cores is faster, and a node with none known comes last."""
+    v = facts_of(c, path).get('vcpus')
     if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
         return int(v)
     sizes = (c.get('flex') or {}).get('vcpus')
@@ -285,7 +289,7 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
     if c['provider'] == 'local':
         return 'skip', 'this PC runs its own node: use test.sh'
     if c['name'] in nodes_that_take_no_jobs() or c['node'] in nodes_that_take_no_jobs():
-        return 'skip', 'it runs the orchestrator and takes no jobs (takes_jobs is false in docs/fleet.json)'
+        return 'skip', 'it runs the orchestrator and takes no jobs (PISOT_TAKES_JOBS in its cluster file, or docs/fleet.json)'
     if c['wake'] != 'auto':
         return 'skip', 'WAKE=auto is not set in its cluster file'
     if job['nodes'] and c['node'] not in job['nodes']:
@@ -1107,9 +1111,9 @@ def jobs_from_status(url, read_http=http_read, now=None, max_age=STATUS_STALE_SE
     return doc, meta
 
 
-def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FLEET, now=None):
+def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=None, now=None):
     """Node rows from the orchestrator's published feed: no cluster files or cloud calls needed.
-    The feed gives state, spend and why a node is parked; cores and $/hr come from docs/fleet.json,
+    The feed gives state, spend and why a node is parked; cores and $/hr come from `node_facts`,
     disk and job from the job list's reports. Budget and the PC's local node are not in it.
     Returns [] when the feed cannot be read."""
     if not status_uri:
@@ -1123,11 +1127,7 @@ def orchestrator_fleet(status_uri, reports=None, read=W.s3_read, fleet_path=W.FL
         nodes = feed['nodes']
     except (ValueError, KeyError, TypeError):
         return []
-    try:
-        with open(fleet_path, encoding='utf-8') as f:
-            known = {n['name']: n for n in json.load(f).get('nodes', [])}
-    except (OSError, ValueError, TypeError, AttributeError):
-        known = {}
+    known = node_facts(fleet_path)
     age = int((now if now is not None else time.time()) - float(feed.get('updated_ts') or 0))
     reports = reports or {}
     rows = []
@@ -1212,6 +1212,6 @@ def format_fleet(rows):
             out.append('note: local-pc is not in this feed (check locally); oci-free-micro is the orchestrator host (never compute).')
     elif src == 'orchestrator':
         out.append(f"state is from the orchestrator's feed, {rows[0].get('feed_age_sec', '?')} s old; "
-                   'cores and $/hr are from docs/fleet.json; budgets and the PC node are not in it.')
+                   'cores and $/hr are from the cluster files or docs/fleet.json; budgets and the PC node are not in it.')
         out += [f"  {r['node']}: {r['hold']}" for r in rows if r.get('hold') and r['state'] != 'running']
     return '\n'.join(out)

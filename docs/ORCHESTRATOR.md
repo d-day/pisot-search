@@ -61,7 +61,7 @@ With `ORCH_PUBLISH_FLEET=1`, publishes `status_fleet.json` beside `status_orches
 Public via `status_*.json`; contains no secrets or URIs.
 
 - **Top-level:** `v` (`1`), `generated_at`, `updated_ts`, `last_check_ts`, `age_sec`, `stale_after_sec` (`300`), `check_interval_sec`, `publish_every_sec`, `host`, `owner`, `lease_expires_ts`, `cpu_pct`, `includes_local`, `jobs_source`, `notes`, `nodes[]`.
-- **Per-node:** `name`, `cluster`, `provider`, `mode`, `state`, `availability`, `hold`, `hold_by`, `vcpus`, `cpu_pct`, `hourly_usd`, `budget_usd`, `spend_usd`, `remaining_usd`, `wake`, `jobs_enabled`, `queue_enabled`, `disk_free_gb`, `disk_total_gb`, `disk_source`, `last_report_ts`, `report_age_sec`, `feed_updated_ts`, `job`, `idle_poweroff`, `note`.
+- **Per-node:** `name`, `cluster`, `provider`, `mode`, `state`, `availability`, `hold`, `hold_by`, `vcpus`, `cpu_pct`, `hourly_usd`, `budget_usd`, `spend_usd`, `remaining_usd`, `wake`, `takes_jobs`, `spot`, `jobs_enabled`, `queue_enabled`, `disk_free_gb`, `disk_total_gb`, `disk_source`, `last_report_ts`, `report_age_sec`, `feed_updated_ts`, `job`, `idle_poweroff`, `note`.
 - **Leak guard:** blocks upload and alerts if JSON matches `s3://`, `gs://`, `ntfy.sh/`, `ocid1.`, `arn:aws`, `i-<17hex>`, `AKIA`/`ASIA`, or `-----BEGIN`.
 - **IAM:** add `arn:aws:s3:::BUCKET/status_fleet.json` to `s3:PutObject`.
 - **Flex nodes:** for a cluster file with `NODE_SHAPE=flex`, each round also reads `status_flex_<cluster>.json` (next to the node's own feed; needs `s3:GetObject`) and adds `node_shape`, `shape`, `memory_gb`, `market`, `flex_state` (`off`, `searching`, `no_capacity`, `running`, `reclaimed`), `flex_ts` and `flex_attempts` (last 5). The cloud decides `running`/`reclaimed`; the file is only a hint. A missing or unreadable file leaves the fields out. Fixed nodes add no field and no read. The dashboard reads this file, adds nodes it does not know, and draws a card per flex node.
@@ -100,7 +100,7 @@ With `ORCH_CPU_MINUTES=1` (default off), records 1-minute CPU means to check Ora
 Records CPU only; `keepalive.py measure` remains authoritative.
 
 - **File:** `~/.cache/pisot/cpu_minutes.jsonl` (or `ORCH_CPU_MINUTES_FILE`); `{"ts":…,"pct":…,"n":…}`; skips minutes with <45 readings; ~50 KB/day; keeps 7+1 days; reloads on restart.
-- **Rule source:** `oracle.free_allowance.idle_rule` in `docs/fleet.json`.
+- **Rule source:** `cluster/orchestrator/idle_rule.json`.
 - **Status file (`cpu_minutes`):** `minutes`, `minutes_expected`, `coverage`, `median`, `pct` (95th), `minutes_over`, `share_over`, `need_share`, `verdict` (`above`/`below` at 20%), `daily` (≤7 UTC days, ≥60 min: `day`, `minutes`, `pct`, `share_over`, `ratio`), `last24`, `risk` (requires ≥90% coverage), `written`, `errors`, `loaded`.
 - **Dashboard bars:** up to 7 daily 95th-percentile bars (full = 40%); color blends `ratio` from red (`≤1`) to amber (`3`) to green (`≥8`), stops in `ORCH_BAR_STOPS` (`docs/dashboard.html`).
 - **Risk levels (from `last24`):** `ok` (≥3× needed share), `watch` (<3×), `low` (24 h alone idle), `idle` (7-day window idle at ≥90% coverage).
@@ -183,10 +183,10 @@ Grant each cloud only what the orchestrator uses.
 
 ## Keep-alive check for the free micro
 
-`cluster/orchestrator/keepalive.py measure` is read-only and checks Oracle's idle rule (`oracle.free_allowance.idle_rule` in `docs/fleet.json`: 20%, 95th percentile, 7 days; [ORACLE.md](ORACLE.md#always-free)).
+`cluster/orchestrator/keepalive.py measure` is read-only and checks Oracle's idle rule (`cluster/orchestrator/idle_rule.json`: 20%, 95th percentile, 7 days; [ORACLE.md](ORACLE.md#always-free)).
 
 - **Threshold:** needs >5% of minutes ≥20% (checks for 2× over last 24 h via Oracle CPU metric).
-- **No jobs:** `docs/fleet.json` sets `takes_jobs: false`; `job.py` refuses `--node oci-free-micro` and never wakes it.
+- **No jobs:** `PISOT_TAKES_JOBS=no` in its cluster file, or `takes_jobs: false` in `docs/fleet.json`; `job.py` refuses `--node oci-free-micro` and never wakes it.
 - **Status:** not measured yet; exit 5 means too little data (normal on day 1).
 
 ## Daily billed cost sync (optional)

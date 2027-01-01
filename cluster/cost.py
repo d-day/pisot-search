@@ -34,6 +34,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import node_facts  # noqa: E402
 from s3_queue import S3WorkQueue, _aws_bin, parse_s3_uri  # noqa: E402
 
 try:
@@ -775,15 +776,10 @@ def build_report(recs, standing_rows, billed_rows, nodes_cloud, since, until, co
 
 
 def fleet_clouds(path=None):
-    """{node: cloud} from docs/fleet.json, the node list kept in the repo, or {} when it cannot be read."""
-    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'fleet.json')
-    try:
-        with open(path) as f:
-            doc = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return {n['name']: n['provider'] for n in doc.get('nodes', [])
-            if isinstance(n, dict) and n.get('name') and n.get('provider')}
+    """{node: cloud} from the cluster files and docs/fleet.json, or {} when neither can be read. path: that list alone."""
+    fleet = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'fleet.json')
+    known = node_facts.nodes(fleet, None if path else node_facts.clusters_dir())
+    return {name: n['provider'] for name, n in known.items() if n.get('provider')}
 
 
 def attribute_billed(recs, clouds, nodes_cloud):
