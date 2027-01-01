@@ -20,6 +20,7 @@ These rules are specific to this list.
 - **`A.13`:** done. Reviewed by ASTRA on 2026-12-26, no gap found: [reviews/A13_root_caps.md](reviews/A13_root_caps.md).
 - **`C.1`:** wanted. See below.
 - **`A.6`:** reviewed by ASTRA on 2026-12-31, gaps found: [reviews/A6_astra_review.md](reviews/A6_astra_review.md). See below.
+- **`A.6`, fix first, second round:** wanted. ASTRA reviewed the first version of the four switches `ENUM_Q_EN_EXACT`, `ENUM_Q_TZP_EXACT`, `ENUM_Q_LAT_EXACT` and `ENUM_Q_AM_EXACT` (#958) in #972. Its conditions are answered on #958; see "Changes after ASTRA's review (#972)" in [reviews/A6_fix_first_design.md](reviews/A6_fix_first_design.md). Review the switch set in `main`, the skipped endpoint-first cut, `a6_toep_case_ok`, the `Φ₃` forcing guard, `rec_top` and the platform check in `a6x_init`. The other float cuts in `rec` are still open.
 - **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/A10_astra_review.md](reviews/A10_astra_review.md). Two small checker findings in `caps_check.py`.
 - **`A.9`:** wanted. See below.
 - **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).

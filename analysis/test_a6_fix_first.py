@@ -21,13 +21,18 @@ cells go through the test harness (docs/TEST_RUNS.md).
       on real rows a rejection is never confirmed when an integer completion fits under the slack;
 - (g) Toeplitz product: the certified bound is above the exact log determinant of a real lift, and
       the split and joint forms are above the exact log D;
-- (h) range conversions: saturation, the NaN side, and exit code 3 for a range top at 2^62;
-- (i) the four switches refuse S-mode at start-up, and the pipeline treats them as research switches.
+- (h) range conversions: saturation, the NaN side, and exit code 3 for a range top at 2^62 unless the
+      prefix cap brings it below (then Emax is the cap, as on main);
+- (i) the four switches refuse S-mode at start-up, and the pipeline treats them as research switches;
+- (j) after ASTRA's review (#972): any one switch turns on all four and the direct guard; endpoint-first
+      and the Phi_3 forcing test do not run; a lost A1/B0 mask bit, a plain-mode case and a moment-search
+      branch come back unless a certified bound proves that very case dead.
 
 Only the Python standard library is used. Everything but (i)'s pipeline part skips without gcc.
 """
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -194,6 +199,30 @@ int main(int argc, char **argv){
     } else if(!strcmp(op,"rectop")){
       long double x=rld();
       printf("%%lld", rec_top(3, (double)x));
+    } else if(!strcmp(op,"rectopc")){                          // level n with the prefix cap E_n <= cap
+      int n=(int)rll(); long long cap=rll(); long double x=rld();
+      npre=n; ehi[n]=cap;
+      printf("%%lld", rec_top(n, (double)x));
+    } else if(!strcmp(op,"noslice")){                          // no slice: every certified check is left open
+      a6_F0_ok_=0; printf("ok");
+    } else if(!strcmp(op,"mix")){                              // give back the mask bits that are not proven dead
+      int which=(int)rll(), n=(int)rll(), before=(int)rll(), cm=(int)rll(), dead; double ck0=0.0, ck1=0.0;
+      if(which==0) dead = en_mask_fix(n, before, &cm, &ck0, &ck1);
+      else { tzp_exact_on = (which==1); dead = a6_toep_mask_fix(n, before, &cm, 0.0, 0.0); }
+      printf("%%d %%d", cm, dead);
+    } else if(!strcmp(op,"mode1")){                            // the plain-mode forms: A0, A1, B0, B1 = 1..4
+      static const int MD[5]={0, MODE_A0, MODE_A1, MODE_B0, MODE_B1};
+      int which=(int)rll(), md=(int)rll(), n=(int)rll(), ok; double ck0=0.0, ck1=0.0;
+      mode=MD[md];
+      if(which==0) ok = en_mode_ok(n, &ck0, &ck1);
+      else { tzp_exact_on = (which==1); ok = a6_toep_mode_ok(n, 0.0, 0.0); }
+      mode=MODE_RAW;
+      printf("%%d", ok);
+    } else if(!strcmp(op,"amb")){                              // a moment-search branch the float search calls dead
+      am_exact_on=(int)rll(); int n=(int)rll(), ia=(int)rll(), dl=(int)rll();
+      long long before = am_exact_guard + am_exact_refuse;
+      int f = am_branch_feasible(n, ia, dl, 0.0, 1.0, 1.0);
+      printf("%%d %%lld", f, am_exact_guard + am_exact_refuse - before);
     } else return 5;
     putchar('\n');
   }
@@ -815,10 +844,13 @@ class A6FixFirst(unittest.TestCase):
         self.assertEqual([int(o[0]) for o in out[:8]], [5, -7, big - 1, big, big, -big, -big, big])
         self.assertEqual([int(o[1]) for o in out[:8]], [0, 0, 0, 1, 2, 3, 4, 5])    # saturations are counted
         self.assertEqual(out[8], ['100'])
-        for top in ('1 62', '1 200'):
-            r = subprocess.run([self.exe], input=f'rectop {top}\n', capture_output=True, text=True, timeout=30)
-            self.assertEqual(r.returncode, 3)
+        for top in ('rectop 1 62', 'rectop 1 200', 'rectopc 1 0 1 62', f'rectopc 1 {big - 1} 1 62'):
+            r = subprocess.run([self.exe], input=top + '\n', capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 3, top)
             self.assertIn('not below 2^62', r.stderr)
+        # A top at or above 2^62 with a prefix cap below 2^62 - 1: Emax = cap, as main gave after its cap.
+        out = self.drive(['rectopc 1 100 1 62', f'rectopc 2 {big - 2} 1 100', 'rectopc 3 7 1 30'])
+        self.assertEqual([o[0] for o in out], ['101', str(big - 1), str(2 ** 30)])
 
     # ---- (i) switches ----
     def test_i_switches_refuse_s_mode(self):
@@ -830,6 +862,97 @@ class A6FixFirst(unittest.TestCase):
             self.assertEqual(r.returncode, 2, (sw, r.stderr[-300:]))
             self.assertIn('do not cover S-mode', r.stderr)
             self.assertEqual(r.stdout, '')
+
+
+    # ---- (j) after ASTRA's review of this change (#972) ----
+    def run_q(self, mode, args, **env):
+        full = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
+        full.update(env, ENUM_Q_MODE=mode)
+        r = subprocess.run([self.exe, *args.split()], capture_output=True, text=True, env=full, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        return r.stdout, {k: int(v) for k, v in re.findall(r' (\w+)=(-?\d+)', r.stderr)}
+
+    def test_j_one_switch_turns_on_the_whole_set(self):
+        # High 1 and 3: a partial set left float decisions (the direct test, the moment search, the float
+        # Toeplitz part, the other consumers). Each switch alone now turns on all five checks.
+        # B1 7 2 26 2 (trace -2): the plain run forces Q(1) = 0 on one E_1 slice and endpoint-first prunes.
+        # A0 7 3 23 2 with the moment search on: the plain moment search prunes.
+        cells = (('B1', '7 2 26 2', {}), ('A0', '7 3 23 2', {'ENUM_Q_ASTRA': '1'}))
+        for mode, args, extra in cells:
+            ref_out, ref = self.run_q(mode, args, **extra)
+            for k in ('en_exact', 'tzp_exact', 'lat_exact', 'am_exact', 'tz_exact'):
+                self.assertNotIn(k, ref)
+            for sw in SWITCHES:
+                out, c = self.run_q(mode, args, **extra, **{sw: '1'})
+                self.assertEqual(out, ref_out, (mode, sw))
+                self.assertEqual(c['solutions'], ref['solutions'])
+                for k in ('en_exact', 'tzp_exact', 'lat_exact', 'tz_exact'):
+                    self.assertEqual(c.get(k), 1, (mode, sw, k))
+                self.assertEqual(c['tz_exact_calls'], c['tz_exact_confirm'] + c['tz_exact_keep'])
+                if mode == 'B1':
+                    self.assertGreater(ref['phi3_forced_e1'], 0)
+                    self.assertGreater(ref['ep_prunes'], 0)
+                    self.assertEqual(c['phi3_forced_e1'], 0)           # the forcing test did not run
+                    self.assertGreater(c['en_exact_phi3_off'], 0)
+                    self.assertEqual(c['ep_prunes'], 0)                # endpoint-first was skipped, not refused
+                    self.assertGreater(c['lat_exact_ep_refuse'], 0)
+                else:
+                    self.assertGreater(ref['astra_prunes'], 0)
+                    self.assertEqual(c['am_exact'], 1)
+                    self.assertEqual(c['am_exact_calls'], c['am_exact_confirm'] + c['am_exact_refuse'] + c['am_exact_guard'])
+                    self.assertLessEqual(c['astra_prunes'], c['am_exact_confirm'])
+
+    def test_j_mask_bits_and_cases_need_their_own_proof(self):
+        # High 1: every A1/B0 bit the float test dropped, and every plain-mode case, comes back unless the
+        # certified bound proves that very case dead. which: 0 energy, 1 Toeplitz product (TZP on), 2 the
+        # product test with TZP off, which now accepts only a certified energy bound (no float Toeplitz part).
+        n = 4
+        flags = {0: 1, 1: 3, 2: 1}                  # A6_Q, A6_Q | A6_TOEP
+        stay = back = 0
+        for f0 in (1, 3, 10, 40, 200, 2000, 10 ** 5):
+            pre = self.node6([f'E {n} ' + ' '.join(map(str, E6[1:n + 1])), f'slice {f0}'])
+            deads = [f'dead {n} {ia} {dl} {fl}' for fl in (1, 3) for ia, dl in ((1, 1), (0, 0), (1, 0), (0, 1))]
+            out = self.drive(pre + deads)
+            dead = {}
+            for line, (fl, ia, dl) in zip(out[len(pre):], [(fl, ia, dl) for fl in (1, 3) for ia, dl in ((1, 1), (0, 0), (1, 0), (0, 1))]):
+                self.assertNotEqual(line[1], '0')                       # no guard on these inputs
+                dead[fl, ia, dl] = int(line[0])
+            for which in (0, 1, 2):
+                for before in (1, 2, 3):
+                    for after in range(4):
+                        if after & ~before or after == before:
+                            continue
+                        got = self.drive(pre + [f'mix {which} {n} {before} {after}'])[-1]
+                        want = after
+                        for bit, (ia, dl) in ((1, (1, 1)), (2, (0, 0))):
+                            if before & ~after & bit and not dead[flags[which], ia, dl]:
+                                want |= bit
+                        self.assertEqual(got, [str(want), str(int(want == 0))], (f0, which, before, after))
+                        stay += bin(want & ~after).count('1') < bin(before & ~after).count('1')
+                        back += want != after
+                for md, (ia, dl) in zip((1, 2, 3, 4), ((1, 0), (1, 1), (0, 0), (0, 1))):
+                    got = self.drive(pre + [f'mode1 {which} {md} {n}'])[-1]
+                    self.assertEqual(got, [str(dead[flags[which], ia, dl])], (f0, which, md))
+        self.assertGreater(stay, 0)                  # some bits stay gone (proven) ...
+        self.assertGreater(back, 0)                  # ... and some come back
+        # With no proof available (no slice) every bit and every case comes back.
+        pre = self.node6([f'E {n} ' + ' '.join(map(str, E6[1:n + 1])), 'noslice'])
+        for which in (0, 1, 2):
+            for before in (1, 2, 3):
+                self.assertEqual(self.drive(pre + [f'mix {which} {n} {before} 0'])[-1], [str(before), '0'])
+            for md in (1, 2, 3, 4):
+                self.assertEqual(self.drive(pre + [f'mode1 {which} {md} {n}'])[-1], ['0'])
+
+    def test_j_moment_search_needs_its_own_proof(self):
+        # High 1: a branch the float moment search calls dead (here E_1 is so large that its F0 <= 0),
+        # after a direct check that decided nothing (no slice, so every certified check is left open).
+        # The float search alone rejects; with the check it is kept and counted.
+        E = [60, 400, 2000]
+        pre = self.node6(['E 3 ' + ' '.join(map(str, E)), 'noslice'])
+        for ia, dl in ((1, 1), (0, 0), (1, 0), (0, 1)):
+            out = self.drive(pre + [f'amb 0 3 {ia} {dl}', f'amb 1 3 {ia} {dl}'])
+            self.assertEqual(out[-2], ['0', '0'], (ia, dl))
+            self.assertEqual(out[-1], ['1', '1'], (ia, dl))
 
 
 class Pipeline(unittest.TestCase):
@@ -848,9 +971,14 @@ class Pipeline(unittest.TestCase):
                 ' lat_exact=1 lat_exact_calls=1 lat_exact_confirm=1 lat_exact_refuse=0 lat_exact_guard=0'
                 ' lat_exact_budget=0 lat_exact_tail=0 lat_exact_ep_refuse=7 lat_exact_gram_max_ppm=1000003'
                 ' am_exact=1 am_exact_calls=9 am_exact_confirm=0 am_exact_refuse=9 am_exact_guard=0 rec_sat_hits=2'
-                ' leaf_factored_rejects=0')
+                ' en_exact_phi3_off=4 leaf_factored_rejects=0')
         got = q_search.parse_research_counters(line)
-        self.assertEqual(len(got), 34)
+        self.assertEqual(len(got), 35)
+        self.assertEqual(got['en_exact_phi3_off'], 4)
+        # A positive saturation count is kept on an ordinary run too (#972, finding 5); zero is not.
+        self.assertEqual(q_search.research_counter_fields(' bank=3 rec_sat_hits=2', {}), {'research_counters': {'rec_sat_hits': 2}})
+        self.assertEqual(q_search.research_counter_fields(' bank=3 rec_sat_hits=0', {}), {})
+        self.assertEqual(q_search.research_counter_fields(' bank=3', {}), {})
         self.assertEqual(got['en_exact_tail_confirm'], 1)
         self.assertEqual(got['lat_exact_gram_max_ppm'], 1000003)
         self.assertEqual(got['am_exact_refuse'], 9)

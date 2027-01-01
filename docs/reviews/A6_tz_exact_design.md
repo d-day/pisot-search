@@ -47,7 +47,9 @@ The stored `AZ_`/`SZ_` come from `vb_prepare`, whose default path does signed ar
 
 ### Why the float `Phi_n` is a good trial vector
 
-This is about how often a certificate is found, not about soundness. For the exact monic orthogonal polynomial, `T_n Phi_n = beta_n e_n`, so `F = L^n beta_n = L^n beta_{n-1} (1 - alpha^2)`. A perturbation `d` with `d_n = 0` changes `v^T T_n v` only at second order, by `d^T T_n d`. If the float state were exact, a proposed rejection would have a margin near `2e-12 t`, far above this second-order term. The float state is not certified, so that margin is not guaranteed. When it fails, the form comes out non-negative and the test does not reject.
+This is about how often a certificate is found, not about soundness. For the exact monic orthogonal polynomial, `T_n Phi_n = beta_n e_n`, so `F = L^n beta_n = L^n beta_{n-1} (1 - alpha^2)`. A perturbation `d` with `d_n = 0` changes `v^T T_n v` only at second order, by `d^T T_n d`. If the float state were exact, a proposed rejection would have a margin near `2e-12 t`, far above this second-order term.
+
+The float state is not certified, so that margin is not guaranteed. When it fails, the form can come out with either sign. A non-negative form does not reject, and a negative form is still a valid certificate, because any trial vector with a negative form proves infeasibility.
 
 ## Claim levels
 

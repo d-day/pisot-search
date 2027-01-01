@@ -114,7 +114,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|lat_(?:prunes|quad)|leaf_cert_(?:calls|none|overturned)'
     r'|tz_exact(?:_(?:calls|confirm|keep|nonneg|guard|mismatch))?'
     r'|lf_exact(?:_(?:proposed|confirmed|refused|undecided|guard|table_diff|div))?'
-    r'|en_exact(?:_(?:(?:pt_|rng_|tail_)?(?:calls|confirm)|refuse|guard))?'
+    r'|en_exact(?:_(?:(?:pt_|rng_|tail_)?(?:calls|confirm)|refuse|guard|phi3_off))?'
     r'|tzp_exact(?:_(?:calls|confirm|refuse|guard|energy|split|joint))?'
     r'|lat_exact(?:_(?:calls|confirm|refuse|guard|budget|tail|ep_refuse|gram_max_ppm))?'
     r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits)=(\d+)(?!\S)')
@@ -143,7 +143,7 @@ def research_counter_fields(stderr, env=None):
     if c and research_settings(env):
         out['research_counters'] = c
     else:
-        kept = {k: c[k] for k in CUBE_PAIR_FAULT_COUNTERS if c.get(k, 0) > 0}
+        kept = {k: c[k] for k in CUBE_PAIR_FAULT_COUNTERS + RANGE_FAULT_COUNTERS if c.get(k, 0) > 0}
         if kept:
             out['research_counters'] = kept
     if cube_pair_cut_faults(c):
@@ -173,6 +173,9 @@ def research_counter_fields(stderr, env=None):
 CUBE_PAIR_CUT_FAULTS = ('cpc_cert_fail', 'cpc_ovf', 'cpc_ovf_nodes', 'cpc_fp_unsupported')
 # Kept even without a research switch: all of the fault counters.
 CUBE_PAIR_FAULT_COUNTERS = CUBE_PAIR_CUT_FAULTS
+# Range-limit saturations (enum_q's rec_ll): kept on ordinary runs too when above zero, because a
+# default-path comparison with main relies on seeing them (A6_fix_first_astra_review.md, finding 5).
+RANGE_FAULT_COUNTERS = ('rec_sat_hits',)
 # Start of the line enum_q prints once per process when cpc_fp_unsupported begins to count.
 FP_UNSUPPORTED_PREFIX = 'CPC_FP_UNSUPPORTED '
 

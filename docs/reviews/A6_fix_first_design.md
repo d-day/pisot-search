@@ -26,6 +26,12 @@ Each switch covers one family of float rejections.
 
 Each switch is read in `main` and is on only for the exact value `1`. Each is listed in `RESEARCH_ENV` in `q_search.py`, so proof work refuses it, as with `ENUM_Q_TZ_EXACT`.
 
+**One switch turns on the set.**
+
+- **Since #972:** any one of the four names turns on all four and the direct guard `ENUM_Q_TZ_EXACT` (see [ASTRA's review (#972)](https://github.com/d-day/pisot-search/pull/972)).
+- **Why:** a partial set left float decisions in place. `TZP_EXACT` alone kept the float direct test and the float moment search. `EN_EXACT` alone kept the float Toeplitz part of the product tests.
+- **Names:** the four names stay, and each family keeps its own counters.
+
 **The rule, for all four:** the float test only proposes. The rejection stands when the same inequality is derived again from the exact integers `E_h`, `L` and binomials, with enclosed constants. A guard, an overflow, a budget stop or an undecided comparison keeps the node or the case.
 
 No float table of the search enters a certified bound. The tables `ck_const_`, `ck_kap_T_`, `ck_s_`, `vb_c_`, `vb_phi_`, `cur_reqA_` and `tp_p` only choose which bank member or which vector to try.
@@ -81,7 +87,9 @@ log D  >=  need(extra) = −(d + N)·log L − N·log((F0 − extra)/N),      ex
 
 `extra` is the endpoint term. The code uses a lower bound of it from the Newton maxima `q0 >= Q(0)`, `q4 >= W(4)` of the candidate: `extra >= (ia ? ½ : 1)/q0` when `dl = 1`, plus `(dl ? ½ : 1)/q4` when `ia = 1`. If `extra >= F0` there is no lift at all.
 
-The certified need `Rex` is a lower bound of `need`: the upper end of `F0`, the lower end of `extra`, the upper end of the logarithm. It is never below the need with `extra = 0`.
+The certified need `Rex` is a lower bound of `need`: the upper end of `F0`, the lower end of `extra`, the upper end of the logarithm.
+
+The code takes the maximum with its rounded lower bound of the need with `extra = 0`, so `Rex` can fall slightly below the exact zero-extra need. It is never above the true need.
 
 ## Energy bank (`ENUM_Q_EN_EXACT`)
 
@@ -171,11 +179,17 @@ The code lists the integer points of the box inside that budget with outward int
 | `−1` | A guard fired | `lat_exact_guard` |
 | `−2` | Budget ran out | `lat_exact_budget` |
 
-Only `1` and `2` reject. The budget is 4,096 listed points per call.
+Only `1` and `2` reject.
+
+- **Budget:** 4,096 coordinate attempts per call, window exits included.
+- **Guards:** a guard inside the listing also ends it and is counted as a budget stop.
+- **Early exclusion:** a point can be excluded by a partial sum, before all its rows are used.
 
 On the review's example the factor is `1 + 1/√2 ≈ 1.707`, `S ≈ 1.585`, and `(−1, 0)` is left: not confirmed.
 
-**Endpoint-first.** The endpoint-first cut uses the same float lattice record. No certified form exists yet, so with `ENUM_Q_LAT_EXACT=1` that cut is refused every time and counted in `lat_exact_ep_refuse`.
+**Endpoint-first.** The endpoint-first cut uses the same float lattice record, and no certified form exists yet.
+
+With `ENUM_Q_LAT_EXACT=1` the cut is now skipped before its window is computed. The window's casts and its signed difference have no proven finite bounds (#972, High 2). `lat_exact_ep_refuse` counts the skipped nodes.
 
 > [!IMPORTANT]
 > Points for the reviewer: (1) the Gram matrix uses the same lowered weights `w_k = −khi_k` as the slack inequality, which stays valid because lowering a weight lowers the left side; (2) the dual vector is one of the vectors of the Gram matrix, so its row and column are in every row sum; (3) the listing window uses `sqrt(S_rem)` rounded up.
@@ -205,19 +219,21 @@ The float moment search in `astra_dfs` has no certified form here. Version 1 is 
 
 So this switch does not certify the moment search. In effect it turns that cut off, except where another certified bound already proves the case. A certified moment search is an open item.
 
+Since #972 the switch is on whenever any of the four is, so the float moment search never rejects alone under the set. Before, it did with `TZP_EXACT` or `EN_EXACT` alone, and it defaults on from `L = 7`.
+
 ## Integer limits in `rec`
 
 These were unproved for every command-line input (#950, item 4). The fix is in the default path, because the old code was undefined there.
 
 - **Range conversions:** `rec_ll(x, side)` equals the cast for `|x| < 2⁶²`. Outside, it saturates at `±2⁶²`. A NaN takes the side that cuts nothing.
-- **Range top:** if the top of a candidate range is not below `2⁶²`, the range cannot be listed. The run stops with exit code 3 and writes no result row.
-- **Forced alternating sum:** uses checked 128-bit arithmetic. On overflow the whole range is kept.
-- **Loop increments:** after the checks `Emax < 2⁶²`, and the range is only narrowed afterwards. So `Emax + 1`, `E++` and the cut counts cannot overflow.
+- **Range top:** the prefix cap `E_n <= ehi[n]` is applied first. If the top is still not below `2⁶²`, or is a NaN, the range cannot be listed. The run stops with exit code 3 and writes no result row.
+- **Forced alternating sum:** uses checked 64-bit `long long` arithmetic, including the final negation for even `t`. On overflow the whole range is kept.
+- **Loop increments:** after the checks `Emax < 2⁶²`, and the range is only narrowed afterwards. So `Emax + 1`, `E++` and the cut counts of one range cannot overflow. This does not bound a cumulative counter such as `ck_range_cut` over many calls.
 
-`rec_sat_hits` counts saturations and is printed only when nonzero.
+`rec_sat_hits` counts saturations and is printed only when nonzero. Since #972 the pipeline keeps a positive count on ordinary runs too.
 
 > [!WARNING]
-> This part is not behind a switch. For every input where the old code was defined, the values are the same. It also changes one case that was undefined before: on x86 the `1e150`/`1e300` sentinels used to convert to `LLONG_MIN`. Identical output against `main` is argued from the code, not yet shown on cells.
+> This part is not behind a switch. It is not identical to `main` in one case (#972, finding 5): a range top in `[2⁶², 2⁶³)` that no prefix cap brings below `2⁶²`. `main` converted it and went on; this code stops with exit code 3. With a cap below `2⁶² − 1`, both give `Emax = ehi[n]`. No grid cell is known to reach that top. For ordinary finite inputs inside these limits the values are the same. The old out-of-range sentinel casts (`1e150`, `1e300`) were undefined, so there is no portable old answer to keep for them. Identical output against `main` on cells is shown below only outside the test harness.
 
 ## Counters
 
@@ -225,9 +241,9 @@ Printed on stderr only when the switch is on. All are integers and are in `_RESE
 
 Every family has `calls`, `confirm`, `refuse` and `guard`. The extra counters are:
 
-- **`en_exact_*`:** `pt_calls`, `pt_confirm`, `rng_calls`, `rng_confirm`, `tail_calls`, `tail_confirm` (point test, range cut, tail penalty).
+- **`en_exact_*`:** `pt_calls`, `pt_confirm`, `rng_calls`, `rng_confirm`, `tail_calls`, `tail_confirm` (point test, range cut, tail penalty), and `phi3_off` (E_1 slices where the `Φ₃` forcing test was not run).
 - **`tzp_exact_*`:** `energy`, `split`, `joint` (which bound proved the case).
-- **`lat_exact_*`:** `budget`, `tail`, `ep_refuse`, `gram_max_ppm`.
+- **`lat_exact_*`:** `budget`, `tail`, `ep_refuse` (nodes where endpoint-first was skipped), `gram_max_ppm`.
 - **`am_exact_*`:** none.
 
 `refuse` means the check ran and did not prove the case. `guard` means it could not run: an overflow, a bad interval or an unsupported size. Both keep the node.
@@ -244,7 +260,12 @@ This is the condition of #950 on #906. No code of that switch changed.
 
 ## What was run
 
-**Computer-assisted, synthetic only.** `analysis/test_a6_fix_first.py`: 17 tests, about 5 s, no grid cell. It compares the C functions with exact Python fractions and 60-digit decimals.
+**Computer-assisted, synthetic only.** `analysis/test_a6_fix_first.py`: 20 tests, about 3 s here, no grid cell.
+
+- **Exact:** the integer and fraction checks.
+- **60 digits:** the transcendental references.
+- **Sampled:** the lattice comparison looks at most 49 points per trial, not every point.
+- **Build:** the driver is compiled at `-O0`.
 
 | Group | Compared | Result |
 |---|---|---|
@@ -270,20 +291,60 @@ This is the condition of #950 on #906. No code of that switch changed.
 
 Examples of the defects: no joint factor, the box term dropped, the wrong sign of the offset at `−1`, the range side condition dropped.
 
+For the #972 changes, seven more defects were planted, one per change, and each made a test fail.
+
+- **Switches:** the set not turned on; endpoint-first not skipped; the `Φ₃` forcing left on.
+- **Proofs:** the float Toeplitz part accepted again; the float moment search accepted alone; one lost mask bit never given back.
+- **Range:** no prefix cap before the top check.
+
 **Not run.** No run over grid cells counts for this note.
 
 - **Off against `main`:** not shown through the test harness. Earlier laptop runs with a private script, before the tail, lattice, moment and integer-limit parts existed, gave identical output on 7 small cells. They broke `DASHBOARD-TESTS` and count for nothing.
 - **On against off:** not measured through the harness. The same private runs saw every energy proposal confirmed and about 4× run time on one cell. They also count for nothing.
 - **Proposed run:** see the pull request.
 
+## Changes after ASTRA's review (#972)
+
+[ASTRA's review (#972)](https://github.com/d-day/pisot-search/pull/972) approved the four checks for research with conditions and rejected proof use at `t = 14`. It found no lost candidate. These changes answer its conditions.
+
+| Item | Change | Test |
+|---|---|---|
+| High 1 | One switch turns on all | `j_one_switch` |
+| High 1 | Each mask bit proven | `j_mask_bits` |
+| High 1 | Moment search proven | `j_moment_search` |
+| High 2 | Endpoint-first skipped | `j_one_switch` |
+| High 3 | No float Toeplitz part | `j_mask_bits` |
+| High 3 | `Φ₃` forcing off | `j_one_switch` |
+| Finding 4 | Platform check | start-up |
+| Finding 5 | Cap before top check | `h_range` |
+| Finding 5 | Keep `rec_sat_hits` | `i_research` |
+
+- **One switch turns on all:** any of the four names turns on all four and `ENUM_Q_TZ_EXACT`.
+- **Each mask bit proven:** a lost A1/B0 bit or a plain-mode case comes back unless its own case is proven dead.
+- **No float Toeplitz part:** the product tests no longer accept a float Toeplitz rejection beside the energy check.
+- **Cap before top check:** the prefix cap comes before the `2⁶²` check on the range top.
+- **Keep `rec_sat_hits`:** a positive count stays on ordinary runs.
+
+- **Forcing test.** The `Φ₃` test (`phi3_forces_q1_zero`) is a float decision outside A.6 that can fix `E_t` on a whole `E_1` slice. No certified form exists, so the set turns it off. The endpoint-dual cut itself is not changed.
+- **Platform.** `a6x_init` now needs `CPC_FP_OK`: x86-64 GCC 13 or newer, binary64 doubles evaluated as doubles, and the 64-bit x87 `long double`. Elsewhere the switches stop the run with exit code 2.
+- **Wording.** The threshold, the listing budget, the range contract, the 64-bit forced sum and the test scope above are corrected. So is [A6_tz_exact_design.md](A6_tz_exact_design.md) on the margin.
+
+**Checked, outside the test harness.** These runs break `DASHBOARD-TESTS` and count for nothing as measurements.
+
+- **Builds:** local `gcc 13.3` at `-O1` to `-O3 -march=native`, no warnings.
+- **Switch off:** unset, empty, `0`, `2` or `yes` gave byte-identical output to `main` on 9 small inputs, 153 pairs, at `-O2`.
+- **Switch on:** 7 of those inputs gave the same solutions as `main`. Node counts rose up to 2.6×, and run time rose a lot on the `B1` inputs.
+
 ## Open gaps
 
 These are known and not solved by this change.
 
 - **Moment search:** no certified form; `ENUM_Q_AM_EXACT` only fails open.
-- **Endpoint-first cut:** no certified form; refused under `ENUM_Q_LAT_EXACT`.
-- **Other float rejections in `rec`:** the cube-pair cuts, the endpoint-dual cut, the `Q0_max`/`Q4_max` floors, the u-space tails and the interlacing bounds are not covered by any of these switches. S-mode is refused.
+- **Endpoint-first cut:** no certified form; skipped under `ENUM_Q_LAT_EXACT`.
+- **`Φ₃` forcing test:** no certified form; off under the set.
+- **Other float rejections in `rec`:** the cube-pair cuts, the endpoint-dual cut, the whole-polynomial and leaf decisions, the endpoint floors, the initial mass and mean tests, the `Q0_max`/`Q4_max` comparisons, the shifted coefficient and tail bounds and the interlacing and sign decisions are not covered by any of these switches (#972, "Other conditions for proof use"). S-mode is refused.
+- **Default path against `main`:** needs a comparison of both binaries on fresh inputs through the dashboard before parity is relied on. `ENUM_Q_VERSION` and the ordinary cache key are unchanged, so a cache hit cannot check the new binary.
 - **Review's Toeplitz stress input** (`α₀ = √0.998999, …`): its moments are not rational, so it is not in the tests.
-- **Cost:** not measured. The lattice listing is capped at 4,096 points per call.
+- **Cost:** not measured through the harness. The lattice listing is capped at 4,096 coordinate attempts per call.
 - **Sizes:** `n <= 31`, `t <= 30`, at most 8 unknown coefficients, bank size `3 <= M <= 500`. Outside these the check does not run and the node is kept.
 - **Review:** this note and the code need ASTRA before any proof use.

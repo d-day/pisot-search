@@ -1202,6 +1202,7 @@ static int a6_pt_on=0;                                 // en_exact_on || tzp_exa
 static int a6_tail_on=0;                               // en_exact_on || lat_exact_on: keep the tail vectors
 long long en_exact_calls=0, en_exact_confirm=0, en_exact_refuse=0, en_exact_guard=0;
 long long en_pt_calls=0, en_pt_confirm=0, en_rng_calls=0, en_rng_confirm=0, en_tail_calls=0, en_tail_confirm=0;
+long long en_exact_phi3_off=0;                         // E_1 slices where the Phi_3 forcing test was not run
 long long tzp_exact_calls=0, tzp_exact_confirm=0, tzp_exact_refuse=0, tzp_exact_guard=0;
 long long tzp_by_energy=0, tzp_by_split=0, tzp_by_joint=0;
 long long lat_exact_calls=0, lat_exact_confirm=0, lat_exact_refuse=0, lat_exact_guard=0;
@@ -1653,6 +1654,10 @@ static void __attribute__((noinline)) en_range_fix(int n, int na, const int *ias
 // Start-up: the constants, and a check that long double really carries 64 bits here (an x87 precision
 // control of 53 bits would make every "one unit outward" step too small). Returns 0 when not usable.
 static int a6x_init(void){
+  // The certified arithmetic is argued only for the platform the cube-pair guard accepts: x86-64 GCC 13
+  // or newer, binary64 doubles evaluated as doubles, the 64-bit x87 long double (CPC_FP_OK). On any other
+  // build the switches stop the run (A6_fix_first_astra_review.md, finding 4).
+  if(!CPC_FP_OK) return 0;
   volatile long double one = 1.0L, eps = LDBL_EPSILON, x;
   x = one + eps; x -= one;
   if(x != eps || LDBL_MANT_DIG < 64) return 0;
@@ -2021,11 +2026,12 @@ static int __attribute__((noinline)) en_mask_fix(int n, int before, int *mask_io
 }
 // The Toeplitz test proposed "case dead" from min(energy bound, Toeplitz bound).
 //   ENUM_Q_TZP_EXACT=1: both parts must be certified.
-//   ENUM_Q_EN_EXACT=1 alone: the energy part must be certified; the Toeplitz part stays the float's.
+//   Without it only a certified energy bound can confirm. A float Toeplitz rejection is never accepted
+//   (it was, with ENUM_Q_EN_EXACT=1 alone: A6_fix_first_astra_review.md, High 3). Any switch now turns
+//   on TZP_EXACT too, so the second branch is reached only by the unit tests.
 static int __attribute__((noinline)) a6_toep_case_ok(int n, int ia, int dl, double Q0_max, double Q4_max){
+  (void)Q0_max; (void)Q4_max;
   if(tzp_exact_on) return tzp_confirm(n, ia, dl);
-  double lD = vb_toep_logD(n, ia, dl, Q0_max, Q4_max);
-  if(lD < cur_reqA_[ia][dl] - 1e-11 || vb_whole_lb(ia, dl, lD, Q0_max, Q4_max) > cur_F0 * (1.0 + 1e-6)) return 1;
   return en_confirm(0, n, ia, dl, A6_Q, -1, 0.0L);
 }
 static int __attribute__((noinline)) a6_toep_mode_ok(int n, double Q0_max, double Q4_max){
@@ -4243,8 +4249,12 @@ static double samp_uniform(void){ return (samp_rand() >> 11) * (1.0/900719925474
 // A float-to-integer conversion outside the 64-bit range, or of a NaN, is undefined in C. The range
 // code converts through these helpers, which give the same value as a plain cast for |x| < 2^62.
 //   - A range-cut bound saturates at +-2^62 and a NaN takes the side that cuts nothing.
-//   - The top of the candidate range itself must be below 2^62. If it is not (or is a NaN) the range
-//     cannot be listed in a long long: the run stops with exit code 3 and no result is recorded.
+//   - The top of the candidate range itself must be below 2^62 once the prefix cap E_n <= ehi[n] is
+//     applied. A top at or above 2^62 that the cap brings below it gives Emax = ehi[n], as main did
+//     (main converted a top below 2^63 and then capped). With no such cap, or a NaN top, the range
+//     cannot be listed in a long long: the run stops with exit code 3 and no result is recorded. This
+//     is where the default path differs from main: main went on for a top in [2^62, 2^63)
+//     (A6_fix_first_astra_review.md, finding 5; no grid cell is known to reach it).
 // Proven bound that the rest of rec relies on: after the first assignment Emax < 2^62, and every later
 // change only lowers it (or sets it to a value in [Emin, Emax]). So Emax + 1, Emax - Emin + 1, the cut
 // counts and the loop increment E++ (E <= Emax) stay inside the 64-bit range, and Emin - 1 is used
@@ -4264,7 +4274,10 @@ static void __attribute__((noinline, noreturn)) rec_range_fatal(int n, double to
   exit(3);
 }
 static inline long long rec_top(int n, double x){           // (long long)x for the top of the range
-  if(__builtin_expect(!(x < (double)REC_SAT), 0)) rec_range_fatal(n, x);
+  if(__builtin_expect(!(x < (double)REC_SAT), 0)){
+    if(x == x && n <= npre && ehi[n] > 0 && ehi[n] < ((long long)1 << 62) - 1) return ehi[n] + 1;
+    rec_range_fatal(n, x);
+  }
   return rec_ll((long double)x, 1);
 }
 void rec(int k,double *g,double *roots,int alive_mask){
@@ -4585,7 +4598,11 @@ void rec(int k,double *g,double *roots,int alive_mask){
       tp_has_p = 1;
       if(dead){ tp_prunes++; continue; }
       // Astra Round-2.5 endpoint-first 1D integer + B1 parity-penalty cut (u = t-n in {2,3,4})
-      if(ep_ready_[n]){
+      // ENUM_Q_LAT_EXACT=1 skips it before its window is computed: the window's casts and its signed
+      // difference have no proven finite bounds, and no joint inequality is certified for the cut
+      // (A6_fix_first_astra_review.md, High 2). lat_exact_ep_refuse counts the skipped nodes.
+      if(ep_ready_[n] && __builtin_expect(lat_exact_on,0)) lat_exact_ep_refuse++;
+      else if(ep_ready_[n]){
         double x = cn + ck_offt_[1][n], x2 = x*x;
         double F = cur_F0 * (1.0 + 1e-6), N = 2.0 * (double)t;
         double Sq[4], yq[4]; int act_q[4], nact = 0;
@@ -4607,12 +4624,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(hq < bhi) bhi = hq;
           Sq[nact] = S; yq[nact] = y; act_q[nact] = q; nact++;
         }
-        // ENUM_Q_LAT_EXACT=1 refuses this cut: it uses the boxed penalty and a projected coordinate
-        // together, and no joint inequality is certified for it yet (A6_astra_review.md, finding 2).
-        if(ep_dead || (nact > 0 && blo > bhi)){
-          if(__builtin_expect(!lat_exact_on,1)){ ep_prunes++; continue; }
-          lat_exact_ep_refuse++;
-        }
+        if(ep_dead || (nact > 0 && blo > bhi)){ ep_prunes++; continue; }
         else if(nact > 0 && (bhi - blo) <= 512){
           __int128 href = ep_href0_[n] + 2*(__int128)(E - tp_E0);
           int alive = 0;
@@ -4632,10 +4644,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
             }
             if(ok){ alive = 1; break; }
           }
-          if(!alive){
-            if(__builtin_expect(!lat_exact_on,1)){ ep_prunes++; continue; }
-            lat_exact_ep_refuse++;
-          }
+          if(!alive){ ep_prunes++; continue; }
         }
       }
     }
@@ -5166,6 +5175,15 @@ int main(int argc,char**argv){
     const char *amx=getenv("ENUM_Q_AM_EXACT");
     if(amx && strcmp(amx,"1")==0) am_exact_on = 1;
     a6x_on = a6_pt_on || lat_exact_on || am_exact_on;
+    // A partial set left float decisions in place: TZP_EXACT alone kept the float direct test and the
+    // float moment search, EN_EXACT alone kept the float Toeplitz part of the product tests, and each
+    // switch alone left the other consumers uncovered (A6_fix_first_astra_review.md, High 1 and High 3).
+    // So any one of the four names now turns on all four and the direct guard (ENUM_Q_TZ_EXACT).
+    if(a6x_on){
+      en_exact_on = tzp_exact_on = lat_exact_on = am_exact_on = 1;
+      tz_exact_on = 1;
+      a6_pt_on = a6_tail_on = 1;
+    }
     const char *epe=getenv("ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -5627,7 +5645,10 @@ int main(int argc,char**argv){
             if(ed_cut(1)) continue;
             if(samp_on && ed_hits[1] > ed_before) samp_root_hits |= 1<<SH_ED;
           }
-          if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
+          // The forcing test is a float decision outside A.6 that can fix E_t; no certified form exists,
+          // so the switches turn it off (A6_fix_first_astra_review.md, High 3 warning).
+          if(__builtin_expect(a6x_on,0)){ if(ed_ready && mode==MODE_B1 && trace_k==2) en_exact_phi3_off++; }
+          else if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
         if(t >= 4) hz_extend(1);
       } else { vb_ok_[1] = 0; tz_ok_[1] = 0; cpp_on = 0; cpa_on = 0; }
@@ -5677,7 +5698,7 @@ int main(int argc,char**argv){
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
-  if(en_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," en_exact=1 en_exact_calls=%lld en_exact_confirm=%lld en_exact_refuse=%lld en_exact_guard=%lld en_exact_pt_calls=%lld en_exact_pt_confirm=%lld en_exact_rng_calls=%lld en_exact_rng_confirm=%lld en_exact_tail_calls=%lld en_exact_tail_confirm=%lld",en_exact_calls,en_exact_confirm,en_exact_refuse,en_exact_guard,en_pt_calls,en_pt_confirm,en_rng_calls,en_rng_confirm,en_tail_calls,en_tail_confirm);
+  if(en_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," en_exact=1 en_exact_calls=%lld en_exact_confirm=%lld en_exact_refuse=%lld en_exact_guard=%lld en_exact_pt_calls=%lld en_exact_pt_confirm=%lld en_exact_rng_calls=%lld en_exact_rng_confirm=%lld en_exact_tail_calls=%lld en_exact_tail_confirm=%lld en_exact_phi3_off=%lld",en_exact_calls,en_exact_confirm,en_exact_refuse,en_exact_guard,en_pt_calls,en_pt_confirm,en_rng_calls,en_rng_confirm,en_tail_calls,en_tail_confirm,en_exact_phi3_off);
   if(tzp_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tzp_exact=1 tzp_exact_calls=%lld tzp_exact_confirm=%lld tzp_exact_refuse=%lld tzp_exact_guard=%lld tzp_exact_energy=%lld tzp_exact_split=%lld tzp_exact_joint=%lld",tzp_exact_calls,tzp_exact_confirm,tzp_exact_refuse,tzp_exact_guard,tzp_by_energy,tzp_by_split,tzp_by_joint);
   if(lat_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," lat_exact=1 lat_exact_calls=%lld lat_exact_confirm=%lld lat_exact_refuse=%lld lat_exact_guard=%lld lat_exact_budget=%lld lat_exact_tail=%lld lat_exact_ep_refuse=%lld lat_exact_gram_max_ppm=%lld", lat_exact_calls, lat_exact_confirm, lat_exact_refuse, lat_exact_guard, lat_exact_budget, lat_exact_tail, lat_exact_ep_refuse, (long long)ceil(fmin(lat_exact_gram_max, 9.0e12) * 1.0e6));
   if(rec_sat_hits) fprintf(stderr," rec_sat_hits=%lld", rec_sat_hits);
