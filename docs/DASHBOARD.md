@@ -103,7 +103,11 @@ The orchestrator is the small always-on machine whose watchdog restarts preempte
   Spend is not repeated there: the cost KPI has it.
 * **Heartbeat:** the ring beats whenever a source that drives the system publishes something newer than it has shown.\
   The sources are every node feed and the orchestrator's file, which counts as live for 5 of its own check intervals.\
-  The number beside it is the age of the newest beat from any of them.
+  The number beside it is the time since the last beat.
+* **Steady beats:** a live pulse's beat plays 1.2 s after the pulse was sent (`TICK_BEHIND_MS`), so a slow link that delivers pulses in bunches still gives one beat a second.\
+  The figures are not held back. A pulse later than 1.2 s beats when it arrives, so a real stall still shows.\
+  `pisotBeats` in the browser console counts beats `played`, `late` and `skipped` (less than 0.9 s after the last).\
+  Check: `python3 analysis/test_dashboard_steady_beats.py`.
 * **Provider dots:** the status pills, one per provider switched on (see Pills above).
 * **Pulsing dots:** a live dot pulses like the ring, once for each publish of its own feed.\
   That covers the corner dot on each provider pill and the orchestrator bar's dot.\

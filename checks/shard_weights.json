@@ -86,6 +86,7 @@
  "analysis/test_dashboard_sim.py": 7.0,
  "analysis/test_dashboard_spark.py": 0.6,
  "analysis/test_dashboard_spent.py": 0.9,
+ "analysis/test_dashboard_steady_beats.py": 0.1,
  "analysis/test_dashboard_ticks.py": 0.1,
  "analysis/test_dashboard_tollbooth.py": 0.4,
  "analysis/test_dashboard_tour.py": 0.1,
