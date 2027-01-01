@@ -100,8 +100,8 @@ def test_markers_name_their_node_and_use_the_oracle_colors():
     # A marker says which node it is, and a crowded row wraps instead of growing wider.
     assert 'data-node="${tag}"' in html and 'title="${tag}: ${actionTip(ev)}"' in html
     assert '.action-slots.many{' in html
-    # The legend always lists the Oracle nodes; an entry is dimmed (class off) until its node is live.
-    for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3', 'heatLegOraE512'):
+    # The legend lists the existing Oracle nodes (terminated O-E5-12 is gone); an entry is dimmed (class off) until its node is live.
+    for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3'):
         assert f'id="{leg}" class="li off"' in html, leg
 
 

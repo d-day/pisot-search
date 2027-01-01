@@ -79,7 +79,8 @@ If you add anything per provider (a pill, marker or list), either leave it out o
 
 ## Job queue timeline
 
-The **Jobs** button sits beside **THE GRID**, left of the piece-queue pills.\
+On desktop the neutral **Jobs** button sits in the right-hand control cluster, left of the piece-queue pills.\
+On a phone the queue pills sit right of **THE GRID** and **Jobs** spans the full width below, with queued, running and done counts.
 It opens a floating timeline over the grid; the grid itself never moves.
 
 * **Next:** queued jobs in feed order (`state: "on"` with no active node), with position, priority, proof/test kind, scope, eligible nodes, budget, waiting age and purpose.
