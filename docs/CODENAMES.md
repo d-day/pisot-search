@@ -44,6 +44,7 @@ Each renamed switch keeps its old name as an alias. Update a node before you giv
 | last-look | `ENUM_Q_LASTLOOK_FACTORED` | `ENUM_Q_LEAF_FACTORED` |
 | last-look | `ENUM_Q_LASTLOOK_EXACT` | `ENUM_Q_LF_EXACT` |
 
+- **New, no old name:** `ENUM_Q_BACKBONE_MARGINS` and `ENUM_Q_ELBOWROOM_MARGINS` are research switches (off by default, exact `1`) from `docs/reviews/elbowroom_backbone_proven_margins_design.md`. Proof work refuses them.
 - **Kept:** the `ENUM_Q_CUBE_PAIR*` switches already carry their codename. `ENUM_Q_F` and `ENUM_Q_S` (the fixed-factor search) have no codename yet.
 
 ## Registry
