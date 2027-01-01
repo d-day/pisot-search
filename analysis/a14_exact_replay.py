@@ -24,11 +24,30 @@ Lines (prefix = E_1,...,E_(n-1)):
       x the double decision stands without a certificate.
   S t L n prefix site E <o> <cert>     one candidate E at a site (lo, hi, leaf, brk, near4, gap)
   P t L n prefix <cert>                the node itself is excluded
+  Q t L n prefix site E <o> <what> q mode trace_k
+      part 2 (sites e1, f0, lift, prod, wnew, var, umag, tail, whole, wleaf): one proposal of the
+      double code about the candidate E at level n (prefix "-" at n = 1), the outcome, which test
+      (what), the floor or F0 numerator q it used, and the mode and trace of the run.
 
-A refusal (r) is checked too: the kept candidate must have n distinct real roots in (0, 4) by a Sturm
-count. Exit status: 0 every line checks, 1 a line fails, 2 the file cannot be read as a record.
-Lines with outcome x are counted as uncertified; they are not failures of the replay, but a run that
-has any is not a certified run.
+A refusal (r) in an R or S line is checked too: the kept candidate must have n distinct real roots in
+(0, 4) by a Sturm count. Exit status: 0 every line checks, 1 a line fails, 2 the file cannot be read
+as a record. Lines with outcome x are counted as uncertified; they are not failures of the replay,
+but a run that has any is not a certified run.
+
+What a Q line proves, and what the replay does with it. A confirmed (c) line is an exclusion: the
+replay evaluates the same inequality again in Python integers and fractions, from t, L, the prefix
+and E alone, and fails the line when it does not hold. The inequalities themselves (Newton, AM-GM,
+the power-mean bound on e_j(2 - y), Hermite and Schur for the discriminant, the whole-polynomial
+bound) are the premises of the double code; the replay does not prove them. Limits:
+
+- a floor q is checked only against the largest floor the mode can justify on that slice, not against
+  the case (A1 or B0) whose bit the line removed;
+- "e1 c" (the E_1 loop stopped at the ceiling) is not checked: the window is not in the record;
+- "wleaf" is checked with the plain whole-polynomial bound and the exact discriminant. A confirmed
+  leaf that needs the factored bound of the last-look check is counted in q_unreplayed, not failed;
+- refused (r) and undecided (u) Q lines keep the candidate. A refusal is re-evaluated where the line
+  holds everything the test needs (it must NOT hold); nothing is proved about an undecided one;
+- the replay cannot tell whether the record is complete.
 """
 import json
 import sys
@@ -224,10 +243,260 @@ def covers(what, e):
         (what[0] == 'ge' and e >= what[1]) or (what[0] == 'eq' and e == what[1])
 
 
+# ---- part 2: the Q lines ----------------------------------------------------------------------------
+QSITES = ('e1', 'f0', 'lift', 'prod', 'wnew', 'var', 'umag', 'tail', 'whole', 'wleaf')
+CASE_OF = {'a': (1, 0), 'A': (1, 1), 'B': (0, 0), 'b': (0, 1)}      # what -> (is_A, delta)
+MODE_CASES = {1: 'a', 2: 'A', 3: 'B', 4: 'b', 5: 'AB'}               # enum_q's mode numbers; 0 is RAW
+
+
+def shifted(t, L, E, n, c):
+    """L e_n(c - y) from E = [E_1, ..., E_n]: the sum of (-1)^i C(t-i, n-i) c^(n-i) E_i."""
+    full = [L] + list(E)
+    return sum((-1) ** i * comb(t - i, n - i) * c ** (n - i) * full[i] for i in range(n + 1))
+
+
+def f0_num(t, L, e1, trace_k, is_a, delta):
+    """L^2 F0 on the slice E_1 = e1."""
+    return 2 * L * (2 * t + delta - trace_k - is_a) - 2 * e1 - L * L
+
+
+def amgm_fails(t, L, x, q):
+    """t positive numbers of sum x / L cannot have a product of q / L or more."""
+    return x < 1 or x ** t < q * t ** t * L ** (t - 1)
+
+
+def ratio_bound(t, n, x, xp):
+    """Newton's ratio bound on the last coefficient from levels n - 1 and n."""
+    m = t - n
+    return Fraction(x ** (m + 1) * comb(t, n - 1) ** m, xp ** m * comb(t, n) ** (m + 1))
+
+
+def spread(t, L, e1, e2):
+    """(V, Qsum) = (sum_(i<j) (y_i - y_j)^2 / t, sum (2 - y_i)^2) as fractions."""
+    return (Fraction((t - 1) * e1 * e1 - 2 * t * L * e2, t * L * L),
+            Fraction(4 * t * L * L - 4 * L * e1 + e1 * e1 - 2 * L * e2, L * L))
+
+
+def umag_fails(t, L, n, au, qsum):
+    """|e_n(2 - y)| <= C(t,n) (Qsum/t)^(n/2) fails for AU_n = au."""
+    return Fraction(au, L) ** 2 > comb(t, n) ** 2 * (qsum / t) ** n
+
+
+def tail_fails(t, L, n, au, which, q, qsum):
+    """The sum for |Q(0)| (which = 2) or Q(4) (which = 4), with the largest remainder after level n,
+    stays below q. au = [AU_0, ..., AU_n]."""
+    p = sum((1 if which == 2 or j % 2 == 0 else -1) * au[j] * 2 ** (t - j) for j in range(n + 1))
+    s = qsum / t
+    a = sum(L * comb(t, j) * 2 ** (t - j) * s ** (j // 2) for j in range(n + 1, t + 1) if j % 2 == 0)
+    b = sum(L * comb(t, j) * 2 ** (t - j) * s ** (j // 2) for j in range(n + 1, t + 1) if j % 2 == 1)
+    x = q - p - a                                   # p + a + b sqrt(s) < q ?
+    return x > 0 and b * b * s < x * x
+
+
+def disc_cap(t, L, e1, e2):
+    """The smaller of the Hermite and the Schur bound on prod_(i<j) (y_i - y_j)^2."""
+    v = spread(t, L, e1, e2)[0]
+    mp = t * (t - 1) // 2
+    herm, snum, sden = v ** mp / Fraction(t * (t - 1)) ** mp, 2 ** (t * (t - 1)), 1
+    for k in range(2, t + 1):
+        herm *= k ** k
+        snum *= k ** k * (k - 2) ** (k - 2)
+        sden *= (2 * k - 3) ** (2 * k - 3)
+    return min(herm, Fraction(snum, sden))
+
+
+def whole_exceeds(t, L, f0, big, extra):
+    """2t big^(-1/(2t)) + extra > f0, exactly (big > 0: L^4 disc^2 |Q(0)|^(1+delta) Q(4)^(1+is_A))."""
+    g = f0 - extra
+    return g <= 0 or Fraction(2 * t) ** (2 * t) > g ** (2 * t) * big
+
+
+def whole_inner(t, L, E, n, trace_k, is_a, delta):
+    """The whole-polynomial bound at an inner level, E = [E_1..E_n]: True when it exceeds F0, None when
+    F0 <= 0 or a bound is missing."""
+    f0 = Fraction(f0_num(t, L, E[0], trace_k, is_a, delta), L * L)
+    ew, ew1 = shifted(t, L, E, n, 4), shifted(t, L, E, n - 1, 4)
+    v, qsum = spread(t, L, E[0], E[1])
+    if f0 <= 0 or min(E[n - 1], E[n - 2] if n > 1 else L, ew, ew1) < 1 or v <= 0 or qsum <= 0:
+        return None
+    q0, q4 = ratio_bound(t, n, E[n - 1], E[n - 2]), ratio_bound(t, n, ew, ew1)
+    big = L ** 4 * (L ** (2 * t - 2) * disc_cap(t, L, E[0], E[1])) ** 2 * q0 ** (1 + delta) * q4 ** (1 + is_a)
+    extra = (Fraction(1, 2) / q0 + Fraction(1, 2) / q4) if is_a and delta else (1 / q4 if is_a else (1 / q0 if delta else 0))
+    return whole_exceeds(t, L, f0, big, extra)
+
+
+def resultant(a, b):
+    """Resultant of two integer polynomials (highest power first), by Euclid over the rationals."""
+    a, b = [Fraction(x) for x in a], [Fraction(x) for x in b]
+    res = Fraction(1)
+    while len(b) > 1:
+        r = list(a)
+        while len(r) >= len(b):
+            c = r[0] / b[0]
+            r = [x - c * y for x, y in zip(r, b + [0] * (len(r) - len(b)))][1:]
+        while r and r[0] == 0:
+            r.pop(0)
+        if not r:
+            return Fraction(0)
+        da, db, dr = len(a) - 1, len(b) - 1, len(r) - 1
+        res *= (-1) ** (da * db) * b[0] ** (da - dr)
+        a, b = b, r
+    return res * b[0] ** (len(a) - 1)
+
+
+def whole_leaf_plain(t, L, E, trace_k, is_a, delta):
+    """The plain whole-polynomial bound of the leaf Q, with its exact discriminant, exceeds F0.
+    For B1 an even |Q(0)| doubles the end term (the parity rule of the double code)."""
+    q = coefs(t, L, E[:-1], t, E[-1])
+    dq = [c * (t - i) for i, c in enumerate(q[:-1])]
+    disc = abs(resultant(q, dq)) / L
+    x, w = E[-1], horner(q, 4)
+    f0 = Fraction(f0_num(t, L, E[0], trace_k, is_a, delta), L * L)
+    if f0 <= 0 or disc == 0 or x < 1 or w < 1:
+        return None
+    big = L ** 4 * disc ** 2 * x ** (1 + delta) * w ** (1 + is_a)
+    extra = (Fraction(1, 2 * x) + Fraction(1, 2 * w)) if is_a and delta else \
+        (Fraction(1, w) if is_a else (Fraction(1 if x % 2 else 2, x) if delta else 0))
+    return whole_exceeds(t, L, f0, big, extra)
+
+
+def floor_limit(t, L, e1, mode, trace_k, side):
+    """The largest floor on |Q(0)| (side 0) or Q(4) (side 4) the mode can justify on the slice E_1 = e1:
+    1, or 2 where the B0 parity holds, or floor(L^2 / (b N)) + 1 from 1 / (b Q) < F0 = N / L^2."""
+    def from_f0(b, is_a, delta):
+        n = f0_num(t, L, e1, trace_k, is_a, delta)
+        return min(L * L // (b * n) + 1, 1 << 53) if n > 0 else None
+    if mode == 0:
+        return 1
+    if mode == 3:
+        return 2
+    if mode == 1:
+        return 1 if side == 0 else from_f0(1, 1, 0)
+    if mode == 4:
+        return from_f0(1, 0, 1) if side == 0 else 1
+    if mode in (2, 5):
+        qa = from_f0(2, 1, 1)
+        return None if qa is None else (max(qa, 2) if mode == 5 else qa)
+    raise Bad('mode')
+
+
+def check_q(t, L, n, pre, site, e, o, what, q, mode, trace_k, out):
+    """One Q line. Raises Bad when a confirmed exclusion (or a checkable refusal) does not replay."""
+    if site not in QSITES or o not in 'crux' or len(pre) != n - 1 or not 1 <= n <= t or not 0 <= mode <= 5:
+        raise Bad('fields')
+    if o == 'x':
+        out['uncertified'] += 1
+        return
+    out['q_confirmed' if o == 'c' else ('q_refused' if o == 'r' else 'q_undecided')] += 1
+    if o == 'u':
+        return
+    E = list(pre) + [e]
+    e1 = E[0]
+
+    def floor_ok(side):
+        lim = floor_limit(t, L, e1, mode, trace_k, side)
+        if lim is None or not 1 <= q <= lim:
+            raise Bad(f'the floor {q} is above what the mode justifies ({lim})')
+
+    def cases():
+        if mode == 0 or what not in (MODE_CASES[mode] + ('m' if mode == 5 else '')):
+            raise Bad('the case does not belong to the mode')
+        return [CASE_OF[c] for c in ('AB' if what == 'm' else what)]
+
+    holds = None                                    # True: the exclusion test holds; None: not checkable
+    if site == 'e1':
+        if n != 1 and not (what == 'F' and n == t):
+            raise Bad('level')
+        if what == '0' or what == 'b':
+            floor_ok(0)
+            holds = amgm_fails(t, L, e1, q)
+        elif what == '4':
+            floor_ok(4)
+            holds = amgm_fails(t, L, 4 * t * L - e1, q)
+        elif what == 'T' or (what == 'F' and t == 1):
+            holds = e1 >= 4 * t * L
+        elif what not in 'ec':
+            raise Bad('what')
+        if what == 'b' and o == 'r':
+            holds = None                            # the start moved down; its new place has a line of its own
+    elif site == 'f0':
+        if n != 1 or mode == 0:
+            raise Bad('level or mode')
+        if what == 'f':
+            f = {f0_num(t, L, e1, trace_k, a, d) for a, d in [CASE_OF[c] for c in MODE_CASES[mode]]}
+            if f != {q}:
+                raise Bad(f'F0 numerator {q}, replay {sorted(f)}')
+            holds = q <= 0
+        elif what == 'q':
+            b = 1 if mode in (1, 4) else 2
+            a, d = CASE_OF[MODE_CASES[mode][0]]
+            nf = f0_num(t, L, e1, trace_k, a, d)
+            if mode == 3 or nf <= 0 or q != min(L * L // (b * nf) + 1, 1 << 53):
+                raise Bad('the exact floor differs')
+        else:
+            raise Bad('what')
+    elif n < 2:
+        raise Bad('level')
+    elif site == 'prod':
+        x, xp = (E[n - 1], E[n - 2]) if what == '0' else (shifted(t, L, E, n, 4), shifted(t, L, E, n - 1, 4))
+        if what not in '04':
+            raise Bad('what')
+        if o == 'c':
+            floor_ok(int(what))
+        if min(x, xp) >= 1 and q >= 1:
+            holds = ratio_bound(t, n, x, xp) < q
+    elif site == 'wnew' or (site == 'lift' and what == 'c'):
+        ew, ew1, ew2 = (shifted(t, L, E, j, 4) for j in (n, n - 1, n - 2))
+        if min(ew, ew1, ew2) >= 1:
+            holds = ew * ew2 * comb(t, n - 1) ** 2 > ew1 ** 2 * comb(t, n) * comb(t, n - 2)
+    elif site == 'var':
+        v, qsum = spread(t, L, e1, E[1])
+        holds = n == 2 and (v <= 0 or qsum <= 0)
+    elif site in ('umag', 'tail', 'lift'):
+        v, qsum = spread(t, L, e1, E[1])
+        au = [(-1) ** j * shifted(t, L, E, j, 2) for j in range(n + 1)]
+        if v <= 0 or qsum <= 0:
+            raise Bad('no spread')
+        if site == 'umag' or what in 'uU':
+            holds = umag_fails(t, L, n, au[n], qsum)
+            if site == 'lift' and holds:
+                holds = au[n] < 0 if what == 'u' else au[n] > 0     # the side the range end is on
+        elif what in '24':
+            if o == 'c':
+                floor_ok(0 if what == '2' else 4)
+            holds = n < t and q >= 1 and tail_fails(t, L, n, au, int(what), q, qsum)
+        elif site == 'tail' and what == 't':
+            holds = None                            # refused on both sides; only one floor is recorded
+        else:
+            raise Bad('what')
+    elif site == 'whole':
+        if n >= t:
+            raise Bad('level')
+        got = [whole_inner(t, L, E, n, trace_k, a, d) for a, d in cases()]
+        holds = None if None in got else all(got)
+    elif site == 'wleaf':
+        if n != t:
+            raise Bad('level')
+        if o == 'c':
+            if not all(whole_leaf_plain(t, L, E, trace_k, a, d) for a, d in cases()):
+                out['q_unreplayed'] += 1            # needs the factored bound: not re-derived here
+        return
+    if holds is None:
+        if o == 'c':
+            if site == 'e1' and what == 'c':
+                out['q_unreplayed'] += 1
+                return
+            raise Bad('a confirmed exclusion the replay cannot evaluate')
+        return
+    if holds != (o == 'c'):
+        raise Bad(f'{site} {what}: the test {"does not hold" if o == "c" else "holds"} in exact arithmetic')
+
+
 def replay(lines):
     """Check every line. Returns a dict of counts and the list of failures (line number, reason)."""
     out = {'lines': 0, 'ranges': 0, 'sides_confirmed': 0, 'sides_refused': 0, 'sides_undecided': 0,
            'singles_confirmed': 0, 'singles_refused': 0, 'singles_undecided': 0, 'node_prunes': 0,
+           'q_confirmed': 0, 'q_refused': 0, 'q_undecided': 0, 'q_unreplayed': 0,
            'uncertified': 0, 'restored': 0, 'failures': []}
     single = {}                                  # node -> candidates with a checked certificate
     for no, line in enumerate(lines, 1):
@@ -236,6 +505,15 @@ def replay(lines):
             continue
         out['lines'] += 1
         try:
+            if f[0] == 'Q':
+                if len(f) != 12:
+                    raise Bad('fields')
+                t, L, n = int(f[1]), int(f[2]), int(f[3])
+                pre = [] if f[4] == '-' else [int(x) for x in f[4].split(',')]
+                if not (1 <= t <= 30 and L >= 1):
+                    raise Bad('t or L')
+                check_q(t, L, n, pre, f[5], int(f[6]), f[7], f[8], int(f[9]), int(f[10]), int(f[11]), out)
+                continue
             tag, t, L, n = f[0], int(f[1]), int(f[2]), int(f[3])
             if n < 2 or n > t or L < 1 or len(f) < 6:
                 raise Bad('t, L, n or fields')
