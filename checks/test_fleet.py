@@ -94,7 +94,10 @@ class Fleet(unittest.TestCase):
         self.assertTrue(any('free allowance' in e for e in err), err)
 
     def test_the_orchestrator_host_takes_no_jobs(self):
-        self.assertIs(node(cf.load(), 'oci-free-micro').get('takes_jobs'), False)
+        micro = node(cf.load(), 'oci-free-micro')
+        self.assertIs(micro.get('takes_jobs'), False)
+        self.assertEqual((micro['dashboard_tag'], micro['status_feed'], micro['hourly_usd']),
+                         ('ORCH', 'status_oci_free_micro.json', 0))      # its tag and feed on the page; always free
         err, _ = broken(lambda f: node(f, 'oci-free-micro').update(takes_jobs='no'))
         self.assertTrue(any('takes_jobs' in e for e in err), err)
 

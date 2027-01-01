@@ -18,7 +18,7 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
 
 
 def test_static_wiring():
-    # One switch per provider: GCP, AWS and LOCAL default on, Oracle (one switch) off until fleet.json lists an Oracle node.
+    # One switch per provider: GCP, AWS and LOCAL default on, Oracle (one switch) off until status_fleet.json has an Oracle machine.
     for sw in ('swGcp', 'swAws', 'swLocal'):
         assert f'id="{sw}" checked' in HTML, sw
     assert 'id="swOra">' in HTML

@@ -112,15 +112,10 @@ def test_no_orchestrator_file_no_list():
 def test_wiring():
     with open(os.path.join(tr.REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         html = f.read()
-    with open(os.path.join(tr.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-        fleet = json.load(f)
-    micro = next(n for n in fleet['nodes'] if n['name'] == 'oci-free-micro')
-    assert micro['dashboard_tag'] == 'ORCH', micro
-    assert f"const DEFAULT_ORCH_NODE = '" in html and micro['status_feed'] in html.split('const DEFAULT_ORCH_NODE', 1)[1].split('\n', 1)[0], \
+    assert "const DEFAULT_ORCH_NODE = '" in html and 'status_oci_free_micro.json' in html.split('const DEFAULT_ORCH_NODE', 1)[1].split('\n', 1)[0], \
         'the page reads the micro\'s own feed'
     assert 'fetchOpt(DEFAULT_ORCH_NODE)' in html
-    assert micro.get('hourly_usd') == 0, 'it is always free'
-    print('[ok] ORCH: fleet.json tag, feed name and the page agree')
+    print('[ok] ORCH: the page reads the feed of `oci-free-micro`')
 
 
 if __name__ == '__main__':

@@ -61,10 +61,11 @@ class Judge(unittest.TestCase):
         self.assertEqual(verdict(node('a', wake='')), 'skip')
 
     def test_the_orchestrators_machine_is_never_woken(self):
-        # the real docs/fleet.json: oci-free-micro has takes_jobs: false, even with WAKE=auto and a good report
-        self.assertEqual(verdict(node('oci-free-micro')), 'skip')
-        self.assertIn('takes no jobs', wake.judge(node('x', node='oci-free-micro'), JOB)[1])
-        self.assertEqual(verdict(node('oci-free-micro'), dict(JOB, nodes=['oci-free-micro'])), 'skip')
+        # oci-free-micro has takes_jobs: false (checks/test_fleet.py), even with WAKE=auto and a good report
+        with fleet_json({'nodes': [{'name': 'oci-free-micro', 'provider': 'oci', 'takes_jobs': False}]}):
+            self.assertEqual(verdict(node('oci-free-micro')), 'skip')
+            self.assertIn('takes no jobs', wake.judge(node('x', node='oci-free-micro'), JOB)[1])
+            self.assertEqual(verdict(node('oci-free-micro'), dict(JOB, nodes=['oci-free-micro'])), 'skip')
         self.assertEqual(wake.nodes_that_take_no_jobs('/no/such/file.json'), set())     # cannot look: does not block
 
     def test_this_pcs_own_node_is_never_woken(self):
@@ -146,11 +147,13 @@ class Judge(unittest.TestCase):
         self.assertEqual(wake.pacing_cap(node('o'), '/no/such/file.json'), 30.0)
         self.assertEqual(wake.PACING_CAP_DEFAULT, 30.0)
 
-    def test_the_real_fleet_file_gives_every_node_that_takes_jobs_a_cap(self):
-        with open(os.path.join(wake.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-            nodes = json.load(f)['nodes']
-        for n in nodes:
-            if n.get('takes_jobs') is not False and n['provider'] != 'local':
+    def test_the_fleet_file_gives_every_node_that_takes_jobs_its_own_cap(self):
+        # that the real file has a cap above zero for each such node: checks/test_fleet.py, PacingCap
+        nodes = [{'name': 'aws-east1', 'provider': 'aws', 'pacing_cap_usd': 50},
+                 {'name': 'gcs-cent1', 'provider': 'gcp', 'pacing_cap_usd': 45.5},
+                 {'name': 'oci-e5-ad1', 'provider': 'oci', 'pacing_cap_usd': 30}]
+        with fleet_json({'nodes': nodes}):
+            for n in nodes:
                 self.assertEqual(wake.pacing_cap({'node': n['name']}), float(n['pacing_cap_usd']), n['name'])
 
     def test_the_fleet_total_counts_what_is_left_under_the_cap_or_the_job_limit(self):

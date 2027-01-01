@@ -3,7 +3,7 @@
 docs/fleet.json is being retired (issue 968). Until it is gone, a fact missing from a cluster file, or a node with
 no cluster file on this computer, still comes from it. With the file gone, the cluster files alone answer.
 
-The facts have the names docs/fleet.json uses: name, provider, cluster_file, vcpus, spot, hourly_usd, takes_jobs, state.
+The facts have the names docs/fleet.json uses: name, provider, cluster_file, place, vcpus, spot, hourly_usd, takes_jobs, state.
 Nothing secret is read out: only the settings in `_from_settings` leave a cluster file.
 """
 import json
@@ -93,6 +93,7 @@ def _from_settings(cluster, s):
     # the same defaults as node.sh: AWS and Google are Spot unless the file says 0, Oracle is not unless it says 1
     spot = {'aws': s.get('AWS_SPOT', '1'), 'gcp': s.get('GCP_SPOT', '1'), 'oci': s.get('OCI_PREEMPTIBLE', '0')}
     out['spot'] = spot.get(provider) == '1'
+    out['place'] = s.get({'aws': 'AWS_REGION', 'gcp': 'GCP_ZONE', 'oci': 'OCI_REGION'}.get(provider)) or None
     out['vcpus'] = _vcpus(s)
     out['hourly_usd'] = _positive(s.get('PISOT_HOURLY_USD'))
     if s.get('PISOT_TAKES_JOBS'):

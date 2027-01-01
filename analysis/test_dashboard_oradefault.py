@@ -1,8 +1,8 @@
-"""ORA starts on when fleet.json lists an Oracle node that exists, and a running node switches it on, quietly.
+"""ORA starts on when the live node list has an Oracle machine that exists, and a running node switches it on, quietly.
 
-There is one Oracle group and one switch (ORA). docs/fleet.json lists the nodes; if any node of group
-`oracle` has state `exists`, the page switches ORA on. Until the file has been read, or when no Oracle
-node exists, ORA is off. ORA also switches itself on, with no banner, once any Oracle node runs, and stays
+There is one Oracle group and one switch (ORA). status_fleet.json lists the nodes; if any Oracle node has a
+machine, running or stopped, the page switches ORA on. Until the file has been read, or when no Oracle
+machine exists, ORA is off. ORA also switches itself on, with no banner, once any Oracle node runs, and stays
 on for the visit.
 The red banner is kept for one case only: the user switched a provider off by hand while it ran.
 The default is never written down; only the user's own switch changes are.
@@ -12,7 +12,6 @@ Run: python3 analysis/test_dashboard_oradefault.py
 Renders the real docs/dashboard.html in node (analysis/dashboard_page.js).
 Skipped, and says so, where node is missing.
 """
-import json
 import os
 import sys
 
@@ -52,7 +51,7 @@ def _fresh(step):
 
 
 def test_ora_starts_off():
-    page = _fresh({'now': NOW})   # no fleet.json read: the page cannot know whether an Oracle node exists
+    page = _fresh({'now': NOW})   # no status_fleet.json read: the page cannot know whether an Oracle node exists
     if page is None:
         return
     assert _shown(page, 'ora') == False, page['switches']
@@ -65,40 +64,45 @@ def test_ora_starts_off():
 
 
 def test_ora_starts_on_when_an_oracle_node_exists():
-    def fleet(*states, group='oracle'):
-        return {'nodes': [{'name': f'oci-x{i}', 'group': group, 'state': st} for i, st in enumerate(states)]}
+    def fleet(*states, **extra):
+        return {'updated_ts': NOW // 1000, 'nodes': [
+            {'name': f'oci-x{i}', 'provider': 'oci', 'state': st, **extra} for i, st in enumerate(states)]}
     on, off = True, False
-    one, many, gone, free_only, empty, by_hand = (_fresh({'now': NOW, 'fleet': f, **extra})
-                                                  for f, extra in ((fleet('exists'), {}),
-                                                                   (fleet('terminated', 'exists', 'terminated'), {}),
-                                                                   (fleet('terminated', 'absent'), {}),
-                                                                   (fleet('exists', group='oracle-free'), {}),
+    one, many, gone, free_only, empty, by_hand, flex_off, flex_on, other = (_fresh({'now': NOW, 'oraSwitchFeed': f, **extra})
+                                                  for f, extra in ((fleet('stopped'), {}),
+                                                                   (fleet('terminated', 'running', 'none'), {}),
+                                                                   (fleet('terminated', 'none'), {}),
+                                                                   (fleet('running', takes_jobs=False), {}),
                                                                    ({'nodes': []}, {}),
-                                                                   (fleet('exists'), {'disable': ['ora']})))
-    if None in (one, many, gone, free_only, empty, by_hand):
+                                                                   (fleet('stopped'), {'disable': ['ora']}),
+                                                                   (fleet('none', 'none', node_shape='flex', flex_state='off'), {}),
+                                                                   (fleet('none', 'running', node_shape='flex', flex_state='running'), {}),
+                                                                   (fleet('stopped', provider='aws'), {})))
+    if None in (one, many, gone, free_only, empty, by_hand, flex_off, flex_on, other):
         return
     assert _shown(one, 'ora') == on and _shown(many, 'ora') == on, (one['switches'], many['switches'])
     assert _shown(gone, 'ora') == off, 'every Oracle node deleted: ORA stays off'
-    assert _shown(free_only, 'ora') == off, 'a free-allowance node is not an `oracle` group node'
+    assert _shown(free_only, 'ora') == off, 'a node that takes no jobs (the free one) does not count'
     assert _shown(empty, 'ora') == off
     assert _shown(by_hand, 'ora') == off, 'switched off by hand: stays off'
-    for page in (one, many, gone, free_only, empty, by_hand):
+    assert _shown(flex_off, 'ora') == off, 'flex nodes with no machine: ORA stays off'
+    assert _shown(flex_on, 'ora') == on, 'a flex node with a machine counts like any other'
+    assert _shown(other, 'ora') == off, 'an AWS machine says nothing about Oracle'
+    for page in (one, many, gone, free_only, empty, by_hand, flex_off, flex_on, other):
         for k in ('gcp', 'aws', 'local'):
             assert _shown(page, k) == on, (k, page['switches'])
     for page in (one, many):
         assert page['warn']['html'] == '' and STORE not in page['stored'], (page['warn'], page['stored'])
-    print('[ok] ORA starts on when fleet.json lists an Oracle node that exists; nothing saved, no banner')
+    print('[ok] ORA starts on when the live list has an Oracle machine, flex or not; nothing saved, no banner')
 
 
-def test_the_page_reads_fleet_json_and_the_fleet_list_names_the_group():
+def test_the_page_reads_the_live_node_list_and_not_fleet_json():
     html = open(HTML, encoding='utf-8').read()
-    assert "applyConfiguredOracle(await fetchOpt('fleet.json'))" in html
-    with open(os.path.join(tr.REPO, 'docs', 'fleet.json'), encoding='utf-8') as f:
-        fleet = json.load(f)
-    assert 'active_group' not in fleet['oracle'] and 'groups_are_exclusive' not in fleet['oracle']
-    groups = {n['group'] for n in fleet['nodes']}
-    assert 'oracle' in groups and not groups & {'oracle-small', 'oracle-big'}, groups
-    print('[ok] the page reads fleet.json; its Oracle nodes are in the one group `oracle`')
+    poll = html.split('async function pollFull()', 1)[1].split('\nconst pulses', 1)[0]
+    assert 'fetchOpt(FLEET_FEED)' in poll and 'applyConfiguredOracle(fleet);' in poll
+    assert "'fleet.json'" not in html, 'the hand-kept list is not read by the page'
+    assert "applyFrozenDisks(await fetchOpt('disks.json'))" in poll
+    print('[ok] the page reads status_fleet.json for the ORA switch and disks.json for frozen disks')
 
 
 def test_a_running_node_comes_on_quietly():
@@ -162,7 +166,7 @@ def test_no_oracle_config_label():
 if __name__ == '__main__':
     test_ora_starts_off()
     test_ora_starts_on_when_an_oracle_node_exists()
-    test_the_page_reads_fleet_json_and_the_fleet_list_names_the_group()
+    test_the_page_reads_the_live_node_list_and_not_fleet_json()
     test_a_running_node_comes_on_quietly()
     test_it_stays_on_for_the_visit()
     test_only_a_switch_off_by_hand_warns()

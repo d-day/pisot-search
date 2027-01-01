@@ -718,7 +718,7 @@
     <span class="ps-label">Providers</span>
     <label data-provider="gcp"><input type="checkbox" id="swGcp" checked>GCP</label>
     <label data-provider="aws"><input type="checkbox" id="swAws" checked>AWS</label>
-    <label data-provider="ora" title="Every Oracle node. Off when the page opens unless docs/fleet.json lists an Oracle node that exists; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA</label>
+    <label data-provider="ora" title="Every Oracle node. Off when the page opens unless the live node list (status_fleet.json) has an Oracle machine that exists; it switches itself on while one of its nodes runs."><input type="checkbox" id="swOra">ORA</label>
     <label data-provider="local"><input type="checkbox" id="swLocal" checked>LOCAL</label>
   </div>
   <div id="testBoxes"></div>
@@ -876,11 +876,13 @@ if (params.get('disable') != null) {
 }
 const DEFAULT_OFF = ['ora'];
 const configOff = new Set(DEFAULT_OFF);
-// ORA starts on once docs/fleet.json lists an Oracle node that exists; until then, or when none does, it starts off.
+// ORA starts on once status_fleet.json lists an Oracle node that has a machine, running or stopped; until then, or when
+// none does, it starts off. A flex node with no machine has state `none`. A node that takes no jobs does not count.
+const NO_MACHINE = ['none', 'terminated'];
 function applyConfiguredOracle(doc) {
-  applyFrozenDisks(doc);
   const nodes = doc && Array.isArray(doc.nodes) ? doc.nodes : [];
-  const hasOracle = nodes.some(n => n && n.group === 'oracle' && n.state === 'exists');
+  const hasOracle = nodes.some(n => n && n.provider === 'oci' && n.takes_jobs !== false &&
+    typeof n.state === 'string' && n.state && !NO_MACHINE.includes(n.state));
   return hasOracle && configOff.delete('ora');
 }
 const userHid = new Set();
@@ -3748,7 +3750,7 @@ function orchFrozenCell(name) {
     (/^undecided/i.test(i.keep) ? ' · keep-until undecided' : ''));
   const on = g.items.map(i => i.on).filter(Boolean).sort()[0];
   const tip = [`${name}: ${g.n} frozen disk${g.n > 1 ? 's' : ''}, billed while nothing runs`, ...lines,
-    `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/fleet.json, docs/FLEET.md`].join('\n');
+    `GB are the clouds' own (2^30 bytes)${on ? `; read ${on}` : ''}. Rates and sizes: docs/disks.json, docs/FLEET.md`].join('\n');
   return `<span class="orch-frozen" title="${orchEsc(tip)}"><b class="fz-n">🧊 ${g.n}</b>` +
     (known
       ? `<span class="fz-gb"><b>${Math.round(held)}</b>/${Math.round(g.size)} GB</span>`
@@ -3796,7 +3798,7 @@ function orchDiskSpan(d) {
   if (!k || !isLive(d) || !Number.isFinite(k.used_gb) || !Number.isFinite(k.total_gb) || k.total_gb <= 0) return '';
   const full = k.used_gb / k.total_gb;
   const tip = `Disk use measured on the node itself: ${k.used_gb} of ${k.total_gb} GB used` +
-    (Number.isFinite(k.free_gb) ? `, ${k.free_gb} GB free` : '') + ` (GB of 2^30 bytes, as the clouds count). Planned sizes: docs/fleet.json`;
+    (Number.isFinite(k.free_gb) ? `, ${k.free_gb} GB free` : '') + ` (GB of 2^30 bytes, as the clouds count). Limits per cloud: docs/disks.json`;
   return `<span class="orch-disk${full >= 0.85 ? ' low' : ''}" title="${orchEsc(tip)}">disk ${Math.round(k.used_gb)}/${Math.round(k.total_gb)} GB</span>`;
 }
 function orchNodeRow(n, d) {
@@ -4119,7 +4121,7 @@ async function pollFull() {
     const [doc, notesDoc, summary, billedDoc] = await Promise.all([
       fetchOpt('certified_rows.json'), fetchOpt('test_notes.json'),
       fetchOpt(COST_SUMMARY), fetchOpt(BILLED_SUMMARY),
-      (async () => applyConfiguredOracle(await fetchOpt('fleet.json')))(),
+      (async () => applyFrozenDisks(await fetchOpt('disks.json')))(),
     ]);
     setTestNotes(notesDoc);
     if (summary) costLedger = summary;
@@ -4146,6 +4148,7 @@ async function pollFull() {
   ]);
   setDdbStatus(ddbDoc);
   setDdbStatus(ddbDoc2, DDB_POOL[1].table);
+  applyConfiguredOracle(fleet);
   const awsRes = rest.slice(0, nAws), oraRes = rest.slice(nAws);
   if (simOn()) { realFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes }; return; }
   lastFull = { gcp, local, orch, orchNode, aws: awsRes, ora: oraRes };

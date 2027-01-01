@@ -30,7 +30,7 @@ docs/CONTROL_HISTORY.md
 docs/CONTROL_HISTORY_2.md
 docs/handoff/
 docs/operational_secrets.md
-# The cloud id behind each disk alias in docs/fleet.json (checks/check_fleet.py reads it when present)
+# The cloud id behind each disk alias in docs/disks.json (checks/check_nodes.py reads it when present)
 docs/disk_ids.local.json
 
 # Shadow timing ledger (measurement only; written beside the results file)
