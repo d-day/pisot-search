@@ -1,4 +1,4 @@
-"""The job queue timeline beside THE GRID: queued first, running, then recent ended jobs.
+"""The job queue timeline beside GRID: queued first, running, then recent ended jobs.
 
 It reads one optional public file (status_jobs.json). On desktop the Jobs button sits in the right-hand control cluster, left of
 the piece-queue pills; on a phone it spans the width below them. It opens a floating panel over the grid. Queued means state "on" with no
@@ -51,7 +51,7 @@ def test_button_in_right_cluster_left_of_the_queues_and_panel_closed():
     with open(PAGE, encoding='utf-8') as f:
         html = f.read()
     head = html[html.index('<div class="heat-head">'):html.index('<div class="heat-legend">')]
-    assert head.index('>THE GRID<') < head.index('id="jobsBtn"') < head.index('id="ddbCap"'), head
+    assert head.index('>GRID<') < head.index('id="jobsBtn"') < head.index('id="ddbCap"'), head
     assert 'Exclusion explorer' not in head, head
     assert 'class="jobs-panel hidden" id="jobsPanel"' in html
     s = _panel(_doc(_job('done-1')), click=False)
