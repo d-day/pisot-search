@@ -71,6 +71,9 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'cluster'))
+import node_facts  # noqa: E402
+from node_facts import clusters_dir  # noqa: E402
 OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(REPO, 'cluster', 'ops')
 CONF = os.environ.get('PISOT_ORCH_ENV') or os.path.expanduser('~/.config/pisot/orchestrator.env')
 PIPELINE = os.path.join(REPO, 'muse-resume', 'pipeline')
@@ -91,8 +94,9 @@ CPU_DAILY_MIN_MINUTES = 60  # a day with fewer recorded minutes is not drawn
 CPU_WATCH_FACTOR = 3.0      # "watch": the last 24 h have under this many times the share of busy minutes the rule needs
 CPU_RISK_MIN_COVERAGE = 0.9  # no warning level is worked out from a window that is less recorded than this
 CPU_RISK_LEVELS = ('watch', 'low', 'idle')
-FLEET =os.path.join(REPO, 'docs', 'fleet.json')
-IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if fleet.json cannot be read
+FLEET = os.path.join(REPO, 'docs', 'fleet.json')
+IDLE_RULE = os.path.join(HERE, 'idle_rule.json')
+IDLE_RULE_DEFAULT = {'cpu_pct': 20.0, 'percentile': 95.0, 'days': 7.0}    # used only if idle_rule.json cannot be read
 STATUS_STALE_SEC = 300
 REPORT_SILENT_SEC = 900
 BARK_POLL_SEC = 5            # default for ORCH_BARK_POLL_SEC: how often the delete registry is checked
@@ -145,12 +149,12 @@ def cpu_pct(prev, cur):
     return round(max(0.0, min(100.0, 100.0 * (cur[0] - prev[0]) / (cur[1] - prev[1]))), 1)
 
 
-def idle_rule(path=FLEET):
-    """Oracle's idle rule {cpu_pct, percentile, days} from docs/fleet.json (oracle.free_allowance.idle_rule),
-    the same place keepalive.py reads it. The built-in numbers are used only if the file cannot be read."""
+def idle_rule(path=IDLE_RULE):
+    """Oracle's idle rule {cpu_pct, percentile, days} from idle_rule.json,
+    the same file keepalive.py reads. The built-in numbers are used only if the file cannot be read."""
     try:
         with open(path, encoding='utf-8') as f:
-            rule = json.load(f)['oracle']['free_allowance']['idle_rule']
+            rule = json.load(f)
         out = {k: float(rule[k]) for k in ('cpu_pct', 'percentile', 'days')}
     except (OSError, KeyError, TypeError, ValueError):
         return dict(IDLE_RULE_DEFAULT)
@@ -239,37 +243,6 @@ def summarize_minutes(minutes, now, rule):
     return out
 
 
-def _has_env_files(d):
-    try:
-        return any(f.endswith('.env') for f in os.listdir(d))
-    except OSError:
-        return False
-
-
-def clusters_dir(home=None, ops_dir=None, environ=None):
-    """Where the real cluster files are. The first of these that holds a `*.env` file wins:
-    PISOT_CLUSTERS_DIR; `clusters/` beside this checkout; the path in ~/.config/pisot/clusters_dir;
-    the WSL ops clone ~/pisot-ops-main. The Windows checkout holds only `.example` files, so without
-    the last two a run from there would see no nodes. Falls back to `clusters/` beside the checkout."""
-    environ = os.environ if environ is None else environ
-    home = home or os.path.expanduser('~')
-    here = os.path.join(ops_dir or OPS, 'clusters')
-    picked = []
-    if environ.get('PISOT_CLUSTERS_DIR'):
-        picked.append(environ['PISOT_CLUSTERS_DIR'])
-    picked.append(here)
-    try:
-        with open(os.path.join(home, '.config', 'pisot', 'clusters_dir')) as f:
-            picked.append(os.path.expanduser(f.read().strip()))
-    except OSError:
-        pass
-    picked.append(os.path.join(home, 'pisot-ops-main', 'cluster', 'ops', 'clusters'))
-    for d in picked:
-        if d and _has_env_files(d):
-            return d
-    return here
-
-
 def ops(cluster, script, dry_run=False, timeout=180):
     """Run a snippet with cluster/ops/lib.sh loaded for one cluster. Returns (rc, stdout)."""
     env = dict(os.environ, DRY_RUN='1' if dry_run else '0', PISOT_CLUSTERS_DIR=clusters_dir())
@@ -308,24 +281,18 @@ def sibling_s3_uri(status_uri, filename):
     return f's3://{bucket}/{filename}' if bucket else ''
 
 
-def load_fleet_meta(path=FLEET):
-    """Static fallback {node_name: {'vcpus': int|None, 'hourly_usd': float|None}} from docs/fleet.json."""
+def load_fleet_meta(path=None):
+    """{node_name: {vcpus, hourly_usd, takes_jobs, spot}} from the cluster files, then docs/fleet.json. Cores and price
+    are a fallback for what a node's own feed does not say. `spot` is None when neither file says."""
     out = {}
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-        for n in data.get('nodes', []):
-            name = n.get('name')
-            if not name:
-                continue
-            v = n.get('vcpus')
-            h = n.get('hourly_usd')
-            out[name] = {
-                'vcpus': int(v) if isinstance(v, (int, float)) and v > 0 else None,
-                'hourly_usd': float(h) if isinstance(h, (int, float)) and h >= 0 else None,
-            }
-    except (OSError, ValueError, TypeError):
-        return {}
+    for name, n in node_facts.nodes(path or FLEET, None if path else clusters_dir()).items():
+        v, h, spot = n.get('vcpus'), n.get('hourly_usd'), n.get('spot')
+        out[name] = {
+            'vcpus': int(v) if isinstance(v, (int, float)) and v > 0 else None,
+            'hourly_usd': float(h) if isinstance(h, (int, float)) and h >= 0 else None,
+            'takes_jobs': n.get('takes_jobs') is not False,
+            'spot': spot if isinstance(spot, bool) else None,
+        }
     return out
 
 
@@ -682,7 +649,6 @@ class Watchdog:
         self.last_good_jobs = None
         self.job_store = None
         self.jobs_mod = None
-        self.fleet_meta_static = load_fleet_meta()
         self.last_fleet_meta = {}
         self.last_feeds = {}
         self.last_flex = {}         # flex node -> cleaned status_flex file, None (missing) or False (unreadable)
@@ -1489,13 +1455,14 @@ class Watchdog:
         age_sec = max(0, now_i - last_check) if last_check is not None else 0
         host = self.conf.get('ORCH_HOST') or socket.gethostname()
         nodes = []
+        facts = load_fleet_meta()        # read each round: a new or edited cluster file needs no restart
         includes_local = False
         for r in rows:
             cluster = r.get('name', '')
             meta = self.last_fleet_meta.get(cluster) or {}
             feed = self.last_feeds.get(cluster) or {}
             node_name = meta.get('node_name') or cluster
-            static = self.fleet_meta_static.get(node_name) or self.fleet_meta_static.get(cluster) or {}
+            static = facts.get(node_name) or facts.get(cluster) or {}
             provider = r.get('provider') or meta.get('provider') or 'unknown'
             if provider == 'local':
                 includes_local = True
@@ -1576,6 +1543,8 @@ class Watchdog:
                 'spend_usd': spend_usd,
                 'remaining_usd': remaining_usd,
                 'wake': wake,
+                'takes_jobs': static.get('takes_jobs', True),
+                'spot': static.get('spot'),
                 'jobs_enabled': bool(meta.get('jobs_enabled')),
                 'queue_enabled': bool(meta.get('queue_enabled')),
                 'disk_free_gb': disk_free,

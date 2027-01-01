@@ -1063,6 +1063,8 @@ class FleetStatusTest(unittest.TestCase):
         self.assertEqual(by_name['aws-east1']['disk_free_gb'], 65)
         self.assertEqual(by_name['aws-east1']['job'], 'bench-1')
         self.assertEqual(by_name['aws-east1']['report_age_sec'], 20)
+        self.assertIs(by_name['aws-east1']['spot'], True)
+        self.assertIs(by_name['aws-east1']['takes_jobs'], True)
         self.assertIsNone(self.wd.has_private_leak(json.dumps(doc)))
 
     def test_leak_guard_blocks_upload(self):

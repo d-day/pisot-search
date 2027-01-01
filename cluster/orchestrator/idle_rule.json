@@ -1,0 +1,6 @@
+{
+  "cpu_pct": 20,
+  "percentile": 95,
+  "days": 7,
+  "source": "docs/ORACLE.md, Always Free. Oracle may stop a free machine that stays under this for 7 days. Read by keepalive.py and watchdog.py."
+}

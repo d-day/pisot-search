@@ -558,7 +558,7 @@ def start(store, a, now):
     bad = sorted(set(want.get('nodes') or ()) & nodes_that_take_no_jobs())
     if bad:
         sys.exit(f'error: --node {", ".join(bad)}: that machine runs the orchestrator and takes no jobs '
-                 '(`takes_jobs` is false in docs/fleet.json). Nothing was added.')
+                 '(PISOT_TAKES_JOBS in its cluster file, or docs/fleet.json). Nothing was added.')
     if a.same_code:
         check_same_code(store, want.get('nodes'), now)
     # nothing is written; with --wake the job is, and only the start is dry. --pick-only writes nothing at all.

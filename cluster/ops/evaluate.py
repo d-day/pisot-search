@@ -33,6 +33,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'analysis'))
 sys.path.insert(0, HERE)
+import node_facts  # noqa: E402
 
 REFERENCE = os.path.join(REPO, 'analysis', 'reference_cells.json')
 FLEET = os.path.join(REPO, 'docs', 'fleet.json')
@@ -256,11 +257,11 @@ def build_verdict(job_id, ref_cells, found, verdict, cost_by_kind, state=None):
     }
 
 
-def quote_cost(cells, reference_path=REFERENCE, fleet_path=FLEET, rows=None):
+def quote_cost(cells, reference_path=REFERENCE, fleet_path=None, rows=None):
     """Estimate core-seconds, wall time, and dollar cost for a list of cells.
 
     Reads timings from reference_cells.json first, then ledger rows. Uses the cheapest wakeable
-    node in docs/fleet.json (state=exists, takes_jobs!=false, non-local, hourly_usd>0, vcpus).
+    node in the cluster files and docs/fleet.json (state=exists, takes_jobs!=false, non-local, hourly_usd>0, vcpus).
     """
     ref_sec = {}
     if reference_path and os.path.isfile(reference_path):
@@ -290,22 +291,16 @@ def quote_cost(cells, reference_path=REFERENCE, fleet_path=FLEET, rows=None):
             known.append(cell)
         else:
             unknown.append(cell)
-    node = None
-    try:
-        with open(fleet_path) as f:
-            fleet = json.load(f).get('nodes') or []
-        wakeable = [
-            n for n in fleet
-            if n.get('state') == 'exists'
-            and n.get('takes_jobs', True) is not False
-            and n.get('provider') != 'local'
-            and (n.get('hourly_usd') or 0) > 0
-            and (n.get('vcpus') or 0) > 0
-        ]
-        if wakeable:
-            node = min(wakeable, key=lambda n: (n['hourly_usd'], -n['vcpus']))
-    except OSError:
-        node = None
+    fleet = node_facts.nodes(fleet_path or FLEET, None if fleet_path else node_facts.clusters_dir())
+    wakeable = [
+        n for n in fleet.values()
+        if n.get('state') == 'exists'
+        and n.get('takes_jobs', True) is not False
+        and n.get('provider') != 'local'
+        and (n.get('hourly_usd') or 0) > 0
+        and (n.get('vcpus') or 0) > 0
+    ]
+    node = min(wakeable, key=lambda n: (n['hourly_usd'], -n['vcpus'])) if wakeable else None
     est_wall_sec = None
     est_cost_usd = None
     if node is not None and known:

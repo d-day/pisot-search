@@ -2,13 +2,13 @@
 """Keep-alive check for the free Oracle micro: measure its CPU and say whether it is short. It queues nothing.
 
 Oracle may stop an Always Free machine whose CPU stays under 20% at the 95th percentile for 7 days.
-That rule is read from docs/fleet.json (oracle.free_allowance.idle_rule), not written in here.
+That rule is read from idle_rule.json beside this script, not written in here.
 At the 95th percentile, 20% or more in more than 5% of the minutes is enough; this asks for twice that.
 The watchdog's CPU minute log (docs/ORCHESTRATOR.md) records the same numbers over days.
 
     python3 cluster/orchestrator/keepalive.py measure          # read-only: the numbers
 
-The micro runs the orchestrator and takes no jobs (`takes_jobs` is false in docs/fleet.json), so a shortfall is
+The micro runs the orchestrator and takes no jobs (PISOT_TAKES_JOBS=no in its cluster file), so a shortfall is
 only reported here: nothing is queued, and `job.py start` refuses `--node oci-free-micro`.
 
 Settings (environment, or KEY=value lines in ~/.config/pisot/orchestrator.env):
@@ -29,11 +29,9 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import watchdog  # noqa: E402  (its settings reader, so both read the same file)
 
-FLEET = os.path.join(REPO, 'docs', 'fleet.json')
 MIN_COVERAGE = 0.5            # fewer minutes than this share of the window: no decision
 IMDS = 'http://169.254.169.254/opc/v2/instance/'
 EXIT_SETTING, EXIT_DENIED, EXIT_DATA = 2, 3, 5
@@ -53,15 +51,14 @@ def setting(conf, name, default):
     return os.environ.get(name) or conf.get(name) or default
 
 
-def load_rule(path=FLEET):
-    """The idle rule from the fleet list: {cpu_pct, percentile, days}."""
+def load_rule(path=watchdog.IDLE_RULE):
+    """The idle rule from idle_rule.json: {cpu_pct, percentile, days}."""
     try:
         with open(path, encoding='utf-8') as f:
-            rule = json.load(f)['oracle']['free_allowance']['idle_rule']
+            rule = json.load(f)
         out = {k: float(rule[k]) for k in ('cpu_pct', 'percentile', 'days')}
     except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise Failure(EXIT_SETTING, f'no usable idle rule in {os.path.relpath(path, REPO)} '
-                      f'(oracle.free_allowance.idle_rule): {exc}')
+        raise Failure(EXIT_SETTING, f'no usable idle rule in {os.path.basename(path)}: {exc}')
     if not (0 < out['cpu_pct'] < 100 and 0 < out['percentile'] < 100 and out['days'] > 0):
         raise Failure(EXIT_SETTING, f'the idle rule makes no sense: {out}')
     return out
