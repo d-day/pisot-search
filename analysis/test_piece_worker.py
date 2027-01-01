@@ -191,14 +191,14 @@ class Loop(unittest.TestCase):
         got = worker._search_switches('0123abcdef45', {})
         self.assertEqual(list(got), list(row_origin.SEARCH_SWITCHES))
         self.assertEqual(got, {'enum_q_version': q_search.ENUM_Q_VERSION, 'caps_version': '0123abcdef45',
-                               'qcache_reuse': True})
+                               'qcache_reuse': True, 'enum_env': q_search.ENUM_ENV_NONE})
         o = row_origin.build('', 'abc123', table='tab', region='reg', namespace='proof/x', **got)
         res = self.run_one(origin=o)
         self.assertEqual(res['exit_code'], 0, res['error'])
         row = rows(res['results'])[0]
         self.assertEqual(row_origin.problems(row), [])
         self.assertEqual(row_origin.switch_values(row['origin']),
-                         (q_search.ENUM_Q_VERSION, '0123abcdef45', True))
+                         (q_search.ENUM_Q_VERSION, '0123abcdef45', True, q_search.ENUM_ENV_NONE))
 
     def test_cache_reuse_is_written_explicitly_on_and_off(self):
         import worker
