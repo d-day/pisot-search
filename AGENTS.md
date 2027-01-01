@@ -74,8 +74,8 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 - CLOUD-DEPLOY: Ask before launching, restarting or resizing any cloud machine. Show current costs first. For a new machine or a resize, also show available resources and let Drew choose where. When a job needs a machine that already exists, which one is not his question (`NODE-PLACEMENT`): show the pick and its price and ask go/defer.
 - PROOF-PATH: Ask before changing what the search excludes: caps and exclusions, enabling a new cut on proof nodes, `ENUM_Q_VERSION` and certificate rules.
-- LIVE-GATE: Any node setting may go through `job.py config` without case-by-case approval, but a proof-path setting (or a key not on the inventory in `docs/NODE_SETTINGS.md`) first needs a Bark ping and Drew's dashboard confirmation, which the node checks itself. Identity and secrets never go in the bucket.
-  **Not built yet:** until it is, `job.py config` refuses proof-path keys and proof jobs ignore live values ([docs/LIVE_SETTINGS.md](docs/LIVE_SETTINGS.md), "The proof-path gate").
+- PROOF-KEYS-LOCAL: Ordinary node settings may change through the bucket (`job.py config`) without case-by-case approval. Proof-path settings (and keys not on the inventory in `docs/NODE_SETTINGS.md`) stay in each node's `node.env`: change them only with Drew's explicit `PROOF-PATH` go, via `cluster/ops/set_env.sh` or a node update.
+  Identity and secrets never go in the bucket ([docs/LIVE_SETTINGS.md](docs/LIVE_SETTINGS.md), "Proof-path keys stay local").
 
 ## Writing
 
