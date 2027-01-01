@@ -4,6 +4,7 @@
   python3 analysis/a14_exact_mutants.py --list
   python3 analysis/a14_exact_mutants.py M11          one wrong change: one run of the test file (seconds)
   python3 analysis/a14_exact_mutants.py --all        every one (minutes: run it in CI or on a node)
+  python3 analysis/a14_exact_mutants.py T1 T2 -k test_t_    the same, running only the tests whose name has the text
 
 It copies the test, the replay tool and muse-resume/pipeline into a temporary directory, changes one
 line of the copy of enum_q.c and runs the test file there. The checkout is not touched.
@@ -76,6 +77,29 @@ MUTANTS = (
      '  if(!a14x_fresh(n)){ a14x_stale++;', '  if(0){ a14x_stale++;'),
     ('M26', 'an uncertified status rejects (only a certified BAD may)',
      'return out != A14X_CONF;                                     // only', 'return out == A14X_REFU || out == A14X_UNDE;   // only'),
+    # the trial-point inequality (a14x_tpoint; ASTRA's review of PR 1012)
+    ('T1', 'the trial point drops its error terms',
+     '  a14x_teval(v, n, x, &p, &eg, &dp, &ed, &h, &eh);\n',
+     '  a14x_teval(v, n, x, &p, &eg, &dp, &ed, &h, &eh);\n  eg = 0.0; ed = 0.0; eh = 0.0;\n'),
+    ('T2', 'the trial point tests the slope of the other side',
+     'int want_nonpos = (upper == 0) ? even : !even;', 'int want_nonpos = (upper == 0) ? !even : even;'),
+    ('T3', 'the trial point is a neighbouring root (lower end)',
+     'tpok = a14x_tpoint(n, 0, roots[xp-1], fmin - 1);', 'tpok = a14x_tpoint(n, 0, roots[xp > 1 ? xp-2 : xp-1], fmin - 1);'),
+    ('T4', 'the trial point excludes one integer too many (lower end)',
+     'tpok = a14x_tpoint(n, 0, roots[xp-1], fmin - 1);', 'tpok = a14x_tpoint(n, 0, roots[xp-1], fmin);'),
+    ('T5', 'the trial point has the sign of E_n wrong',
+     'const double se = (n & 1) ? -(double)e0 : (double)e0;', 'const double se = (n & 1) ? (double)e0 : -(double)e0;'),
+    ('T6', 'H is evaluated at a point other than the one of G_k',
+     'y  = y*x + cH[j]; sy  = sy*x + fabs(cH[j]);', 'y  = y*(x + 0.001) + cH[j]; sy  = sy*x + fabs(cH[j]);'),
+    ('T7', 'the inequality has the wrong weight (n-2 for n-1)',
+     '(double)((n-1)*(t-n+1)) * ag * ag', '(double)((n-2)*(t-n+1)) * ag * ag'),
+    ('T8', 'the forward error bounds are zero',
+     '*peg = sp*(double)(2*k + 8)*u; *ped = sdp*(double)(4*k + 8)*u; *peh = sh*(double)(2*n + 8)*u;',
+     '*peg = 0.0; *ped = 0.0; *peh = 0.0;'),
+    ('T9', 'the trial point is a neighbouring root (upper end)',
+     'tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);', 'tpok = a14x_tpoint(n, 1, roots[xp > 1 ? xp-2 : xp-1], fmax + 1);'),
+    ('T10', 'the trial point excludes one integer too many (upper end)',
+     'tpok = a14x_tpoint(n, 1, roots[xp-1], fmax + 1);', 'tpok = a14x_tpoint(n, 1, roots[xp-1], fmax);'),
     # Known gap, tried and SURVIVED (no test cell puts a critical value within ~1e-13 of an integer, or a bracket
     # with equal end signs at a binding root): K1 drops the Lemma B error term R; K2 accepts equal end signs of G_k.
     ('K3', 'the kernel rounds its value bound the wrong way',
@@ -83,7 +107,7 @@ MUTANTS = (
 )
 
 
-def run(names):
+def run(names, only=None):
     with tempfile.TemporaryDirectory() as dst:
         os.makedirs(os.path.join(dst, 'analysis'))
         for f in ('test_a14_backbone_margins.py', 'a14_exact_replay.py'):
@@ -105,8 +129,10 @@ def run(names):
                 continue
             with open(cpath, 'w', newline='\n') as fh:
                 fh.write(orig.replace(old, new))
-            r = subprocess.run([sys.executable, '-m', 'unittest', 'analysis.test_a14_backbone_margins'], cwd=dst,
-                               capture_output=True, text=True)
+            cmd = [sys.executable, '-m', 'unittest', 'analysis.test_a14_backbone_margins']
+            if only:                                    # -k PATTERN: only the tests whose name has it (a quick check of one group)
+                cmd[3:3] = ['-k', only]
+            r = subprocess.run(cmd, cwd=dst, capture_output=True, text=True)
             failed = sorted({ln.split()[1] for ln in r.stderr.splitlines() if ln.startswith(('FAIL:', 'ERROR:'))})
             if failed:
                 print(f'{name}: KILLED {" ".join(failed)}', flush=True)
@@ -125,12 +151,17 @@ def main(argv):
             print(f'{name}: {what}')
         return 0
     known = [m[0] for m in MUTANTS]
+    only = None
+    if '-k' in argv:
+        i = argv.index('-k')
+        only = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     names = known if argv[1] == '--all' else argv[1:]
     for n in names:
         if n not in known:
             print(f'unknown change {n}; see --list', file=sys.stderr)
             return 2
-    return run(names)
+    return run(names, only)
 
 
 if __name__ == '__main__':

@@ -23,6 +23,8 @@ enum_q run is one polynomial with all of its coefficients pinned. What this file
 - (f) the decision record: analysis/a14_exact_replay.py re-derives every certificate with Python
       integers, and rejects a record with a changed bound;
 - (g) the pipeline treats the switch as a research switch (proof work refuses it) and keeps its counters.
+- (t) the trial-point inequality: a hand-worked quadratic, valid values never excluded at any x, the
+      forward error bounds against exact rationals, and the same survivors as the exact routine alone.
 
 Only the Python standard library is used. Tests that need gcc skip without it.
 """
@@ -104,6 +106,18 @@ int main(int argc, char **argv){
       for(int j=0;j<n;j++) Q[j] = a14x_coef(n, j);
       Q[n] = (n & 1) ? -(__int128)E : (__int128)E;
       printf("%%d %%d\n", a14x_disc_zero(n, E), a14x_disc_primes(Q, n));
+    } else if(op[0]=='P'){                           // P n upper x e0: the trial-point inequality (level n's table is rebuilt first)
+      int n, up; double x; long long e0;
+      if(scanf("%%d %%d %%lf %%lld", &n, &up, &x, &e0) != 4) return 3;
+      a14x_level_reset(n, NULL);
+      printf("%%d\n", a14x_tpoint(n, up, x, e0));
+    } else if(op[0]=='V'){                           // V n x: G_k(x), G_k'(x), H(x) and their error bounds, for an exactness check
+      int n; double x, g, eg, d, ed, h, eh;
+      if(scanf("%%d %%lf", &n, &x) != 2) return 3;
+      a14x_level_reset(n, NULL);
+      if(!a14x_tcoefs(n)){ printf("none\n"); continue; }
+      a14x_teval(&a14x_lv[n], n, x, &g, &eg, &d, &ed, &h, &eh);
+      printf("%%.17g %%.17g %%.17g %%.17g %%.17g %%.17g\n", g, eg, d, ed, h, eh);
     } else if(op[0]=='C'){ a14x_print_counters(stdout); putchar('\n'); }
     else return 4;
   }
@@ -601,7 +615,7 @@ class A14Exact(unittest.TestCase):
     def test_k_kernel_on_equals_exact_only(self):
         for args in ((5, 2, 20, 1), (5, 3, 24, 1), (6, 2, 20, 1), (7, 2, 28, 1)):
             ex = self.run_cell(args, **{SWITCH: '1', SWITCH + '_KERNEL': '0'})
-            ker = self.run_cell(args, **{SWITCH: '1'})
+            ker = self.run_cell(args, **{SWITCH: '1', SWITCH + '_TP': '0'})       # the trial point has its own tests
             self.assertEqual(ker[0], ex[0], args)                               # the same survivors
             ce, ck = self.counters(ex[1]), self.counters(ker[1])
             self.assertEqual(ce.get('a14x_kern_calls', 0), 0, ce)
@@ -614,7 +628,7 @@ class A14Exact(unittest.TestCase):
         args = (6, 2, 20, 1)
         ref = self.run_cell(args, **{SWITCH: '1', SWITCH + '_KERNEL': '0'})
         for bit in (32, 64):                                                    # blind kernel; too-timid kernel
-            got = self.run_cell(args, 'fault', A14X_TEST_FAULT=str(bit), **{SWITCH: '1'})
+            got = self.run_cell(args, 'fault', A14X_TEST_FAULT=str(bit), **{SWITCH: '1', SWITCH + '_TP': '0'})
             self.assertEqual(got[0], ref[0], bit)
             c = self.counters(got[1])
             self.assertGreater(c['a14x_exact_fallback'], 0, (bit, c))           # it fell through to the exact routine
@@ -627,6 +641,87 @@ class A14Exact(unittest.TestCase):
                                text=True, env=full, timeout=60)
             self.assertEqual(r.returncode, 2, args)
             self.assertIn('only valid for t <= 17', r.stderr)
+
+    # ---- (t) the trial-point inequality (ASTRA's review of PR 1012) ----
+    # D = (n-1) P'^2 - n P P'' > 0 at every real x when G_n has n distinct real roots; it is affine in E_n, so one
+    # evaluation at x excludes a whole side. The driver op P asks a14x_tpoint; V prints the three values and bounds.
+    def tp(self, t, L, E, cases):
+        lines = ['T %d %d' % (t, L), 'E %d %s' % (len(E), ' '.join(map(str, E)))]
+        lines += ['P %d %d %r %d' % c for c in cases]
+        return [int(v) for v in self.drive(lines)]
+
+    def test_t_quadratic_by_hand(self):
+        """t = 4, L = 2, E_1 = 4: G_1 = 8x - 4, G_2 = 12x^2 - 12x + E_2 = 12 (x - 1/2)^2 + E_2 - 3, so E_2 = 1, 2 are valid
+        and E_2 >= 3 is not. At x = 1/2, D/(t-k) = -2 (E_2 - 3) 8. Every value here is exact in binary64."""
+        E = (4,)
+        up, lo = 1, 0
+        self.assertEqual(self.tp(4, 2, E, [(2, up, 0.5, 10), (2, lo, 0.5, 10)]), [1, 0])      # side: only "E_2 >= 10" holds
+        self.assertEqual(self.tp(4, 2, E, [(2, up, 0.5, 4), (2, lo, 0.5, 4)]), [1, 0])
+        # the double root E_2 = 3: D = 0 exactly, so only a margin beyond the rounding error could certify it
+        self.assertEqual(self.tp(4, 2, E, [(2, up, 0.5, 3)]), [0])
+        for e0 in (1, 2):                                                       # valid values are never excluded
+            for i in range(1, 256):
+                x = i / 64.0
+                self.assertEqual(self.tp(4, 2, E, [(2, up, x, e0), (2, lo, x, e0)]), [0, 0], (x, e0))
+
+    def test_t_valid_values_are_never_excluded_and_far_ones_are(self):
+        for t in (14, 15):
+            E = self.fix[t]
+            for n in (3, 5, 7):
+                pre, e = E[:n - 1], E[n - 1]
+                lo_e, hi_e = exact_range(t, 2, pre, n, e)
+                xs = [i / 16.0 for i in range(1, 64)] + [r for r in chain_roots(t, 2, E, n - 1)[n - 1]]
+                cases = [(n, side, x, v) for x in xs for side in (0, 1) for v in (lo_e, e, hi_e)]
+                self.assertEqual(sum(self.tp(t, 2, E, cases)), 0, (t, n))       # a valid E_n: nothing on either side
+                roots = chain_roots(t, 2, E, n - 1)[n - 1]
+                up = self.tp(t, 2, E, [(n, 1, x, hi_e + 2) for x in roots])
+                self.assertGreater(sum(up), 0, (t, n, 'upper', up))             # excluded, and some critical point proves it
+                if lo_e > 2:
+                    low = self.tp(t, 2, E, [(n, 0, x, lo_e - 2) for x in roots])
+                    self.assertGreater(sum(low), 0, (t, n, 'lower', low))
+
+    def test_t_error_bounds_contain_the_exact_values(self):
+        import random
+        rnd = random.Random(7)
+        for t in (14, 17):
+            E = self.fix[t]
+            for n in (2, 4, 6, 9):
+                lines = ['T %d 2' % t, 'E %d %s' % (len(E), ' '.join(map(str, E)))]
+                xs = [rnd.uniform(0.0, 4.0) for _ in range(60)] + [4 - 2.0 ** -40, 2.0 ** -40]
+                lines += ['V %d %r' % (n, x) for x in xs]
+                for x, line in zip(xs, self.drive(lines)[0:]):
+                    g, eg, d, ed, h, eh = map(float, line.split())
+                    fx = Fraction(x)
+                    k = n - 1
+                    cg = rp.coefs(t, 2, E, k)
+                    ch = rp.coefs(t, 2, E, n, 0)
+                    ex_g = sum(c * fx ** (k - i) for i, c in enumerate(cg))
+                    ex_d = sum((k - i) * c * fx ** (k - i - 1) for i, c in enumerate(cg[:-1]))
+                    ex_h = sum(c * fx ** (n - i) for i, c in enumerate(ch))
+                    self.assertLessEqual(abs(Fraction(g) - ex_g), Fraction(eg), (t, n, x, 'G'))
+                    self.assertLessEqual(abs(Fraction(d) - ex_d), Fraction(ed), (t, n, x, 'G prime'))
+                    self.assertLessEqual(abs(Fraction(h) - ex_h), Fraction(eh), (t, n, x, 'H'))
+                    self.assertGreater(eg, 0.0)
+
+    def test_t_trial_point_equals_exact_only(self):
+        for args in ((5, 2, 20, 1), (6, 2, 20, 1), (7, 2, 28, 1)):
+            ex = self.run_cell(args, **{SWITCH: '1', SWITCH + '_KERNEL': '0'})
+            tp = self.run_cell(args, **{SWITCH: '1'})
+            self.assertEqual(tp[0], ex[0], args)                                # the same survivors
+            c = self.counters(tp[1])
+            self.assertEqual(c['a14x_trialpoint'], 1)
+            self.assertGreater(c['a14x_tp_lo'] + c['a14x_tp_hi'], 0, (args, c))
+            self.assertGreaterEqual(10 * (c['a14x_tp_lo'] + c['a14x_tp_hi']), 9 * c['a14x_tp_calls'], (args, c))   # it settles most ends
+            self.assertLessEqual(c['a14x_kern_calls'], c['a14x_tp_calls'] // 5, (args, c))
+            self.assertEqual(c['a14x_exact_fallback'], 0, (args, c))
+            self.assertEqual(sum(v for k, v in c.items() if k.endswith('_kept')), 0, (args, c))
+            off = self.counters(self.run_cell(args, **{SWITCH: '1', SWITCH + '_TP': '0'})[1])
+            self.assertEqual((off['a14x_trialpoint'], off['a14x_tp_calls']), (0, 0), off)
+
+    def test_t_off_without_the_switch(self):
+        args = (6, 2, 20, 1)
+        off = self.run_cell(args)
+        self.assertEqual(self.run_cell(args, **{SWITCH + '_TP': '1'}), off)
 
     # ---- (j) every certificate belongs to its prefix ----
     def sibling_case(self):
