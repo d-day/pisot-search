@@ -180,6 +180,7 @@ Rules for reading cloud logs, listing disks, and avoiding data loss.
   To inspect a stopped disk safely, create a volume from a snapshot, attach to a throwaway Ubuntu helper in the same AZ, mount `-o ro,noload`, then tear down helper and copy volume.
 - **Ledger record "in the store manifest but not in this checkout" (`StoreMissing`):** symptom: a reader or tool stops with that message for one cell file.\
   Cause: the record is listed in `muse-resume/pipeline/ledger/store_manifest.json` and is not in git or the local cache `muse-resume/pipeline/ledger_cache/`.\
-  Fix: on a machine that has the store settings, run `python3 cluster/ledger_store.py fetch <t14/cell file>` (it prints the size first, and exits 2 with "no access" where there are no settings, as on nodes today). Never copy the record in by hand: every read checks its sha256 against the manifest.
+  Fix: where the store settings exist, run `python3 cluster/ledger_store.py fetch <t14/cell file>`; it prints the size first.\
+  Without settings, as on nodes today, it exits 2 with "no access". Never copy a record in by hand: every read checks its sha256 against the manifest.
 - **Store manifest is pinned as a blob:** `.gitattributes` keeps `store_manifest.json` at LF; a CRLF copy changes the blob id and `checks/certify_pin.py` fails.\
   Fix: `rm` the file and `git checkout -- muse-resume/pipeline/ledger/store_manifest.json`.
