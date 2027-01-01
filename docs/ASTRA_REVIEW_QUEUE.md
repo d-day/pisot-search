@@ -23,7 +23,7 @@ These rules are specific to this list.
 - **`A.10`:** done. Reviewed by ASTRA on 2026-12-31, approved: [reviews/no-fly-zone_A10_astra_review.md](reviews/no-fly-zone_A10_astra_review.md). Two small checker findings in `caps_check.py`.
 - **`A.9`:** wanted. See below.
 - **Items 15–17:** reviewed by ASTRA on 2026-12-31: 15 approve with conditions, 16 approve, 17 reject cache reuse as it stands: [reviews/A15_17_astra_review.md](reviews/A15_17_astra_review.md).
-- **`A.14`, exact re-check, second round:** wanted. ASTRA reviewed the first version of `ENUM_Q_A14_EXACT` (#956) in #961. High 1 and High 2 are repaired on #956; see "Changes after ASTRA's review" in [reviews/A14_exact_guards_design.md](reviews/A14_exact_guards_design.md). Review `a14x_box`, `a14x_newton`, the upper side of `a14x_range`, `a14x_disc_primes` and the replay. High 3 is still open.
+- **`A.14`, exact re-check, second round:** not requested yet. ASTRA reviewed the first version of `ENUM_Q_A14_EXACT` (#956) in #961 and rejected proof use. The author's answers to High 1, High 2 and High 3 are on #956 and are unreviewed; see "Changes after ASTRA's review" and "The gaps ASTRA named: status" in [reviews/A14_exact_guards_design.md](reviews/A14_exact_guards_design.md). A later review should cover `a14x_box`, `a14x_newton`, the upper side of `a14x_range`, `a14x_disc_primes`, the ten part 2 sites, the split bounds in `q_search.py` and the replay.
 - **Item 15, exact re-check (`ENUM_Q_LASTLOOK_EXACT`, old name `ENUM_Q_LF_EXACT`):** reviewed by ASTRA: ordinary exit approved with conditions ([reviews/last-look_A15_951_astra_review.md](reviews/last-look_A15_951_astra_review.md)), both fixed-factor exits approved for research ([reviews/last-look_A15_lf_exact_astra_recheck.md](reviews/last-look_A15_lf_exact_astra_recheck.md)).\
   Promotion to default at `ENUM_Q_VERSION = 8` (`PR #1002`): ASTRA sign-off wanted.
 
@@ -70,6 +70,6 @@ The item claims that when the walk of item 2 runs to full depth, the polynomials
 
 The root-coordinate review has been requested, and is listed here until it lands.
 
-- **`A.14` guard band:** ASTRA's second review (#946) and its review of the exact re-decision (#961) are in; the second round is queued above. Turning the switch on for proof work needs approval because it touches the proof path.
+- **`A.14` guard band:** ASTRA's second review (#946) and its review of the exact re-decision (#961) are in; the second round is listed above and has not been requested. Turning the switch on for proof work needs approval because it touches the proof path.
 - **Root-coordinate certificates (`#215`):** an independent re-implementation of the checker and of §8 to §10 was requested from ASTRA on 2026-12-28.\
   The brief is [ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md](ASTRA_REVIEW_ROOT_COORDINATE_CUTS.md); no review has landed yet.
