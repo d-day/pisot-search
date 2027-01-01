@@ -15,6 +15,10 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 
 *Seven short interactive steps, no maths needed (~5 min).*
 
+**[Closing the squares: take the real degree-38 polynomial apart, then watch candidates fade →](https://d-day.github.io/pisot-search/root_coordinate_squares_explorer.html)**
+
+*A closer look at one kind of exclusion. About ten minutes.*
+
 **[Live dashboard](https://d-day.github.io/pisot-search/dashboard.html)** ·
 [Goal](#project-goal) ·
 [Results](#whats-proven-and-whats-open) ·

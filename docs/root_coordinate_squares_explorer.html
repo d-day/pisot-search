@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Closing the squares: a real polynomial, and the candidates fading away</title>
+<style>
+:root{--background:#ffffff;--foreground:#1a1a1a;--muted-foreground:#5b636d;--border:#d3d8de;--card:#f6f7f9;--secondary:#eceff3;--primary:#2457d6;--primary-foreground:#ffffff;--ring:#2457d6;--popover:#ffffff;--chart-1:#2457d6;--chart-2:#0b8a7a;--chart-3:#a85f00;--radius:8px;--font-sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--background:#101214;--foreground:#ececec;--muted-foreground:#9aa3ad;--border:#2e343b;--card:#171a1e;--secondary:#1f2329;--primary:#5b8cff;--primary-foreground:#0b0f1a;--ring:#5b8cff;--popover:#171a1e;--chart-1:#6ea0ff;--chart-2:#2dd4bf;--chart-3:#f0b24a}}
+body{background:var(--background)}
+main{max-width:780px;margin:0 auto;padding:24px 16px 56px}
+h1{font-size:22px;margin:0 0 6px}
+.lede{font-size:14px;max-width:62ch}
+
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{font:13px/1.45 var(--font-sans);margin:0;color:var(--foreground)}
+h3{font-size:14px;margin:18px 0 4px}
+p{margin:4px 0 8px;max-width:66ch}
+.sm{color:var(--muted-foreground);font-size:12px}
+code,.mono{font-family:var(--font-mono);font-size:12px}
+button,select{font:inherit;color:var(--foreground);background:var(--secondary);border:1px solid var(--border);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--ring)}
+button.pri{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+button:disabled{opacity:.45;cursor:default}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.bar .sp{flex:1}
+.stephead{font-weight:600;margin:6px 0 2px}
+.chips{display:flex;flex-wrap:wrap;gap:3px;margin:8px 0}
+.chip{position:relative;min-width:38px;padding:9px 3px 3px;text-align:center;border:1px solid var(--border);border-radius:4px;font-family:var(--font-mono);font-size:11px;background:var(--card)}
+.chip .tag{position:absolute;top:-1px;left:0;right:0;font-size:8px;line-height:9px;font-family:var(--font-sans);letter-spacing:.2px}
+.chip.m{font-weight:700;color:var(--foreground)}
+.k1{border-color:var(--chart-1);background:color-mix(in oklab,var(--chart-1) 22%,transparent)}
+.k2{border-color:var(--chart-2);background:color-mix(in oklab,var(--chart-2) 22%,transparent)}
+.k3{border-color:var(--chart-3);background:color-mix(in oklab,var(--chart-3) 22%,transparent)}
+.k0{border-color:var(--muted-foreground);border-style:dashed}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:4px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px;border-width:1px;border-style:solid}
+.legend i.k0{border-style:dashed}
+.cap{border-left:3px solid var(--border);padding:2px 0 2px 10px;margin:8px 0;max-width:70ch}
+.eq{font-family:var(--font-mono);font-size:12px;margin:2px 0}
+.dots{display:flex;gap:6px;margin:6px 0}
+.dots span{width:9px;height:9px;border-radius:50%;background:var(--border);cursor:pointer}
+.dots span.on{background:var(--foreground)}
+canvas{display:block}
+.cv{overflow-x:auto;margin:2px 0 6px}
+.pnh{font-size:12px;margin-top:6px}.pnh span{color:var(--muted-foreground)}
+.detail{border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin:8px 0;min-height:104px}
+.detail .row{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
+.counter{font-size:13px;font-variant-numeric:tabular-nums}
+.counter b{font-size:18px}
+.key{display:flex;gap:16px;flex-wrap:wrap;margin:6px 0;font-size:12px;align-items:center}
+.sw{display:inline-block;width:14px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:5px}
+details{margin:10px 0}summary{cursor:pointer}
+table{border-collapse:collapse;font-size:12px;margin-top:6px}td,th{border-bottom:1px solid var(--border);padding:3px 12px 3px 0;text-align:left;vertical-align:top}
+</style></head><body><main>
+<h1>Closing the squares</h1>
+<p class="lede">The search for a smaller Pisot polynomial of trace −2 cannot try every candidate one by one. Instead it cuts the possibilities into small squares, and proves for one block at a time that no Pisot polynomial can live there.</p>
+<p class="lede">This page shows what those squares are, using the real degree-38 polynomial the search is trying to beat. Then it lets you watch squares being closed. It takes about ten minutes. No maths is needed beyond reading a few coefficients.</p>
+<h3>Part 1 · One real polynomial, taken apart</h3>
+<p>This is the degree-38 Pisot polynomial of trace −2 that the project already knows. It is case <code>A1</code>: shape A with δ = 1 (see the README glossary). Every number below was recomputed from it exactly, and the result matches <code>analysis/root_coordinate_cuts/data/units1.json</code>. Step through it to see which coefficient ends up as what.</p>
+<div class="legend">
+  <span><i class="k1"></i><b>L</b> the leading coefficient</span>
+  <span><i class="k2"></i><b>A₁</b> the next one</span>
+  <span><i class="k3"></i><b>A₂</b> the one after</span>
+  <span><i class="k0"></i>other things to notice</span>
+</div>
+<div class="bar">
+  <button id="prev">◀ Back</button><button id="next" class="pri">Next ▶</button>
+  <button id="auto">▶ Auto-play</button>
+  <span class="sm" id="stepno"></span>
+  <span class="sp"></span><div class="dots" id="dots"></div>
+</div>
+<div id="stage"></div>
+
+<h3>Part 2 · Watch the candidates fade</h3>
+<p>The search never looks at polynomials one by one. The four cases <code>A0</code>, <code>A1</code>, <code>B0</code>, <code>B1</code> are shape A or B with δ = 0 or 1. For a fixed <code>t</code>, case and <code>L</code>, it lays out every possible <b>(mask, A₁)</b> square, and tries to prove that no Pisot polynomial lives in each. A square that is proved empty is <b>closed</b>. Press play: all squares start solid, and the scan line turns the closed ones pale. A square that stays solid is one the checker could not exclude at this level.</p>
+<div class="bar">
+  <label class="sm">t <select id="selT"></select></label>
+  <label class="sm">case <select id="selC"></select></label>
+  <button id="play" class="pri">▶ Play</button><button id="reset">⟲ Reset</button>
+  <label class="sm">speed <select id="spd"><option value="0.5">slow</option><option value="1" selected>normal</option><option value="2">fast</option></select></label>
+  <span class="sp"></span><span class="counter" id="counter"></span>
+</div>
+<div class="key">
+  <span><span class="sw" style="background:var(--foreground)"></span>solid: not (yet) excluded</span>
+  <span><span class="sw" style="background:var(--chart-1);opacity:.3"></span>closed: the checker accepted</span>
+  <span><span class="sw" style="background:var(--primary)"></span>scan line</span>
+</div>
+<div class="detail" id="detail"></div>
+<div id="panels"></div>
+<details><summary>Table view: squares that never fade</summary><div id="tbl"></div></details>
+<p class="sm">The scan sweeps left to right so that you can watch it. It is <b>not</b> the order in which the search found the exclusions: the report records only the final result. Data: the accepted ranges in the <code>claims-t14-8</code> report, root level only (level 2 refines the solid squares further). Squares outside a window are impossible, so they are not drawn.</p>
+
+<h3>Where the numbers come from, and how far to trust them</h3>
+<ul class="sm">
+<li>The polynomial and its <code>Q</code>: <code>analysis/root_coordinate_cuts/data/units1.json</code>. The page's steps (<code>P</code> → <code>D</code> → <code>H</code> → <code>H₀</code> → <code>Q</code>) were recomputed exactly in integers and give the same <code>Q</code>.</li>
+<li>The 17 roots of <code>Q</code>: computed to 60 digits. All are real and lie in (0, 4), and they add up to exactly 29.</li>
+<li>The admissible window of <code>A₁</code>: the formula <code>a1_range</code> in <code>analysis/root_coordinate_cuts/certify2.py</code>. Every closed range in the data lies inside its window.</li>
+<li>The closed squares: the ranges the checker accepted in the claims check <code>claims-t14-8</code> (t = 14 and 15, root level).</li>
+<li><b>Status: reviewed, in proof.</b> The claims check <code>claims-t14-8</code> ended <code>PASSED</code>: 1,296 claims, 12,170,024 certificates, 0 failed (same claim numbers as the earlier <code>claims-t14-7</code>, which ended <code>INCOMPLETE</code>). Cellblock (#920) imported the closed cells into the proof path. A closed square still does not mean the whole search is finished.</li>
+</ul>
+</main>
+<script>
+const DATA = {"P":[1,2,-1,-13,-37,-74,-123,-182,-247,-313,-376,-435,-489,-537,-577,-607,-625,-630,-621,-599,-566,-525,-479,-431,-382,-333,-285,-239,-195,-153,-113,-77,-47,-24,-8,1,4,3,1],"D":[1,5,14,29,50,76,105,134,160,181,196,204,204,195,176,146,105,55,0,-55,-105,-146,-176,-195,-204,-204,-196,-181,-160,-134,-105,-76,-50,-29,-14,-5,-1,0],"H":[1,5,14,29,50,76,105,134,160,181,196,204,204,195,176,146,105,55,0,-55,-105,-146,-176,-195,-204,-204,-196,-181,-160,-134,-105,-76,-50,-29,-14,-5,-1],"H0":[1,5,15,34,65,110,170,244,330,425,526,629,730,824,906,970,1011,1025,1011,970,906,824,730,629,526,425,330,244,170,110,65,34,15,5,1],"Q":[1,-29,382,-3026,16087,-60660,167201,-342208,523099,-595993,501452,-306307,132306,-38868,7331,-813,46,-1],"roots":[0.05811636514789595,0.08101405277100522,0.19806226419516174,0.38196601125010515,0.5029785036577978,0.6902785321094299,1.0,1.2907902259149286,1.554958132087371,1.7153703234534297,2.2410733605106463,2.618033988749895,2.8308300260037726,3.1361294934623114,3.246979603717467,3.6825070656623624,3.7709120513064196],"unit":{"t":17,"L":1,"A1":5,"A2":15,"mask":1},"claims":{"14":{"A0":{"2":{"0":[[9,9],[12,55]],"1":[[9,9],[14,55]],"2":[[9,55]],"3":[[9,55]],"4":[[9,55]],"5":[[9,55]],"6":[[9,55]],"7":[[9,55]]},"3":{"0":[[14,14],[20,83]],"1":[[14,15],[22,83]],"2":[[14,15],[17,83]],"3":[[14,83]],"4":[[14,83]],"5":[[14,83]],"6":[[14,83]],"7":[[14,83]]},"4":{"0":[[21,21],[28,111]],"1":[[21,22],[30,111]],"2":[[21,111]],"3":[[21,111]],"4":[[21,111]],"5":[[21,111]],"6":[[21,111]],"7":[[21,111]]},"5":{"0":[[28,29],[36,139]],"1":[[28,30],[37,139]],"2":[[28,139]],"3":[[28,139]],"4":[[28,139]],"5":[[28,139]],"6":[[28,139]],"7":[[28,139]]},"6":{"0":[[37,38],[44,167]],"1":[[37,167]],"2":[[37,167]],"3":[[37,167]],"4":[[37,167]],"5":[[37,167]],"6":[[37,167]],"7":[[37,167]]},"7":{"0":[[46,195]],"1":[[46,195]],"2":[[46,195]],"3":[[46,195]],"4":[[46,195]],"5":[[46,195]],"6":[[46,195]],"7":[[46,195]]},"8":{"0":[[57,223]],"1":[[57,223]],"2":[[57,223]],"3":[[57,223]],"4":[[57,223]],"5":[[57,223]],"6":[[57,223]],"7":[[57,223]]},"9":{"0":[[68,251]],"1":[[68,251]],"2":[[68,251]],"3":[[68,251]],"4":[[68,251]],"5":[[68,251]],"6":[[68,251]],"7":[[68,251]]}},"A1":{"2":{"0":[[7,7],[12,55]],"1":[[7,7],[14,55]],"2":[[7,7],[12,55]],"3":[[7,7],[13,55]],"4":[[7,7],[9,55]],"5":[[7,7],[11,55]],"6":[[7,55]],"7":[[7,7],[10,55]]},"3":{"0":[[11,11],[20,83]],"1":[[11,12],[23,83]],"2":[[11,11],[20,83]],"3":[[11,12],[21,83]],"4":[[11,12],[16,83]],"5":[[11,12],[19,83]],"6":[[11,83]],"7":[[11,12],[17,83]]},"4":{"0":[[17,17],[28,111]],"1":[[17,19],[30,111]],"2":[[17,17],[27,111]],"3":[[17,19],[29,111]],"4":[[17,18],[24,111]],"5":[[17,19],[27,111]],"6":[[17,111]],"7":[[17,111]]},"5":{"0":[[23,25],[36,139]],"1":[[23,28],[36,139]],"2":[[23,25],[34,139]],"3":[[23,29],[35,139]],"4":[[23,26],[30,139]],"5":[[23,29],[33,139]],"6":[[23,139]],"7":[[23,139]]},"6":{"0":[[31,35],[40,167]],"1":[[31,167]],"2":[[31,36],[40,167]],"3":[[31,167]],"4":[[31,167]],"5":[[31,167]],"6":[[31,167]],"7":[[31,167]]},"7":{"0":[[39,195]],"1":[[39,195]],"2":[[39,195]],"3":[[39,195]],"4":[[39,195]],"5":[[39,195]],"6":[[39,195]],"7":[[39,195]]},"8":{"0":[[49,223]],"1":[[49,223]],"2":[[49,223]],"3":[[49,223]],"4":[[49,223]],"5":[[49,223]],"6":[[49,223]],"7":[[49,223]]},"9":{"0":[[59,251]],"1":[[59,251]],"2":[[59,251]],"3":[[59,251]],"4":[[59,251]],"5":[[59,251]],"6":[[59,251]],"7":[[59,251]]}},"B0":{"2":{"0":[[7,7],[10,55]],"1":[[7,55]],"2":[[7,7],[10,55]],"3":[[7,55]],"4":[[7,55]],"5":[[7,55]],"6":[[7,55]],"7":[[7,55]]},"3":{"0":[[11,11],[17,83]],"1":[[11,83]],"2":[[11,11],[17,83]],"3":[[11,83]],"4":[[11,83]],"5":[[11,83]],"6":[[11,83]],"7":[[11,83]]},"4":{"0":[[17,17],[24,111]],"1":[[17,111]],"2":[[17,17],[25,111]],"3":[[17,111]],"4":[[17,111]],"5":[[17,111]],"6":[[17,111]],"7":[[17,111]]},"5":{"0":[[23,24],[32,139]],"1":[[23,139]],"2":[[23,25],[32,139]],"3":[[23,139]],"4":[[23,139]],"5":[[23,139]],"6":[[23,139]],"7":[[23,139]]},"6":{"0":[[31,33],[38,167]],"1":[[31,167]],"2":[[31,167]],"3":[[31,167]],"4":[[31,167]],"5":[[31,167]],"6":[[31,167]],"7":[[31,167]]},"7":{"0":[[39,195]],"1":[[39,195]],"2":[[39,195]],"3":[[39,195]],"4":[[39,195]],"5":[[39,195]],"6":[[39,195]],"7":[[39,195]]},"8":{"0":[[49,223]],"1":[[49,223]],"2":[[49,223]],"3":[[49,223]],"4":[[49,223]],"5":[[49,223]],"6":[[49,223]],"7":[[49,223]]},"9":{"0":[[59,251]],"1":[[59,251]],"2":[[59,251]],"3":[[59,251]],"4":[[59,251]],"5":[[59,251]],"6":[[59,251]],"7":[[59,251]]}},"B1":{"2":{"0":[[5,5],[11,55]],"1":[[5,5],[12,55]],"2":[[5,5],[10,55]],"3":[[5,6],[9,55]],"4":[[5,5],[9,55]],"5":[[5,5],[10,55]],"6":[[5,55]],"7":[[5,55]]},"3":{"0":[[8,9],[18,83]],"1":[[8,10],[18,83]],"2":[[8,10],[15,83]],"3":[[8,83]],"4":[[8,9],[16,83]],"5":[[8,10],[16,83]],"6":[[8,10],[13,83]],"7":[[8,83]]},"4":{"0":[[13,14],[24,111]],"1":[[13,16],[21,111]],"2":[[13,16],[20,111]],"3":[[13,111]],"4":[[13,14],[22,111]],"5":[[13,17],[21,111]],"6":[[13,16],[18,111]],"7":[[13,111]]},"5":{"0":[[18,21],[29,139]],"1":[[18,139]],"2":[[18,139]],"3":[[18,139]],"4":[[18,21],[28,139]],"5":[[18,139]],"6":[[18,139]],"7":[[18,139]]},"6":{"0":[[25,30],[33,167]],"1":[[25,167]],"2":[[25,167]],"3":[[25,167]],"4":[[25,167]],"5":[[25,167]],"6":[[25,167]],"7":[[25,167]]},"7":{"0":[[32,195]],"1":[[32,195]],"2":[[32,195]],"3":[[32,195]],"4":[[32,195]],"5":[[32,195]],"6":[[32,195]],"7":[[32,195]]},"8":{"0":[[41,223]],"1":[[41,223]],"2":[[41,223]],"3":[[41,223]],"4":[[41,223]],"5":[[41,223]],"6":[[41,223]],"7":[[41,223]]},"9":{"0":[[50,251]],"1":[[50,251]],"2":[[50,251]],"3":[[50,251]],"4":[[50,251]],"5":[[50,251]],"6":[[50,251]],"7":[[50,251]]}}},"15":{"A0":{"2":{"0":[[9,9],[12,59]],"1":[[9,9],[14,59]],"2":[[9,59]],"3":[[9,9],[13,59]],"4":[[9,59]],"5":[[9,59]],"6":[[9,59]],"7":[[9,59]]},"3":{"0":[[14,14],[21,89]],"1":[[14,14],[23,89]],"2":[[14,15],[19,89]],"3":[[14,15],[21,89]],"4":[[14,89]],"5":[[14,89]],"6":[[14,89]],"7":[[14,89]]},"4":{"0":[[21,21],[30,119]],"1":[[21,21],[32,119]],"2":[[21,21],[27,119]],"3":[[21,22],[27,119]],"4":[[21,119]],"5":[[21,119]],"6":[[21,119]],"7":[[21,119]]},"5":{"0":[[28,28],[39,149]],"1":[[28,29],[39,149]],"2":[[28,29],[35,149]],"3":[[28,149]],"4":[[28,149]],"5":[[28,149]],"6":[[28,149]],"7":[[28,149]]},"6":{"0":[[37,37],[47,179]],"1":[[37,41],[44,179]],"2":[[37,179]],"3":[[37,179]],"4":[[37,179]],"5":[[37,179]],"6":[[37,179]],"7":[[37,179]]}},"A1":{"2":{"0":[[7,7],[13,59]],"1":[[7,7],[15,59]],"2":[[7,7],[12,59]],"3":[[7,7],[14,59]],"4":[[7,7],[10,59]],"5":[[7,7],[12,59]],"6":[[7,59]],"7":[[7,7],[11,59]]},"3":{"0":[[11,11],[22,89]],"1":[[11,12],[23,89]],"2":[[11,11],[21,89]],"3":[[11,12],[23,89]],"4":[[11,12],[18,89]],"5":[[11,12],[20,89]],"6":[[11,12],[16,89]],"7":[[11,12],[19,89]]},"4":{"0":[[17,17],[30,119]],"1":[[17,18],[32,119]],"2":[[17,17],[29,119]],"3":[[17,18],[31,119]],"4":[[17,17],[25,119]],"5":[[17,18],[29,119]],"6":[[17,18],[22,119]],"7":[[17,18],[27,119]]},"5":{"0":[[23,24],[38,149]],"1":[[23,26],[38,149]],"2":[[23,24],[37,149]],"3":[[23,27],[37,149]],"4":[[23,25],[32,149]],"5":[[23,26],[36,149]],"6":[[23,149]],"7":[[23,27],[32,149]]},"6":{"0":[[31,33],[46,179]],"1":[[31,37],[44,179]],"2":[[31,34],[44,179]],"3":[[31,38],[42,179]],"4":[[31,36],[38,179]],"5":[[31,39],[42,179]],"6":[[31,179]],"7":[[31,179]]},"7":{"0":[[46,46]]}},"B0":{"2":{"0":[[10,59]],"1":[[7,7],[11,59]],"2":[[7,7],[11,59]],"3":[[7,8],[11,59]],"4":[[7,59]],"5":[[7,59]],"6":[[7,59]],"7":[[7,59]]},"3":{"0":[[11,11],[18,89]],"1":[[11,12],[17,89]],"2":[[11,11],[18,89]],"3":[[11,12],[18,89]],"4":[[11,89]],"5":[[11,89]],"6":[[11,89]],"7":[[11,89]]},"4":{"0":[[17,17],[25,119]],"1":[[17,19],[24,119]],"2":[[17,17],[26,119]],"3":[[17,19],[24,119]],"4":[[17,119]],"5":[[17,119]],"6":[[17,119]],"7":[[17,119]]},"5":{"0":[[23,24],[33,149]],"1":[[23,149]],"2":[[23,24],[33,149]],"3":[[23,149]],"4":[[23,149]],"5":[[23,149]],"6":[[23,149]],"7":[[23,149]]},"6":{"0":[[31,32],[40,179]],"1":[[31,179]],"2":[[31,32],[40,179]],"3":[[31,179]],"4":[[31,179]],"5":[[31,179]],"6":[[31,179]],"7":[[31,179]]}},"B1":{"2":{"0":[[5,5],[12,59]],"1":[[5,5],[12,59]],"2":[[5,5],[11,59]],"3":[[5,6],[11,59]],"4":[[5,5],[10,59]],"5":[[5,5],[11,59]],"6":[[5,5],[9,59]],"7":[[5,6],[9,59]]},"3":{"0":[[8,8],[19,89]],"1":[[8,10],[19,89]],"2":[[8,9],[17,89]],"3":[[8,11],[16,89]],"4":[[8,9],[17,89]],"5":[[8,10],[18,89]],"6":[[8,9],[14,89]],"7":[[8,12],[15,89]]},"4":{"0":[[13,13],[26,119]],"1":[[13,16],[25,119]],"2":[[13,15],[23,119]],"3":[[13,119]],"4":[[13,14],[23,119]],"5":[[13,16],[24,119]],"6":[[13,15],[20,119]],"7":[[13,119]]},"5":{"0":[[18,20],[33,149]],"1":[[18,24],[29,149]],"2":[[18,149]],"3":[[18,149]],"4":[[18,20],[30,149]],"5":[[18,24],[29,149]],"6":[[18,149]],"7":[[18,149]]},"6":{"0":[[25,28],[37,179]],"1":[[25,179]],"2":[[25,179]],"3":[[25,179]],"4":[[25,28],[36,179]],"5":[[25,179]],"6":[[25,179]],"7":[[25,179]]}}}}};
+const CASES = {A0:[1,0], A1:[1,1], B0:[0,0], B1:[0,1]};
+const K = 2;
+const a1range = (t,cs,L) => { const [e,dl]=CASES[cs]; return [L*(K+e-dl)+Math.floor(L*L/2)+1, 2*t*L-1]; };
+const sitesOf = m => [1,2,3].filter(j => (m >> (j-1)) & 1);
+const fmtSet = m => '{' + sitesOf(m).join(',') + '}';
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const START_STEP = 0, START_P = 0;
+
+/* ---------------- Part 1 ---------------- */
+const U = DATA.unit;
+function chipRow(arr, exp0, marks){
+  return '<div class="chips">' + arr.map((v,i)=>{
+    const mk = marks[i];
+    const cls = 'chip' + (mk ? ' m ' + mk.cls : '');
+    return '<div class="'+cls+'" title="z^'+(exp0-i)+'">' + (mk ? '<span class="tag">'+mk.tag+'</span>' : '') + v + '</div>';
+  }).join('') + '</div>';
+}
+function yline(withMean){
+  const W=640, X=y=>20+y*(W-40)/4;
+  let s='<svg viewBox="0 0 '+W+' 86" width="100%" role="img" aria-label="roots y of Q on the line from 0 to 4">';
+  s+='<line x1="'+X(0)+'" y1="40" x2="'+X(4)+'" y2="40" stroke="var(--border)" stroke-width="2"/>';
+  for(let y=0;y<=4;y++){ s+='<line x1="'+X(y)+'" y1="46" x2="'+X(y)+'" y2="52" stroke="var(--muted-foreground)"/><text x="'+X(y)+'" y="66" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">'+y+'</text>'; }
+  for(const j of [1,2,3]){
+    const hit = DATA.roots.some(r=>Math.abs(r-j)<1e-9);
+    s+= hit ? '<circle cx="'+X(j)+'" cy="40" r="11" fill="none" stroke="var(--chart-2)" stroke-width="2.5"/>'
+            : '<circle cx="'+X(j)+'" cy="40" r="10" fill="none" stroke="var(--muted-foreground)" stroke-width="1.2" stroke-dasharray="3 3"/>';
+    s+='<text x="'+X(j)+'" y="18" text-anchor="middle" font-size="11" fill="'+(hit?'var(--foreground)':'var(--muted-foreground)')+'">site '+j+(hit?' ✓':' ✗')+'</text>';
+  }
+  DATA.roots.forEach((r,i)=>{ s+='<circle cx="'+X(r)+'" cy="40" r="4.5" fill="var(--foreground)"><title>y = '+r.toFixed(6)+'</title></circle>'; });
+  s+='</svg>';
+  return s;
+}
+function gridSvg(){
+  const lo=3, hi=33, n=hi-lo+1, CW=17, RH=14, G=2, LEFT=52, W=LEFT+n*CW+6, H=8*(RH+G)+22;
+  let s='<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="the search box for t=17, case A1, L=1">';
+  for(let m=0;m<8;m++){
+    s+='<text x="'+(LEFT-6)+'" y="'+(m*(RH+G)+RH-3)+'" text-anchor="end" font-size="10" fill="var(--muted-foreground)">mask '+m+'</text>';
+    for(let a=lo;a<=hi;a++){
+      const x=LEFT+(a-lo)*CW, y=m*(RH+G), mine=(m===U.mask && a===U.A1);
+      s+='<rect x="'+x+'" y="'+y+'" width="'+(CW-2)+'" height="'+RH+'" rx="2" fill="'+(mine?'var(--chart-2)':'none')+'" stroke="'+(mine?'var(--foreground)':'var(--border)')+'" stroke-width="'+(mine?2:1)+'"><title>mask '+m+', A₁ = '+a+(mine?': the real polynomial lives here':': undecided on this page')+'</title></rect>';
+      if(mine) s+='<text x="'+(x+(CW-2)/2)+'" y="'+(y+RH-3)+'" text-anchor="middle" font-size="11" font-weight="700" fill="var(--background)">★</text>';
+    }
+  }
+  for(const a of [3,10,20,30,33]) s+='<text x="'+(LEFT+(a-lo)*CW+(CW-2)/2)+'" y="'+(H-4)+'" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">'+a+'</text>';
+  return s+'</svg>';
+}
+const steps = [
+ {h:'1 · The polynomial P(z)', body:()=>chipRow(DATA.P,38,{0:{tag:'monic',cls:'k0'},1:{tag:'trace',cls:'k0'},38:{tag:'s=P(0)',cls:'k0'}}),
+  cap:'39 integer coefficients, from <code>z³⁸</code> down to <code>z⁰</code>. The second one, <b>2</b>, says the trace is −2. The last one is <b>s = P(0) = 1</b>. One root is bigger than 1 in size and the other 37 are inside the unit circle: that is what “Pisot” means.'},
+ {h:'2 · D = P* − s·P', body:()=>chipRow(DATA.D,37,{37:{tag:'D(0)=0',cls:'k0'}}),
+  cap:'<code>P*</code> is P with its coefficients reversed. Subtracting <code>s·P</code> gives a new polynomial whose 37 coefficients are shown. Its last coefficient is 0, so <code>z</code> divides it.'},
+ {h:'3 · H = D / z', body:()=>chipRow(DATA.H,36,{0:{tag:'L',cls:'k1'},36:{tag:'−L',cls:'k1'}}),
+  cap:'Dividing by <code>z</code> leaves H of degree 36. Its first coefficient is <b>L = 1</b>, and its last is <b>−L</b>. The project’s derivation proves (reviewed; Cellblock #920) that all 36 roots of H sit exactly on the unit circle, which is what makes the rest possible.'},
+ {h:'4 · Remove the factor z² − 1', body:()=>chipRow(DATA.H0,34,{0:{tag:'L',cls:'k1'},1:{tag:'A₁',cls:'k2'},2:{tag:'A₂',cls:'k3'}}),
+  cap:'In case A the folded combination has a forced root at z = 1, and δ = 1 adds one at z = −1, so H has the factor <code>(z − 1)(z + 1) = z² − 1</code>. Taking it out leaves <code>H₀</code> of degree 34 = 2t, so <b>t = 17</b> (and d = 2t + δ + 3 = 38). Its first three coefficients are named <b>L = 1</b>, <b>A₁ = 5</b>, <b>A₂ = 15</b>. These are the coordinates the search uses.'},
+ {h:'5 · Same thing in the root coordinate y = 2 + z + 1/z', body:()=>chipRow(DATA.Q,17,{0:{tag:'L',cls:'k1'},1:{tag:'q₁',cls:'k2'},2:{tag:'q₂',cls:'k3'}})+
+   '<div class="eq">A₁ = 2·t·L + q₁ = 2·17·1 + (−29) = <b>5</b></div><div class="eq">A₂ = L·t(2t−1) + (2t−2)·q₁ + q₂ = 561 − 928 + 382 = <b>15</b></div>',
+  cap:'<code>H₀</code> reads the same forwards and backwards, so it can be rewritten as <code>H₀(z) = z¹⁷·Q(y)</code> for a degree-17 polynomial <code>Q</code> (checked exactly here: nothing is left over). Its leading coefficient is the same <b>L</b>, and <b>A₁ and A₂ are just shifted versions of q₁ and q₂</b>.'},
+ {h:'6 · The 17 roots of Q, and the mask', body:()=>yline()+
+   '<div class="eq">Σ y = −q₁ / L = <b>29</b> &nbsp;⇒&nbsp; A₁ = 2tL − Σ y = 34 − 29 = <b>5</b></div><div class="eq">site 1 is a root, sites 2 and 3 are not &nbsp;⇒&nbsp; mask = binary 001 = <b>1</b> = {1}</div>',
+  cap:'All 17 roots are real and lie between 0 and 4. <b>A₁ measures where the roots sit on average</b>: a bigger A₁ means a smaller sum, so the roots huddle toward 0. The <b>mask</b> records which of the three special places 1, 2, 3 hold an exact root (here only y = 1).'},
+ {h:'7 · Its square in the search box', body:()=>gridSvg(),
+  cap:'For t = 17, case A1, L = 1 the admissible A₁ values run from <b>3 to 33</b> (the code’s <code>a1_range</code>; our A₁ = 5 is inside), and there are 8 masks. The ★ is this polynomial’s own square, (mask 1, A₁ = 5). <b>A correct exclusion can never close it</b>, since a real Pisot polynomial lives there. Asking whether a smaller polynomial exists amounts to asking whether, at smaller t, <b>every</b> square can be closed.'},
+];
+let step = START_STEP, autoT = null;
+const dots = document.getElementById('dots');
+steps.forEach((_,i)=>{ const d=document.createElement('span'); d.onclick=()=>{stopAuto();go(i)}; dots.appendChild(d); });
+function go(i){
+  step = Math.max(0, Math.min(steps.length-1, i));
+  const s = steps[step];
+  document.getElementById('stage').innerHTML = '<div class="stephead">'+s.h+'</div>'+s.body()+'<div class="cap">'+s.cap+'</div>';
+  document.getElementById('stepno').textContent = 'step '+(step+1)+' of '+steps.length;
+  document.getElementById('prev').disabled = step===0;
+  document.getElementById('next').disabled = step===steps.length-1;
+  [...dots.children].forEach((d,k)=>d.classList.toggle('on',k===step));
+}
+function stopAuto(){ if(autoT){clearInterval(autoT);autoT=null;document.getElementById('auto').textContent='▶ Auto-play';} }
+document.getElementById('prev').onclick=()=>{stopAuto();go(step-1)};
+document.getElementById('next').onclick=()=>{stopAuto();go(step+1)};
+document.getElementById('auto').onclick=()=>{
+  if(autoT){stopAuto();return;}
+  if(step===steps.length-1) go(0);
+  document.getElementById('auto').textContent='❚❚ Pause';
+  autoT=setInterval(()=>{ if(step>=steps.length-1){stopAuto();return;} go(step+1); }, 3200);
+};
+go(step);
+
+/* ---------------- Part 2 ---------------- */
+const selT=document.getElementById('selT'), selC=document.getElementById('selC');
+Object.keys(DATA.claims).forEach(t=>selT.add(new Option('t = '+t, t)));
+['A0','A1','B0','B1'].forEach(c=>selC.add(new Option(c, c)));
+const CW=3, RH=8, GAP=1, LEFT=58, TOP=4, ROWS=8, PH=TOP+ROWS*(RH+GAP)+14;
+let model=[], p=START_P, playing=false, lastTs=0, hov=null;
+
+function build(){
+  const t=+selT.value, cs=selC.value, cell=(DATA.claims[t]||{})[cs]||{};
+  model=Object.keys(cell).map(Number).sort((a,b)=>a-b).map(L=>{
+    const [lo,hi]=a1range(t,cs,L), n=hi-lo+1;
+    const closed=[...Array(8)].map((_,m)=>{ const arr=new Uint8Array(n); (cell[L][m]||[]).forEach(([a,b])=>{ for(let x=Math.max(a,lo);x<=Math.min(b,hi);x++) arr[x-lo]=1; }); return arr; });
+    return {t,cs,L,lo,hi,n,closed};
+  });
+  const host=document.getElementById('panels'); host.innerHTML='';
+  model.forEach((pn,idx)=>{
+    const h=document.createElement('div'); h.className='pnh';
+    const tot=8*pn.n, alive=pn.closed.reduce((s,r)=>s+r.reduce((q,v)=>q+(v?0:1),0),0);
+    h.innerHTML='<b>L = '+pn.L+'</b> <span>A₁ from '+pn.lo+' to '+pn.hi+' · '+tot+' squares · '+(alive?alive+' never fade':'all fade')+'</span>';
+    const wrap=document.createElement('div'); wrap.className='cv';
+    const cv=document.createElement('canvas'); const w=LEFT+pn.n*CW+4;
+    const dpr=window.devicePixelRatio||1; cv.width=w*dpr; cv.height=PH*dpr; cv.style.width=w+'px'; cv.style.height=PH+'px';
+    cv.setAttribute('role','img'); cv.setAttribute('aria-label','L='+pn.L+': '+tot+' squares, '+alive+' never fade');
+    pn.cv=cv; pn.dpr=dpr; pn.w=w;
+    cv.addEventListener('pointermove',e=>{ const r=cv.getBoundingClientRect(); const x=e.clientX-r.left, y=e.clientY-r.top;
+      const col=Math.floor((x-LEFT)/CW), m=Math.floor((y-TOP)/(RH+GAP));
+      if(col>=0&&col<pn.n&&m>=0&&m<8){ hov={idx,m,col}; } else hov=null; showDetail(); draw(); });
+    cv.addEventListener('pointerleave',()=>{hov=null;showDetail();draw();});
+    wrap.appendChild(cv); host.appendChild(h); host.appendChild(wrap);
+  });
+  fillTable(); showDetail(); draw();
+}
+const smooth=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
+function draw(){
+  const fg=css('--foreground'), c1=css('--chart-1'), bg=css('--background'), pri=css('--primary'), mut=css('--muted-foreground');
+  let total=0, solid=0, never=0;
+  model.forEach((pn,idx)=>{
+    const ctx=pn.cv.getContext('2d'); ctx.setTransform(pn.dpr,0,0,pn.dpr,0,0); ctx.clearRect(0,0,pn.w,PH);
+    ctx.font='8px sans-serif'; ctx.textAlign='right'; ctx.fillStyle=mut;
+    for(let m=0;m<8;m++){ ctx.fillText('mask '+m, LEFT-6, TOP+m*(RH+GAP)+RH-1); }
+    for(let m=0;m<8;m++){
+      const row=pn.closed[m], y=TOP+m*(RH+GAP);
+      for(let i=0;i<pn.n;i++){
+        const f=pn.n>1? i/(pn.n-1):0, g=row[i]? smooth((p*1.07-f)/0.07):0, x=LEFT+i*CW;
+        total++; if(!row[i]) never++; if(g<1) solid++;
+        ctx.globalAlpha=1-g; ctx.fillStyle=fg; ctx.fillRect(x,y,CW,RH);
+        if(g>0){ ctx.globalAlpha=0.28*g; ctx.fillStyle=c1; ctx.fillRect(x,y,CW,RH); }
+      }
+    }
+    ctx.globalAlpha=1; ctx.fillStyle=mut; ctx.textAlign='left';
+    ctx.fillText('A₁='+pn.lo, LEFT, PH-3); ctx.textAlign='right'; ctx.fillText(String(pn.hi), LEFT+pn.n*CW, PH-3);
+    if(p>0&&p<1){ ctx.fillStyle=pri; const sx=LEFT+p*pn.n*CW; ctx.fillRect(sx-1,TOP-2,2,ROWS*(RH+GAP)+2); }
+    if(hov&&hov.idx===idx){ ctx.strokeStyle=fg; ctx.lineWidth=1.5; ctx.strokeRect(LEFT+hov.col*CW-1, TOP+hov.m*(RH+GAP)-1, CW+2, RH+2); ctx.fillStyle=bg; }
+  });
+  document.getElementById('counter').innerHTML='squares still solid: <b>'+solid.toLocaleString()+'</b> of '+total.toLocaleString()+' · will never fade: <b>'+never+'</b>';
+  document.getElementById('play').textContent = playing ? '❚❚ Pause' : (p>=1 ? '⟲ Replay' : '▶ Play');
+}
+function detailLine(pn,mask,A1){
+  const t=pn.t, L=pn.L, p1=(2*t*L-A1)/L, mean=p1/t, sj=sitesOf(mask).reduce((s,j)=>s+j,0);
+  const W=300, X=y=>10+y*(W-20)/4;
+  let s='<svg viewBox="0 0 '+W+' 56" width="'+W+'" role="img" aria-label="mean root position">';
+  s+='<line x1="'+X(0)+'" y1="28" x2="'+X(4)+'" y2="28" stroke="var(--border)" stroke-width="2"/>';
+  for(let y=0;y<=4;y++) s+='<text x="'+X(y)+'" y="50" text-anchor="middle" font-size="9" fill="var(--muted-foreground)">'+y+'</text>';
+  for(const j of [1,2,3]){ const on=(mask>>(j-1))&1; s+= on?'<circle cx="'+X(j)+'" cy="28" r="7" fill="var(--foreground)"/>':'<circle cx="'+X(j)+'" cy="28" r="6" fill="none" stroke="var(--muted-foreground)" stroke-dasharray="2 2"/>'; }
+  if(mean>0&&mean<4) s+='<path d="M'+X(mean)+' 14 l-5 -9 h10 z" fill="var(--chart-2)"/><line x1="'+X(mean)+'" y1="14" x2="'+X(mean)+'" y2="40" stroke="var(--chart-2)" stroke-width="1.5"/>';
+  return s+'</svg>';
+}
+function showDetail(){
+  const d=document.getElementById('detail');
+  if(!hov){ d.innerHTML='<span class="sm">Hover over any square to see what its coordinates mean: which of the sites 1, 2, 3 are forced roots (the mask), and where the roots sit on average (A₁).</span>'; return; }
+  const pn=model[hov.idx], A1=pn.lo+hov.col, m=hov.m, closed=pn.closed[m][hov.col];
+  const t=pn.t, L=pn.L, p1=(2*t*L-A1)/L, sj=sitesOf(m).reduce((s,j)=>s+j,0);
+  const state = closed ? '<b>closed</b>: the checker accepted a claim that no Pisot polynomial is here' : '<b>never fades</b> at the root level: not excluded';
+  d.innerHTML='<div class="row"><div>'+detailLine(pn,m,A1)+'<div class="sm">▲ average root &nbsp; ● forced root (mask) &nbsp; ◌ site not a root</div></div>'+
+   '<div><div class="mono">t = '+t+' · case '+pn.cs+' · L = '+L+'</div>'+
+   '<div class="mono">mask '+m+' = '+fmtSet(m)+' &nbsp;·&nbsp; A₁ = '+A1+'</div>'+
+   '<div class="mono">Σ y = (2tL − A₁)/L = '+(Math.round(p1*1000)/1000)+' &nbsp;(average root '+(Math.round(p1/t*1000)/1000)+')</div>'+
+   '<div class="mono">forced roots use '+sj+'; the other '+(t-sitesOf(m).length)+' roots must add to '+(Math.round((p1-sj)*1000)/1000)+'</div>'+
+   '<div style="margin-top:4px">'+state+'</div></div></div>';
+}
+function fillTable(){
+  const rows=model.map(pn=>{
+    const out=[]; for(let m=0;m<8;m++){ const vals=[]; pn.closed[m].forEach((c,i)=>{ if(!c) vals.push(pn.lo+i); });
+      if(vals.length){ const r=[]; let i=0; while(i<vals.length){ let j=i; while(j+1<vals.length&&vals[j+1]===vals[j]+1) j++; r.push(i===j?vals[i]:vals[i]+'–'+vals[j]); i=j+1; } out.push('mask '+m+': A₁ = '+r.join(', ')); } }
+    return '<tr><td>'+pn.L+'</td><td>'+pn.lo+' … '+pn.hi+'</td><td>'+(out.join('; ')||'none')+'</td></tr>';
+  }).join('');
+  document.getElementById('tbl').innerHTML='<table><tr><th>L</th><th>Window A₁</th><th>Never fade (root level)</th></tr>'+rows+'</table>';
+}
+function frame(ts){
+  if(!playing) return; const dt=ts-lastTs; lastTs=ts;
+  p=Math.min(1,p+dt/(11000/+document.getElementById('spd').value));
+  if(p>=1) playing=false; draw(); if(playing) requestAnimationFrame(frame);
+}
+document.getElementById('play').onclick=()=>{
+  if(playing){playing=false;draw();return;}
+  if(p>=1) p=0; playing=true; lastTs=performance.now(); requestAnimationFrame(frame); draw();
+};
+document.getElementById('reset').onclick=()=>{playing=false;p=0;draw();};
+selT.onchange=()=>{playing=false;p=0;hov=null;build();};
+selC.onchange=()=>{playing=false;p=0;hov=null;build();};
+selT.value='14'; selC.value='A0'; build();
+</script></body></html>
