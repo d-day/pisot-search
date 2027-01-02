@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T06:30:29Z",
+ "generated_at": "2027-01-02T06:36:34Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,46 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2027-01-02T03:55:28Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53244876649,
-   "jobs": 21,
-   "longest_job": 103.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1033,
-   "slowest_checkout": 5.0,
-   "start_spread": 157.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     92.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     75.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 83.4,
-    "changes": 2.5,
-    "checks": 6.8,
-    "cluster": 27.4,
-    "enum": 1.5,
-    "fleet": 12.6,
-    "gap": 2.0,
-    "rust": 20.9,
-    "turnstile": 4.0,
-    "wait": 2.0
-   },
-   "wall": 163.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "t3/elbowroom-weighin-step2",
    "conclusion": "failure",
@@ -1314,6 +1274,41 @@
    },
    "wall": 127.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-02T06:33:09Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53260710077,
+   "jobs": 21,
+   "longest_job": 83.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 1047,
+   "slowest_checkout": 7.0,
+   "start_spread": 174.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     70.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 74.2,
+    "changes": 7.0,
+    "checks": 15.0,
+    "cluster": 33.2,
+    "enum": 3.0,
+    "fleet": 16.2,
+    "gap": 3.0,
+    "rust": 22.2,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 180.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
