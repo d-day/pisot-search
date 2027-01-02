@@ -7,8 +7,8 @@ and show a billed gap only from the cost ledger's published summary
 
 Run: python3 analysis/test_dashboard_cost.py
 """
+import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -161,14 +161,11 @@ def test_cost_summary_js():
     if not shutil.which('node'):
         print('[skip] node missing; costSummary JS not run')
         return
-    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'billing.js'), encoding='utf-8').read()
-    m = re.search(r'function feedHourlyUsd\(d\) \{.*?\n\}\nfunction costSummary'
-                  r'\(named, ledger, liveCount, activeNodes\) \{.*?\n\}\n',
-                  shipped, re.S)
-    assert m, 'cost functions not found in the shipped dashboard scripts'
-    b = re.search(r'const MONTHS = .*?\n\}\nfunction billedSummary\(summary\) \{.*?\n\}\n', shipped, re.S)
-    assert b, 'billedSummary not found in the shipped dashboard scripts'
-    js = JS_TEST.replace('__FUNCS__', m.group(0) + b.group(0))
+    billing = os.path.join(REPO, 'docs', 'dashboard', 'billing.js')
+    assert os.path.exists(billing), 'billing.js not found'
+    funcs = ('const { feedHourlyUsd, costSummary, shortDay, billedSummary } = require(%s);'
+             % json.dumps(billing))
+    js = JS_TEST.replace('__FUNCS__', funcs)
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
         f.write(js)
         path = f.name
