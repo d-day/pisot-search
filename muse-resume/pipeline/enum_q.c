@@ -84,12 +84,19 @@
 
 /*
  * Failure conventions (NEVER reject on !(x >= 0) — NaN fails >= and must mean keep/undecided):
- * - double helpers (up_k, dn_k, out_up, out_dn, sqrt_lo, sqrt_hi, bank_u_hi, dot_err_hi,
- *   neg_log1m_lo): return NAN on invalid domain/arguments; verify isfinite() before comparing.
+ * - double helpers (up_k, dn_k, out_up, out_dn, add/sub/mul/div_{hi,lo}, sqrt_lo, sqrt_hi,
+ *   bank_u_hi, dot_err_hi, neg_log1m_lo, neg_log1m_full_lo): return NAN on invalid
+ *   domain/arguments; verify isfinite() before comparing.
+ * - fmin_checked / fmax_checked: sticky-failure min/max, setting *ok = 0 and returning NAN
+ *   if either operand is non-finite.
  * - pen_div_lo: returns NAN on bad domain (negative nl_lo, nonpositive/nonfinite den_hi),
  *   and 0.0 (safe lower bound) when underflow/guard prevents a nonzero lower bound.
- * - log_init, log_bounds, exp_lo, a8_g1, a8_horner: return 1 on success, 0 on failure/overflow.
- * - lat_rem_hi: returns a6_cert_outcome_t (A6_CERT_UND on any guard failure).
+ * - a6_iv_* cold-path x87 outward intervals: return a6_iv_bad() (NAN endpoints) on invalid
+ *   domain/overflow; verify a6_iv_ok() before consuming.
+ * - log_init, init_consts, log_bounds, exp_lo, newton_hi, a8_g1, a8_horner,
+ *   a8_exact_child, a8_iv_child: return 1 on success, 0 on failure/overflow.
+ * - lat_rem_hi, a8_psd_bounds, a8_c_window: return a6_cert_outcome_t (A6_CERT_UND on any
+ *   guard/NaN failure).
  *
  * Scoped pragma note: #pragma GCC optimize("fp-contract=off") prevents FMA fusion by blocking
  * inlining under GCC 15.2.0. Never mark these helpers always_inline.
@@ -251,7 +258,15 @@ static inline double a6_cert_sqrt_hi(double x) {
   return isfinite(hi) ? hi : NAN;
 }
 
-/* Sticky-failure max: rejects NaN in either operand (fmax(1, NaN) == 1 trap). */
+/* Sticky-failure min/max: rejects NaN in either operand (fmin/fmax(1, NaN) == 1 trap). */
+static inline double a6_cert_fmin_checked(double a, double b, int *ok) {
+  if (!isfinite(a) || !isfinite(b)) {
+    *ok = 0;
+    return NAN;
+  }
+  return a <= b ? a : b;
+}
+
 static inline double a6_cert_fmax_checked(double a, double b, int *ok) {
   if (!isfinite(a) || !isfinite(b)) {
     *ok = 0;
@@ -260,11 +275,53 @@ static inline double a6_cert_fmax_checked(double a, double b, int *ok) {
   return a >= b ? a : b;
 }
 
+/* Directed binary64 basic arithmetic (return NAN on invalid domain / b == 0 / overflow). */
+static inline double a6_cert_add_hi(double a, double b) {
+  if (!isfinite(a) || !isfinite(b)) return NAN;
+  return a6_cert_out_up(a + b);
+}
+
+static inline double a6_cert_add_lo(double a, double b) {
+  if (!isfinite(a) || !isfinite(b)) return NAN;
+  return a6_cert_out_dn(a + b);
+}
+
+static inline double a6_cert_sub_hi(double a, double b) {
+  if (!isfinite(a) || !isfinite(b)) return NAN;
+  return a6_cert_out_up(a - b);
+}
+
+static inline double a6_cert_sub_lo(double a, double b) {
+  if (!isfinite(a) || !isfinite(b)) return NAN;
+  return a6_cert_out_dn(a - b);
+}
+
+static inline double a6_cert_mul_hi(double a, double b) {
+  if (!isfinite(a) || !isfinite(b)) return NAN;
+  return a6_cert_out_up(a * b);
+}
+
+static inline double a6_cert_mul_lo(double a, double b) {
+  if (!isfinite(a) || !isfinite(b)) return NAN;
+  return a6_cert_out_dn(a * b);
+}
+
+static inline double a6_cert_div_hi(double a, double b) {
+  if (!isfinite(a) || !isfinite(b) || b == 0.0) return NAN;
+  return a6_cert_out_up(a / b);
+}
+
+static inline double a6_cert_div_lo(double a, double b) {
+  if (!isfinite(a) || !isfinite(b) || b == 0.0) return NAN;
+  return a6_cert_out_dn(a / b);
+}
+
 /*
  * Lemma F1a (standalone nonnegative sum & bank upper bound).
  * Given C_hi >= C, T_hat = fl(sum_{j=1..n} w_j * x_j) with nonnegative exact factors
  * and 1 <= n <= 64, returns an upper bound on C - T valid even for tiny C (ASTRA V100:
- * C = 2^-955, T = 0). Uses S = |C_hi| + T_hat and even k >= n + 6.
+ * C = 2^-955, T = 0; corrected charge 2.02u S + u e + 2 eta).
+ * Uses S = |C_hi| + T_hat and even k >= n + 6.
  */
 static inline double a6_cert_bank_u_hi(double C_hi, double T_hat, int n) {
   if (!isfinite(C_hi) || !isfinite(T_hat) || T_hat < 0.0 || n < 1 || n > 64)
@@ -316,10 +373,324 @@ static inline double a6_cert_dot_err_hi(
 }
 
 /*
+ * Cold-path 80-bit x87 outward intervals (nextafterl; zero hand-rolled bit-packing).
+ */
+typedef struct {
+  long double lo, hi;
+} a6_iv_t;
+
+static inline long double a6_ld_dn(long double x) {
+  if (!isfinite(x)) return NAN;
+  long double r = nextafterl(x, -HUGE_VALL);
+  return isfinite(r) ? r : NAN;
+}
+
+static inline long double a6_ld_up(long double x) {
+  if (!isfinite(x)) return NAN;
+  long double r = nextafterl(x, HUGE_VALL);
+  return isfinite(r) ? r : NAN;
+}
+
+static inline a6_iv_t a6_iv_bad(void) {
+  a6_iv_t r = {NAN, NAN};
+  return r;
+}
+
+static inline int a6_iv_ok(a6_iv_t a) {
+  return isfinite(a.lo) && isfinite(a.hi) && a.lo <= a.hi;
+}
+
+static inline a6_iv_t a6_iv_mk(long double lo, long double hi) {
+  if (!isfinite(lo) || !isfinite(hi) || lo > hi) return a6_iv_bad();
+  a6_iv_t r = {lo, hi};
+  return r;
+}
+
+static inline a6_iv_t a6_iv_pt(long double x) {
+  if (!isfinite(x)) return a6_iv_bad();
+  a6_iv_t r = {x, x};
+  return r;
+}
+
+static inline a6_iv_t a6_iv_neg(a6_iv_t a) {
+  if (!a6_iv_ok(a)) return a6_iv_bad();
+  a6_iv_t r = {-a.hi, -a.lo};
+  return r;
+}
+
+static inline a6_iv_t a6_iv_add(a6_iv_t a, a6_iv_t b) {
+  if (!a6_iv_ok(a) || !a6_iv_ok(b)) return a6_iv_bad();
+  return a6_iv_mk(a6_ld_dn(a.lo + b.lo), a6_ld_up(a.hi + b.hi));
+}
+
+static inline a6_iv_t a6_iv_sub(a6_iv_t a, a6_iv_t b) {
+  if (!a6_iv_ok(a) || !a6_iv_ok(b)) return a6_iv_bad();
+  return a6_iv_mk(a6_ld_dn(a.lo - b.hi), a6_ld_up(a.hi - b.lo));
+}
+
+static inline a6_iv_t a6_iv_mul(a6_iv_t a, a6_iv_t b) {
+  if (!a6_iv_ok(a) || !a6_iv_ok(b)) return a6_iv_bad();
+  long double p0 = a.lo * b.lo;
+  long double p1 = a.lo * b.hi;
+  long double p2 = a.hi * b.lo;
+  long double p3 = a.hi * b.hi;
+  if (!isfinite(p0) || !isfinite(p1) || !isfinite(p2) || !isfinite(p3))
+    return a6_iv_bad();
+  long double mn = p0;
+  if (p1 < mn) mn = p1;
+  if (p2 < mn) mn = p2;
+  if (p3 < mn) mn = p3;
+  long double mx = p0;
+  if (p1 > mx) mx = p1;
+  if (p2 > mx) mx = p2;
+  if (p3 > mx) mx = p3;
+  return a6_iv_mk(a6_ld_dn(mn), a6_ld_up(mx));
+}
+
+static inline a6_iv_t a6_iv_sqr(a6_iv_t a) {
+  if (!a6_iv_ok(a)) return a6_iv_bad();
+  long double p0 = a.lo * a.lo;
+  long double p1 = a.hi * a.hi;
+  if (!isfinite(p0) || !isfinite(p1)) return a6_iv_bad();
+  long double mn = (a.lo <= 0.0L && a.hi >= 0.0L) ? 0.0L : (p0 <= p1 ? p0 : p1);
+  long double mx = p0 >= p1 ? p0 : p1;
+  return a6_iv_mk(mn == 0.0L ? 0.0L : a6_ld_dn(mn), a6_ld_up(mx));
+}
+
+static inline a6_iv_t a6_iv_div_pos(a6_iv_t a, a6_iv_t b) {
+  if (!a6_iv_ok(a) || !a6_iv_ok(b) || b.lo <= 0.0L) return a6_iv_bad();
+  long double q0 = a.lo / b.lo;
+  long double q1 = a.lo / b.hi;
+  long double q2 = a.hi / b.lo;
+  long double q3 = a.hi / b.hi;
+  if (!isfinite(q0) || !isfinite(q1) || !isfinite(q2) || !isfinite(q3))
+    return a6_iv_bad();
+  long double mn = q0;
+  if (q1 < mn) mn = q1;
+  if (q2 < mn) mn = q2;
+  if (q3 < mn) mn = q3;
+  long double mx = q0;
+  if (q1 > mx) mx = q1;
+  if (q2 > mx) mx = q2;
+  if (q3 > mx) mx = q3;
+  return a6_iv_mk(a6_ld_dn(mn), a6_ld_up(mx));
+}
+
+static inline a6_iv_t a6_iv_sqrt(a6_iv_t a) {
+  if (!a6_iv_ok(a) || a.lo < 0.0L) return a6_iv_bad();
+  long double lo = (a.lo == 0.0L) ? 0.0L : a6_ld_dn(sqrtl(a.lo));
+  long double hi = (a.hi == 0.0L) ? 0.0L : a6_ld_up(sqrtl(a.hi));
+  if (isfinite(lo) && lo < 0.0L) lo = 0.0L;
+  return a6_iv_mk(lo, hi);
+}
+
+/* Exact 4 x 32-bit unsigned decomposition of signed __int128 (INT128_MIN-safe). */
+static inline a6_iv_t a6_iv_i128(__int128 v) {
+  int neg = 0;
+  unsigned __int128 u;
+  if (v < 0) {
+    neg = 1;
+    u = (unsigned __int128)(-(v + 1)) + (unsigned __int128)1;
+  } else {
+    u = (unsigned __int128)v;
+  }
+  uint32_t w0 = (uint32_t)(u & 0xFFFFFFFFu);
+  uint32_t w1 = (uint32_t)((u >> 32) & 0xFFFFFFFFu);
+  uint32_t w2 = (uint32_t)((u >> 64) & 0xFFFFFFFFu);
+  uint32_t w3 = (uint32_t)((u >> 96) & 0xFFFFFFFFu);
+  const a6_iv_t s32 = a6_iv_pt(4294967296.0L); /* 2^32, exact */
+  a6_iv_t acc = a6_iv_pt((long double)w3);
+  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w2));
+  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w1));
+  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w0));
+  return neg ? a6_iv_neg(acc) : acc;
+}
+
+static inline double a6_iv_to_d_lo(a6_iv_t a) {
+  if (!a6_iv_ok(a)) return NAN;
+  double d = (double)a.lo;
+  if (!isfinite(d)) return NAN;
+  return a6_cert_out_dn(d);
+}
+
+static inline double a6_iv_to_d_hi(a6_iv_t a) {
+  if (!a6_iv_ok(a)) return NAN;
+  double d = (double)a.hi;
+  if (!isfinite(d)) return NAN;
+  return a6_cert_out_up(d);
+}
+
+/* Outward atanh(z) for z^2 <= 0.12: 24 terms (summed small-to-large) + geometric tail. */
+static inline a6_iv_t a6_iv_atanh_small(a6_iv_t z) {
+  if (!a6_iv_ok(z)) return a6_iv_bad();
+  a6_iv_t z2 = a6_iv_sqr(z);
+  if (!a6_iv_ok(z2) || z2.hi > 0.12L) return a6_iv_bad();
+  a6_iv_t terms[24];
+  a6_iv_t term = z;
+  terms[0] = z;
+  for (int k = 1; k < 24; k++) {
+    term = a6_iv_mul(term, z2);
+    terms[k] = a6_iv_div_pos(term, a6_iv_pt((long double)(2 * k + 1)));
+    if (!a6_iv_ok(terms[k])) return a6_iv_bad();
+  }
+  a6_iv_t sum = terms[23];
+  for (int k = 22; k >= 0; k--) {
+    sum = a6_iv_add(sum, terms[k]);
+    if (!a6_iv_ok(sum)) return a6_iv_bad();
+  }
+  /* Remainder bound: |sum_{k>=24} z^{2k+1}/(2k+1)| <= |z|^{49} / (49 * (1 - z^2)). */
+  long double az_lo = fabsl(z.lo), az_hi = fabsl(z.hi);
+  a6_iv_t p_rem = a6_iv_pt(az_lo >= az_hi ? az_lo : az_hi);
+  a6_iv_t p_rem2 = a6_iv_sqr(p_rem);
+  a6_iv_t p49 = p_rem;
+  for (int k = 0; k < 24; k++) p49 = a6_iv_mul(p49, p_rem2);
+  a6_iv_t den = a6_iv_mul(a6_iv_pt(49.0L), a6_iv_sub(a6_iv_pt(1.0L), z2));
+  a6_iv_t rem = a6_iv_div_pos(p49, den);
+  if (!a6_iv_ok(rem)) return a6_iv_bad();
+  return a6_iv_add(sum, a6_iv_mk(-rem.hi, rem.hi));
+}
+
+static inline a6_iv_t a6_iv_log_pt(a6_iv_t ln2, long double p) {
+  if (!a6_iv_ok(ln2) || !isfinite(p) || p <= 0.0L) return a6_iv_bad();
+  int e = 0;
+  long double m = frexpl(p, &e);
+  m *= 2.0L;
+  e -= 1;
+  if (m > 1.4142135623730950488L) {
+    m *= 0.5L;
+    e += 1;
+  }
+  a6_iv_t num = a6_iv_sub(a6_iv_pt(m), a6_iv_pt(1.0L));
+  a6_iv_t den = a6_iv_add(a6_iv_pt(m), a6_iv_pt(1.0L));
+  a6_iv_t z = a6_iv_div_pos(num, den);
+  a6_iv_t log_m = a6_iv_mul(a6_iv_pt(2.0L), a6_iv_atanh_small(z));
+  return a6_iv_add(a6_iv_mul(a6_iv_pt((long double)e), ln2), log_m);
+}
+
+static inline a6_iv_t a6_iv_log(a6_iv_t ln2, a6_iv_t x) {
+  if (!a6_iv_ok(ln2) || !a6_iv_ok(x) || x.lo <= 0.0L) return a6_iv_bad();
+  a6_iv_t lo = a6_iv_log_pt(ln2, x.lo);
+  a6_iv_t hi = a6_iv_log_pt(ln2, x.hi);
+  if (!a6_iv_ok(lo) || !a6_iv_ok(hi)) return a6_iv_bad();
+  return a6_iv_mk(lo.lo, hi.hi);
+}
+
+/* Alternating series atan(1/q) for integer q >= 1: 30 terms + positive k=30 remainder. */
+static inline a6_iv_t a6_iv_atan_inv(int q) {
+  if (q < 1) return a6_iv_bad();
+  a6_iv_t inv_q = a6_iv_div_pos(a6_iv_pt(1.0L), a6_iv_pt((long double)q));
+  a6_iv_t inv_q2 = a6_iv_sqr(inv_q);
+  a6_iv_t term = inv_q;
+  a6_iv_t sum = a6_iv_pt(0.0L);
+  for (int k = 0; k < 30; k++) {
+    a6_iv_t tk = a6_iv_div_pos(term, a6_iv_pt((long double)(2 * k + 1)));
+    sum = (k & 1) ? a6_iv_sub(sum, tk) : a6_iv_add(sum, tk);
+    term = a6_iv_mul(term, inv_q2);
+    if (!a6_iv_ok(sum) || !a6_iv_ok(term)) return a6_iv_bad();
+  }
+  a6_iv_t rem = a6_iv_div_pos(term, a6_iv_pt(61.0L));
+  if (!a6_iv_ok(rem)) return a6_iv_bad();
+  return a6_iv_add(sum, a6_iv_mk(0.0L, rem.hi));
+}
+
+static inline a6_iv_t a6_iv_cos_small_pt(long double t) {
+  a6_iv_t t2 = a6_iv_sqr(a6_iv_pt(t));
+  a6_iv_t term = a6_iv_pt(1.0L);
+  a6_iv_t sum = a6_iv_pt(1.0L);
+  for (int k = 1; k < 14; k++) {
+    long double den = (long double)(2 * k - 1) * (long double)(2 * k);
+    term = a6_iv_div_pos(a6_iv_mul(term, t2), a6_iv_pt(den));
+    sum = (k & 1) ? a6_iv_sub(sum, term) : a6_iv_add(sum, term);
+    if (!a6_iv_ok(sum)) return a6_iv_bad();
+  }
+  /* Next term is k=14 (+t^28 / 28!). */
+  a6_iv_t rem = a6_iv_div_pos(a6_iv_mul(term, t2), a6_iv_pt(27.0L * 28.0L));
+  if (!a6_iv_ok(rem)) return a6_iv_bad();
+  return a6_iv_add(sum, a6_iv_mk(0.0L, rem.hi));
+}
+
+static inline a6_iv_t a6_iv_sin_small_pt(long double t) {
+  a6_iv_t tv = a6_iv_pt(t);
+  a6_iv_t t2 = a6_iv_sqr(tv);
+  a6_iv_t term = tv;
+  a6_iv_t sum = tv;
+  for (int k = 1; k < 14; k++) {
+    long double den = (long double)(2 * k) * (long double)(2 * k + 1);
+    term = a6_iv_div_pos(a6_iv_mul(term, t2), a6_iv_pt(den));
+    sum = (k & 1) ? a6_iv_sub(sum, term) : a6_iv_add(sum, term);
+    if (!a6_iv_ok(sum)) return a6_iv_bad();
+  }
+  /* Next term is k=14 (+t^29 / 29!). */
+  a6_iv_t rem = a6_iv_div_pos(a6_iv_mul(term, t2), a6_iv_pt(28.0L * 29.0L));
+  if (!a6_iv_ok(rem)) return a6_iv_bad();
+  return a6_iv_add(sum, a6_iv_mk(0.0L, rem.hi));
+}
+
+/* Outward cos(x) for 0 <= x <= 0.8 (monotonically decreasing). */
+static inline a6_iv_t a6_iv_cos_small(a6_iv_t x) {
+  if (!a6_iv_ok(x) || x.lo < 0.0L || x.hi > 0.8L) return a6_iv_bad();
+  a6_iv_t lo = a6_iv_cos_small_pt(x.hi);
+  a6_iv_t hi = a6_iv_cos_small_pt(x.lo);
+  if (!a6_iv_ok(lo) || !a6_iv_ok(hi)) return a6_iv_bad();
+  return a6_iv_mk(lo.lo, hi.hi);
+}
+
+/* Outward sin(x) for 0 <= x <= 0.8 (monotonically increasing). */
+static inline a6_iv_t a6_iv_sin_small(a6_iv_t x) {
+  if (!a6_iv_ok(x) || x.lo < 0.0L || x.hi > 0.8L) return a6_iv_bad();
+  a6_iv_t lo = a6_iv_sin_small_pt(x.lo);
+  a6_iv_t hi = a6_iv_sin_small_pt(x.hi);
+  if (!a6_iv_ok(lo) || !a6_iv_ok(hi)) return a6_iv_bad();
+  return a6_iv_mk(lo.lo, hi.hi);
+}
+
+/* Outward cos(pi * p / q) for integer p and q > 0. */
+static inline a6_iv_t a6_iv_cospi(a6_iv_t pi, long long p, long long q) {
+  if (!a6_iv_ok(pi) || q <= 0) return a6_iv_bad();
+  __int128 two_q = (__int128)2 * (__int128)q;
+  __int128 r = (__int128)p % two_q;
+  if (r < 0) r += two_q;
+  if (r > (__int128)q) r = two_q - r;
+  int neg = 0;
+  if (2 * r > (__int128)q) {
+    r = (__int128)q - r;
+    neg = 1;
+  }
+  if (r == 0) return neg ? a6_iv_pt(-1.0L) : a6_iv_pt(1.0L);
+  if (2 * r == (__int128)q) return a6_iv_pt(0.0L);
+  a6_iv_t val;
+  if (4 * r <= (__int128)q) {
+    a6_iv_t th = a6_iv_div_pos(a6_iv_mul(pi, a6_iv_i128(r)), a6_iv_i128((__int128)q));
+    val = a6_iv_cos_small(th);
+  } else {
+    a6_iv_t ph = a6_iv_div_pos(a6_iv_mul(pi, a6_iv_i128((__int128)q - 2 * r)),
+                               a6_iv_i128(two_q));
+    val = a6_iv_sin_small(ph);
+  }
+  if (!a6_iv_ok(val)) return a6_iv_bad();
+  return neg ? a6_iv_neg(val) : val;
+}
+
+/* Computes x87 outward enclosures of ln(2) and pi; verifies widths < 1e-17L / 1e-16L. */
+static inline int a6_cert_init_consts(a6_iv_t *ln2_out, a6_iv_t *pi_out) {
+  if (!ln2_out || !pi_out) return 0;
+  a6_iv_t third = a6_iv_div_pos(a6_iv_pt(1.0L), a6_iv_pt(3.0L));
+  a6_iv_t ln2 = a6_iv_mul(a6_iv_pt(2.0L), a6_iv_atanh_small(third));
+  a6_iv_t a5 = a6_iv_atan_inv(5);
+  a6_iv_t a239 = a6_iv_atan_inv(239);
+  a6_iv_t pi = a6_iv_sub(a6_iv_mul(a6_iv_pt(16.0L), a5),
+                         a6_iv_mul(a6_iv_pt(4.0L), a239));
+  if (!a6_iv_ok(ln2) || !(ln2.hi - ln2.lo < 1e-17L)) return 0;
+  if (!a6_iv_ok(pi) || !(pi.hi - pi.lo < 1e-16L)) return 0;
+  *ln2_out = ln2;
+  *pi_out = pi;
+  return 1;
+}
+
+/*
  * Lemma F2: 128-anchor table for binary64 log_lo / log_up.
- * Correctness of ln2_d and loga_d[j] = ln(1 + j/128) (within 0.489u) rests on offline
- * high-precision evaluation; the runtime checks in a6_cert_log_init() are sanity checks
- * against gross constant or environment errors, not independent formal enclosures.
+ * a6_cert_log_init() checks ln2_d, LN2_HI + LN2_LO, and all 128 anchors against true
+ * runtime x87 a6_iv_t outward enclosures (closing Fable finding 3).
  */
 typedef struct {
   int ok;
@@ -327,43 +698,36 @@ typedef struct {
   double loga_d[128];
 } a6_cert_logtab_t;
 
-static inline long double a6_cert_atanh_ld(long double z) {
-  long double z2 = z * z, term = z, sum = z;
-  for (int k = 1; k < 24; k++) {
-    term *= z2;
-    sum += term / (long double)(2 * k + 1);
-  }
-  return sum;
-}
-
 static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
   if (!tab) return 0;
   memset(tab, 0, sizeof(*tab));
   if (!a6_cert_fe64_ok()) return 0;
 
-  /* 23-term x87 atanh(1/3) approximation (worst-case rounding ~2^-60.5; series tail < 2^-79).
-   * Runtime comparisons below are sanity checks, NOT formal enclosures of ln(2) or anchors:
-   * exact split residual is ~+2^-86.3 and exact anchor error is <= 0.489u (offline proof). */
-  long double ln2_ld = 2.0L * a6_cert_atanh_ld(1.0L / 3.0L);
-  long double ln2_lo = ln2_ld - 0x1p-60L;
-  long double ln2_hi = ln2_ld + 0x1p-60L;
+  a6_iv_t ln2_iv, pi_iv;
+  if (!a6_cert_init_consts(&ln2_iv, &pi_iv)) return 0;
 
-  long double split_ld = (long double)A6_CERT_LN2_HI + (long double)A6_CERT_LN2_LO;
-  if (!(fabsl(split_ld - ln2_ld) < 0x1p-60L)) return 0;
+  a6_iv_t split_iv = a6_iv_add(a6_iv_pt((long double)A6_CERT_LN2_HI),
+                               a6_iv_pt((long double)A6_CERT_LN2_LO));
+  if (!a6_iv_ok(split_iv)) return 0;
+  if (!(split_iv.hi - ln2_iv.lo < 0x1p-60L && ln2_iv.hi - split_iv.lo < 0x1p-60L))
+    return 0;
 
-  double ln2_d = (double)ln2_ld;
-  if (!(fabsl((long double)ln2_d - ln2_lo) <= 2.0L * (long double)A6_CERT_U53
-        && fabsl(ln2_hi - (long double)ln2_d) <= 2.0L * (long double)A6_CERT_U53))
+  double ln2_d = (double)(0.5L * (ln2_iv.lo + ln2_iv.hi));
+  if (!isfinite(ln2_d)) return 0;
+  if (!(ln2_iv.hi - (long double)ln2_d <= 2.0L * (long double)A6_CERT_U53
+        && (long double)ln2_d - ln2_iv.lo <= 2.0L * (long double)A6_CERT_U53))
     return 0;
   tab->ln2_d = ln2_d;
 
   for (int j = 0; j < 128; j++) {
     long double a = 1.0L + (long double)j / 128.0L;
-    long double z = (a - 1.0L) / (a + 1.0L);
-    long double lj = 2.0L * a6_cert_atanh_ld(z);
-    double ld = (double)lj;
+    a6_iv_t lj_iv = a6_iv_log_pt(ln2_iv, a);
+    if (!a6_iv_ok(lj_iv)) return 0;
+    double ld = (double)(0.5L * (lj_iv.lo + lj_iv.hi));
     if (!isfinite(ld)) return 0;
-    if (fabsl((long double)ld - lj) > 2.0L * (long double)A6_CERT_U53) return 0;
+    if (lj_iv.hi - (long double)ld > 2.0L * (long double)A6_CERT_U53
+        || (long double)ld - lj_iv.lo > 2.0L * (long double)A6_CERT_U53)
+      return 0;
     tab->loga_d[j] = ld;
   }
   tab->ok = 1;
@@ -457,6 +821,22 @@ static inline double a6_cert_neg_log1m_lo(double z_lo) {
 }
 
 /*
+ * F2.3: convex -ln(1 - z_lo) for 0 <= z_lo < 1.
+ * z_lo <= 0.25 -> a6_cert_neg_log1m_lo(z_lo) (V183 gap < 0.000248 at 0.25).
+ * 0.25 < z_lo < 1 -> y_hi = sub_hi(1, z_lo), log_bounds(tab, y_hi, &lo, &hi),
+ * return (hi < 0) ? -hi : 0. Returns NAN on invalid domain, !tab->ok, or failure.
+ */
+static inline double a6_cert_neg_log1m_full_lo(const a6_cert_logtab_t *tab, double z_lo) {
+  if (!tab || !tab->ok || !isfinite(z_lo) || z_lo < 0.0 || z_lo >= 1.0) return NAN;
+  if (z_lo <= 0.25) return a6_cert_neg_log1m_lo(z_lo);
+  double y_hi = a6_cert_sub_hi(1.0, z_lo);
+  if (!isfinite(y_hi) || y_hi <= 0.0) return NAN;
+  double lo = 0.0, hi = 0.0;
+  if (!a6_cert_log_bounds(tab, y_hi, &lo, &hi)) return NAN;
+  return (hi < 0.0) ? -hi : 0.0;
+}
+
+/*
  * E6 (repaired): subnormal-safe lower bound on nl_lo^2 / den_hi.
  * Divides by sqrt_hi(den_hi) BEFORE squaring, fixing the 1.280x overestimate
  * at nl_lo = 1.25 * 2^-537, den_hi = 2^-800 (ASTRA counterexample #3).
@@ -538,6 +918,279 @@ static inline int a6_cert_a8_horner(
   return 1;
 }
 
+/*
+ * Shared cross-workstream state types (pure typedefs; no globals).
+ */
+typedef struct {
+  int valid;
+  uint64_t gen;
+  __int128 f0num;
+  a6_iv_t F0_iv;
+  double F0_lo_d, F0_hi_d;
+  double req0_lo_ia_dl[2][2];   /* indexed [ia][dl], downward binary64 */
+  __int128 q0_floor, q4_floor, qfA;
+  int q_lb_ok[2][2];            /* valid flags for [0][0]=q0, [0][1]=q4, [1][0]=A1, [1][1]=B0 */
+  double q0_lb_lo, q4_lb_lo, q_lb_A1_lo, q_lb_B0_lo;
+} a6_cert_slice_t;
+
+typedef struct {
+  uint64_t cand_gen;
+  int have_logD, have_logD_A1, have_logD_B0;
+  double logD_hi, logD_hi_A1, logD_hi_B0;
+  int hq0, hq4;
+  double Q0_hi, Q4_hi;
+} a6_cert_cand_t;
+
+/*
+ * Outward upper bound on L*e_t = (en / C(t,n)) * (en*C(t,n-1) / (en1*C(t,n)))^(t-n).
+ * Directed binary64 fast path for inputs < 2^52; x87 a6_iv_t fallback otherwise.
+ * Returns 1 with finite positive *q_hi_out <= A6_CERT_MAX_ARG, 0 on failure.
+ */
+static inline int a6_cert_newton_hi(
+    int n, int t, __int128 en, __int128 en1, const __int128 *ibinom_t, double *q_hi_out) {
+  if (!ibinom_t || !q_hi_out || n < 1 || t <= n || t > 32) return 0;
+  if (en <= 0 || en1 <= 0) return 0;
+  __int128 c_n = ibinom_t[n];
+  __int128 c_n1 = ibinom_t[n - 1];
+  if (c_n <= 0 || c_n1 <= 0) return 0;
+  const __int128 exact_lim = ((__int128)1 << 52);
+  int exp = t - n;
+
+  if (en < exact_lim && en1 < exact_lim && c_n < exact_lim && c_n1 < exact_lim) {
+    double d_en = (double)en;
+    double d_en1 = (double)en1;
+    double d_cn = (double)c_n;
+    double d_cn1 = (double)c_n1;
+    double q0 = a6_cert_div_hi(d_en, d_cn);
+    double num = a6_cert_mul_hi(d_en, d_cn1);
+    double den = a6_cert_mul_lo(d_en1, d_cn);
+    if (isfinite(q0) && isfinite(num) && isfinite(den) && den > 0.0) {
+      double rho_hi = a6_cert_div_hi(num, den);
+      if (isfinite(rho_hi) && rho_hi > 0.0) {
+        double acc = q0;
+        int ok = 1;
+        for (int i = 0; i < exp; i++) {
+          acc = a6_cert_mul_hi(acc, rho_hi);
+          if (!isfinite(acc) || acc <= 0.0 || acc > A6_CERT_MAX_ARG) {
+            ok = 0;
+            break;
+          }
+        }
+        if (ok && isfinite(acc) && acc > 0.0 && acc <= A6_CERT_MAX_ARG) {
+          *q_hi_out = acc;
+          return 1;
+        }
+      }
+    }
+  }
+
+  a6_iv_t en_iv = a6_iv_i128(en);
+  a6_iv_t en1_iv = a6_iv_i128(en1);
+  a6_iv_t cn_iv = a6_iv_i128(c_n);
+  a6_iv_t cn1_iv = a6_iv_i128(c_n1);
+  a6_iv_t q_iv = a6_iv_div_pos(en_iv, cn_iv);
+  a6_iv_t num_iv = a6_iv_mul(en_iv, cn1_iv);
+  a6_iv_t den_iv = a6_iv_mul(en1_iv, cn_iv);
+  if (!a6_iv_ok(den_iv) || den_iv.lo <= 0.0L) return 0;
+  a6_iv_t rho_iv = a6_iv_div_pos(num_iv, den_iv);
+  if (!a6_iv_ok(q_iv) || !a6_iv_ok(rho_iv)) return 0;
+  for (int i = 0; i < exp; i++) {
+    q_iv = a6_iv_mul(q_iv, rho_iv);
+    if (!a6_iv_ok(q_iv)) return 0;
+  }
+  double q_hi = a6_iv_to_d_hi(q_iv);
+  if (!isfinite(q_hi) || q_hi <= 0.0 || q_hi > A6_CERT_MAX_ARG) return 0;
+  *q_hi_out = q_hi;
+  return 1;
+}
+
+/*
+ * Lag-grouped Lemma A8-PSD (k = m-1 in [0, 15], monic w[k] == 1.0, |w[i]| <= 2^40).
+ * Uses even_k(k + 6) for alpha and even_k(nd + 5) (nd <= 30, skipping nd == 0) for beta,
+ * and checks every interval corner with a6_cert_fmin_checked / a6_cert_fmax_checked (V429-431).
+ * Returns A6_CERT_DEAD if q_hi < 0.0 (certified non-PSD), A6_CERT_ALIVE with
+ * [*out_nu_lo, *out_nu_hi] in nu-space, or A6_CERT_UND on any guard/NaN failure.
+ */
+static inline a6_cert_outcome_t a6_cert_a8_psd_bounds(
+    int k, const double *w, const double *nu_lo, const double *nu_hi,
+    double *out_nu_lo, double *out_nu_hi) {
+  if (k < 0 || k > 15 || !w || !nu_lo || !nu_hi || !out_nu_lo || !out_nu_hi)
+    return A6_CERT_UND;
+  if (w[k] != 1.0) return A6_CERT_UND;
+  for (int i = 0; i <= k; i++) {
+    if (!isfinite(w[i]) || fabs(w[i]) > 0x1p40) return A6_CERT_UND;
+    if (!isfinite(nu_lo[i]) || !isfinite(nu_hi[i]) || nu_lo[i] > nu_hi[i])
+      return A6_CERT_UND;
+  }
+
+  int ka = a6_cert_even_k(k + 6);
+  if (ka < 0) return A6_CERT_UND;
+
+  int ok = 1;
+  double q_hi = 0.0;
+  for (int d = 0; d <= k; d++) {
+    double s = 0.0, sa = 0.0;
+    if (d == 0) {
+      for (int i = 0; i <= k; i++) {
+        double prod = w[i] * w[i];
+        s += prod;
+        sa += fabs(prod);
+      }
+    } else {
+      for (int i = 0; i <= k - d; i++) {
+        double prod = 2.0 * (w[i] * w[i + d]);
+        s += prod;
+        sa += fabs(prod);
+      }
+    }
+    double err = a6_cert_up_k((double)ka * A6_CERT_U53 * sa, 8);
+    double a_lo = a6_cert_sub_lo(s, err);
+    double a_hi = a6_cert_add_hi(s, err);
+    if (!isfinite(a_lo) || !isfinite(a_hi)) return A6_CERT_UND;
+
+    double c0 = a6_cert_mul_hi(a_lo, nu_lo[d]);
+    double c1 = a6_cert_mul_hi(a_lo, nu_hi[d]);
+    double c2 = a6_cert_mul_hi(a_hi, nu_lo[d]);
+    double c3 = a6_cert_mul_hi(a_hi, nu_hi[d]);
+    double term_hi = a6_cert_fmax_checked(a6_cert_fmax_checked(c0, c1, &ok),
+                                          a6_cert_fmax_checked(c2, c3, &ok), &ok);
+    if (!ok || !isfinite(term_hi)) return A6_CERT_UND;
+    q_hi = a6_cert_add_hi(q_hi, term_hi);
+    if (!isfinite(q_hi)) return A6_CERT_UND;
+  }
+
+  if (q_hi < 0.0) return A6_CERT_DEAD;
+
+  double p_lo = 0.0, p_hi = 0.0;
+  for (int d = 0; d <= k; d++) {
+    int nd = 0;
+    double s = 0.0, sa = 0.0;
+    for (int a = 0; a <= k; a++) {
+      for (int b = 0; b <= k; b++) {
+        int diff = a + 1 - b;
+        if (diff < 0) diff = -diff;
+        if (diff != d) continue;
+        double prod = w[a] * w[k - b];
+        s += prod;
+        sa += fabs(prod);
+        nd++;
+      }
+    }
+    if (nd == 0) continue;
+    if (nd > 30) return A6_CERT_UND;
+    int kb = a6_cert_even_k(nd + 5);
+    if (kb < 0) return A6_CERT_UND;
+    double err = a6_cert_up_k((double)kb * A6_CERT_U53 * sa, 8);
+    double b_lo = a6_cert_sub_lo(s, err);
+    double b_hi = a6_cert_add_hi(s, err);
+    if (!isfinite(b_lo) || !isfinite(b_hi)) return A6_CERT_UND;
+
+    double lo0 = a6_cert_mul_lo(b_lo, nu_lo[d]);
+    double lo1 = a6_cert_mul_lo(b_lo, nu_hi[d]);
+    double lo2 = a6_cert_mul_lo(b_hi, nu_lo[d]);
+    double lo3 = a6_cert_mul_lo(b_hi, nu_hi[d]);
+    double term_lo = a6_cert_fmin_checked(a6_cert_fmin_checked(lo0, lo1, &ok),
+                                          a6_cert_fmin_checked(lo2, lo3, &ok), &ok);
+
+    double hi0 = a6_cert_mul_hi(b_lo, nu_lo[d]);
+    double hi1 = a6_cert_mul_hi(b_lo, nu_hi[d]);
+    double hi2 = a6_cert_mul_hi(b_hi, nu_lo[d]);
+    double hi3 = a6_cert_mul_hi(b_hi, nu_hi[d]);
+    double term_hi = a6_cert_fmax_checked(a6_cert_fmax_checked(hi0, hi1, &ok),
+                                          a6_cert_fmax_checked(hi2, hi3, &ok), &ok);
+    if (!ok || !isfinite(term_lo) || !isfinite(term_hi)) return A6_CERT_UND;
+    p_lo = a6_cert_add_lo(p_lo, term_lo);
+    p_hi = a6_cert_add_hi(p_hi, term_hi);
+    if (!isfinite(p_lo) || !isfinite(p_hi)) return A6_CERT_UND;
+  }
+
+  double out_lo = a6_cert_sub_lo(-p_hi, q_hi);
+  double out_hi = a6_cert_sub_hi(q_hi, p_lo);
+  if (!isfinite(out_lo) || !isfinite(out_hi) || out_lo > out_hi) return A6_CERT_UND;
+  *out_nu_lo = out_lo;
+  *out_nu_hi = out_hi;
+  return A6_CERT_ALIVE;
+}
+
+/*
+ * Outward integer c-window from x87 B_iv and mu-space [mu_lo, mu_hi] (I = (m==1)?1:0).
+ * Guards a6_iv_ok(c_iv) and |c_iv| < 1e14L before ceill/floorl.
+ * Returns A6_CERT_DEAD if c_lo > c_hi, A6_CERT_ALIVE if non-empty, A6_CERT_UND on guard.
+ */
+static inline a6_cert_outcome_t a6_cert_a8_c_window(
+    a6_iv_t B_iv, int L, int m, double mu_lo, double mu_hi,
+    long long *c_lo_out, long long *c_hi_out) {
+  if (!a6_iv_ok(B_iv) || L <= 0 || m < 1 || !c_lo_out || !c_hi_out)
+    return A6_CERT_UND;
+  if (!isfinite(mu_lo) || !isfinite(mu_hi) || mu_lo > mu_hi)
+    return A6_CERT_UND;
+  a6_iv_t mu_iv = a6_iv_mk((long double)mu_lo, (long double)mu_hi);
+  a6_iv_t shift_iv = a6_iv_add(a6_iv_mul(a6_iv_pt((long double)L), mu_iv),
+                               a6_iv_pt((long double)(m == 1 ? 1 : 0)));
+  a6_iv_t c_iv = a6_iv_sub(B_iv, shift_iv);
+  if (!a6_iv_ok(c_iv) || !(c_iv.lo > -1e14L && c_iv.hi < 1e14L))
+    return A6_CERT_UND;
+  long long c_lo = (long long)ceill(c_iv.lo);
+  long long c_hi = (long long)floorl(c_iv.hi);
+  *c_lo_out = c_lo;
+  *c_hi_out = c_hi;
+  return (c_lo > c_hi) ? A6_CERT_DEAD : A6_CERT_ALIVE;
+}
+
+/*
+ * Exact scaled-integer M1 child update (keeps g_2 and mu_1 distinct at m == 1).
+ * Returns 1 on exact success (populating *G_next_out and outward nu_lo/hi),
+ * 0 on __int128 overflow or guard failure (caller switches to a6_cert_a8_iv_child).
+ */
+static inline int a6_cert_a8_exact_child(
+    __int128 H, long long c, __int128 Lpow_mp1, a6_iv_t ipL_mp2, __int128 Lpow_2,
+    int m, a6_iv_t w_off_iv, __int128 *G_next_out,
+    double *nu_lo_out, double *nu_hi_out) {
+  if (!G_next_out || !nu_lo_out || !nu_hi_out || m < 1) return 0;
+  if (Lpow_mp1 <= 0 || !a6_iv_ok(ipL_mp2) || ipL_mp2.lo <= 0.0L || !a6_iv_ok(w_off_iv))
+    return 0;
+  if (m == 1 && Lpow_2 <= 0) return 0;
+  __int128 cL = 0, G_next = 0;
+  if (__builtin_mul_overflow((__int128)c, Lpow_mp1, &cL)) return 0;
+  if (__builtin_sub_overflow(H, cL, &G_next)) return 0;
+  __int128 mu_num = G_next;
+  if (m == 1 && __builtin_sub_overflow(G_next, Lpow_2, &mu_num)) return 0;
+  a6_iv_t mu_iv = a6_iv_div_pos(a6_iv_i128(mu_num), ipL_mp2);
+  a6_iv_t nu_iv = a6_iv_sub(mu_iv, w_off_iv);
+  double nlo = a6_iv_to_d_lo(nu_iv);
+  double nhi = a6_iv_to_d_hi(nu_iv);
+  if (!isfinite(nlo) || !isfinite(nhi) || nlo > nhi) return 0;
+  *G_next_out = G_next;
+  *nu_lo_out = nlo;
+  *nu_hi_out = nhi;
+  return 1;
+}
+
+/*
+ * x87 outward-interval M1 child update: keeps B_iv - c and B_iv - (c+I) in x87 through
+ * cancellation before /L and w_off subtraction (ASTRA §7 precision boundary).
+ * Returns 1 on success, 0 on guard failure (caller keeps node).
+ */
+static inline int a6_cert_a8_iv_child(
+    a6_iv_t B_iv, long long c, int L, int m, a6_iv_t w_off_iv,
+    a6_iv_t *g_next_iv, double *nu_lo_out, double *nu_hi_out) {
+  if (!g_next_iv || !nu_lo_out || !nu_hi_out || L <= 0 || m < 1) return 0;
+  if (!a6_iv_ok(B_iv) || !a6_iv_ok(w_off_iv)) return 0;
+  a6_iv_t L_iv = a6_iv_pt((long double)L);
+  a6_iv_t g_next = a6_iv_div_pos(a6_iv_sub(B_iv, a6_iv_i128((__int128)c)), L_iv);
+  if (!a6_iv_ok(g_next)) return 0;
+  __int128 cI = (__int128)c + (__int128)(m == 1 ? 1 : 0);
+  a6_iv_t mu_iv = a6_iv_div_pos(a6_iv_sub(B_iv, a6_iv_i128(cI)), L_iv);
+  a6_iv_t nu_iv = a6_iv_sub(mu_iv, w_off_iv);
+  double nlo = a6_iv_to_d_lo(nu_iv);
+  double nhi = a6_iv_to_d_hi(nu_iv);
+  if (!isfinite(nlo) || !isfinite(nhi) || nlo > nhi) return 0;
+  *g_next_iv = g_next;
+  *nu_lo_out = nlo;
+  *nu_hi_out = nhi;
+  return 1;
+}
+
 #pragma GCC pop_options
 
 #endif /* A6_CERT_ARITH_H */
@@ -565,7 +1218,8 @@ static inline int a6_cert_a8_horner(
 // for the unit tests only, which also define ENUM_Q_TEST_BUILD; any other build that sets one fails.
 #if !defined(ENUM_Q_TEST_BUILD) && (defined(CPA_TEST_CUT) || defined(CPA_KILL_BELOW) || \
     defined(CPC_TEST_ALLOW_T) || defined(CPC_TEST_ALLOW_LMIN) || defined(CPC_TEST_ALLOW_LMAX) || \
-    defined(CPC_TEST_STOP_AT) || defined(CPC_TEST_HOOKS) || defined(CK_DUMP_A) || defined(CK_DUMP_A_BUMP))
+    defined(CPC_TEST_STOP_AT) || defined(CPC_TEST_HOOKS) || defined(CK_DUMP_A) || defined(CK_DUMP_A_BUMP) || \
+    defined(A6C_TEST_FORCE_M1_IV))
 #error "a cube-pair test macro is set: test builds must also define ENUM_Q_TEST_BUILD"
 #endif
 
@@ -588,6 +1242,31 @@ static long long a6c_vb_prep = 0, a6c_tp_prep = 0, a6c_lat_calls = 0;
 static long long a6c_a8_calls = 0, a6c_a8_g1_ok = 0, a6c_a8_g1_ovf = 0;
 static long long a6c_a8_horner_ok = 0, a6c_a8_horner_ovf = 0, a6c_a8_horner_mismatch = 0;
 static long long a6c_lat_rem_alive = 0, a6c_lat_rem_dead = 0, a6c_lat_rem_preneg = 0, a6c_lat_rem_und = 0;
+/* Shared Step 3a certified state (populated only when a6c_on == 1). */
+static a6_iv_t a6c_ln2, a6c_pi, a6c_logL;
+static double a6c_logL_lo_d = 0.0, a6c_logL_hi_d = 0.0;
+static a6_iv_t a6c_ipL[64];
+static uint64_t a6c_slice_gen = 0, a6c_cand_gen = 0;
+static a6_cert_slice_t a6c_slice;
+static a6_cert_cand_t a6c_cand;
+/* === a6c E10/E4/E5 state === */
+typedef struct {
+  int ok;
+  int M;
+  a6_iv_t kap0_iv, v0_iv;
+  a6_iv_t kap_iv[64];         /* k=0 unused, k>=M zeroed */
+  a6_iv_t const_iv[2][2];     /* [dl][ia] */
+  double khi[64];             /* upper bound on -kap_k^{(M)} >= 0, k=0 & k>=M zeroed */
+  double chi_dl_ia[2][2];     /* upper bound on const_{dl,ia} */
+} a6c_mem_t;
+static double a6c_w0_lo_d[64], a6c_w0_hi_d[64];
+static int a6c_mem0_is_2t = 0;
+static int a6c_T_valid_mask[64];
+static int a6c_EW_ok[64];
+static uint64_t a6c_prefix_gen[64];
+static long long a6c_e4_prunes = 0, a6c_e4_extra_dead = 0, a6c_e4_guard = 0;
+static long long a6c_e5_cuts = 0, a6c_e5_guard = 0;
+static long long a6c_slice_guard = 0;
 int a1b0_alive_on=0;
 double cur_qfA=1.0, cur_q_lb_A1=0.0, cur_q_lb_B0=0.0;
 long long a1b0_drop_a1=0, a1b0_drop_b0=0, a1b0_par_b0_cuts=0;
@@ -655,6 +1334,10 @@ time_t start_time;
 //   minimum over a bank M = N..3N+2.  M = N, n = 0, q = 0 is Schur's N^N for roots of unity.
 int vb_on=1;
 #define CKB 128
+static a6c_mem_t a6c_mem[CKB];
+static double a6c_w_lo_d[64][CKB];
+static double a6c_const_hi_dl_ia[2][2][CKB];
+static double a6c_T_hat[2][64][CKB];
 __int128 AZ_[64], SZ_[64], ipowL_[64];
 long double vb_c_[64], vb_phi_[64][64], vb_beta_[64];
 long double vb_sD_[64], vb_s0_[64], vb_s4_[64];
@@ -680,6 +1363,18 @@ long long astra_calls=0, astra_prunes=0, astra_budget_hits=0;
 static const double astra_s_vals[ASTRA_NS] = {1.08, 1.32, 1.90, 3.30, 7.50};
 double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
 double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
+/* === a6c M1 state === */
+static int a6c_astra_tab_ok = 0;
+static double a6c_astra_base_lo[ASTRA_NS][64];
+static double a6c_astra_coeff_lo[ASTRA_NS][64];
+static double a6c_astra_coeff_hi[ASTRA_NS][64];
+static long long a6c_m1_prunes = 0;
+static long long a6c_m1_guard = 0;
+static long long a6c_m1_budget_hits = 0;
+static long long a6c_m1_iv_fallback = 0;
+static long long a6c_m1_psd_calls = 0;
+static long long a6c_m1_psd_cuts = 0;
+static long long a6c_m1_exact_steps = 0;
 int ck_nb=0;                      // bank size
 int ck_M_[512];                   // M value per bank member (B5)
 int tp_fast=1;                    // ENUM_Q_TP_FAST=0 to disable: double-only tail projection/penalty (default on in v2)
@@ -1707,6 +2402,581 @@ static inline int vb_levinson(int n){
   return 0;
 }
 
+/* === a6c E10/E4/E5 certified bank, slice, point prunes & range cuts === */
+/* Exact half-integer offset 2 * off_{dl,ia}(k) for non-S modes (never cosl, V258). */
+static inline int a6c_exact_oo(int dl, int ia, int k){
+  return (ia ? 1 : 0) + (dl ? ((k & 1) ? -1 : 1) : 0);
+}
+static inline double a6c_exact_off(int dl, int ia, int k){
+  return 0.5 * (double)a6c_exact_oo(dl, ia, k);
+}
+static inline uint64_t a6c_bump_gen(uint64_t *g){
+  uint64_t next = *g + 1;
+  if(next == 0){
+    next = 1;
+    a6c_slice.valid = 0;
+    for(int i=0;i<64;i++) a6c_T_valid_mask[i] = 0;
+  }
+  *g = next;
+  return next;
+}
+/* Slice-keyed req0 accessor (ASTRA V209): never read without valid & matching gen. */
+static inline int a6c_get_req0_lo(int ia, int dl, double *out){
+  if(ia < 0 || ia > 1 || dl < 0 || dl > 1 || !out) return 0;
+  if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen){
+    a6c_slice_guard++;
+    return 0;
+  }
+  double r = a6c_slice.req0_lo_ia_dl[ia][dl];
+  if(!isfinite(r)){
+    a6c_slice_guard++;
+    return 0;
+  }
+  *out = r;
+  return 1;
+}
+static inline int a6c_get_const_hi(int b, int ia, int dl, double *out){
+  if(b < 0 || b >= ck_nb || b >= CKB || ia < 0 || ia > 1 || dl < 0 || dl > 1 || !out) return 0;
+  if(!a6c_mem[b].ok) return 0;
+  double c = a6c_const_hi_dl_ia[dl][ia][b];
+  if(!isfinite(c)) return 0;
+  *out = c;
+  return 1;
+}
+/* x87 outward-interval certification of the Cohn-Kumar bank (never touches a6c_slice.req0). */
+static int a6c_bank_init(void){
+  a6c_mem0_is_2t = 0;
+  memset(a6c_mem, 0, sizeof(a6c_mem));
+  memset(a6c_w_lo_d, 0, sizeof(a6c_w_lo_d));
+  memset(a6c_const_hi_dl_ia, 0, sizeof(a6c_const_hi_dl_ia));
+  memset(a6c_w0_lo_d, 0, sizeof(a6c_w0_lo_d));
+  memset(a6c_w0_hi_d, 0, sizeof(a6c_w0_hi_d));
+  if(!a6_cert_init_consts(&a6c_ln2, &a6c_pi)) return 0;
+  a6c_logL = a6_iv_log(a6c_ln2, a6_iv_pt((long double)L));
+  a6c_logL_lo_d = a6_iv_to_d_lo(a6c_logL);
+  a6c_logL_hi_d = a6_iv_to_d_hi(a6c_logL);
+  if(!a6_iv_ok(a6c_logL) || !isfinite(a6c_logL_lo_d) || !isfinite(a6c_logL_hi_d)) return 0;
+  for(int i=0;i<64;i++){
+    a6c_ipL[i] = (ipowL_[i] > 0) ? a6_iv_i128(ipowL_[i]) : a6_iv_bad();
+  }
+  int valid_members = 0;
+  int N = 2 * t;
+  for(int b=0; b<ck_nb && b<CKB; b++){
+    int M = ck_M_[b];
+    if(M < 3 || M > 500) continue;
+    a6_iv_t lg_iv[512];
+    int okb = 1;
+    for(int m=1; m<M; m++){
+      /* 2 sin(pi m / M) = 2 cos(pi (M - 2m) / (2M)) */
+      a6_iv_t s = a6_iv_cospi(a6c_pi, (long long)M - 2LL * m, 2LL * M);
+      a6_iv_t ts = a6_iv_mul(a6_iv_pt(2.0L), s);
+      if(!a6_iv_ok(ts) || ts.lo <= 0.0L){ okb = 0; break; }
+      lg_iv[m] = a6_iv_log(a6c_ln2, ts);
+      if(!a6_iv_ok(lg_iv[m])){ okb = 0; break; }
+    }
+    if(!okb) continue;
+    a6_iv_t G1 = a6_iv_pt(0.0L);
+    for(int m=1; m<M; m++){
+      a6_iv_t c = a6_iv_cospi(a6c_pi, 2LL * m, (long long)M);
+      G1 = a6_iv_add(G1, a6_iv_mul(c, lg_iv[m]));
+    }
+    a6_iv_t halfM = a6_iv_pt(0.5L * (long double)M);
+    a6_iv_t v0_iv = a6_iv_sub(a6_iv_sub(a6_iv_pt(1.0L), halfM), G1);
+    a6_iv_t logM_iv = a6_iv_log(a6c_ln2, a6_iv_pt((long double)M));
+    a6_iv_t kap0_iv = a6_iv_div_pos(a6_iv_add(v0_iv, logM_iv), a6_iv_pt((long double)M));
+    if(!a6_iv_ok(v0_iv) || !a6_iv_ok(kap0_iv)) continue;
+    a6_iv_t M2_inv_2 = a6_iv_div_pos(a6_iv_pt(2.0L), a6_iv_sqr(a6_iv_pt((long double)M)));
+    a6_iv_t kap_all[512];
+    for(int k=1; k<M; k++){
+      a6_iv_t Gk = a6_iv_pt(0.0L);
+      for(int m=1; m<M; m++){
+        long long km = ((long long)k * m) % M;
+        a6_iv_t c = a6_iv_cospi(a6c_pi, 2LL * km, (long long)M);
+        Gk = a6_iv_add(Gk, a6_iv_mul(c, lg_iv[m]));
+      }
+      a6_iv_t term = a6_iv_add(a6_iv_mul(a6_iv_pt((long double)(M - k)), a6_iv_add(Gk, v0_iv)),
+                               a6_iv_sub(a6_iv_pt((long double)k), halfM));
+      kap_all[k] = a6_iv_mul(M2_inv_2, term);
+      if(!a6_iv_ok(kap_all[k]) || kap_all[k].hi > 1e-12L){ okb = 0; break; }
+    }
+    if(!okb) continue;
+    a6c_mem_t *mm = &a6c_mem[b];
+    mm->M = M;
+    mm->kap0_iv = kap0_iv;
+    mm->v0_iv = v0_iv;
+    for(int k=0; k<64; k++){
+      if(k >= 1 && k < M){
+        mm->kap_iv[k] = kap_all[k];
+        a6_iv_t w_iv = a6_iv_neg(kap_all[k]); /* true w_k = -kap_k >= 0 */
+        double whi = a6_iv_to_d_hi(w_iv);
+        double wlo = a6_iv_to_d_lo(w_iv);
+        if(!isfinite(whi) || !isfinite(wlo)){ okb = 0; break; }
+        if(whi < 0.0) whi = 0.0;
+        if(wlo < 0.0) wlo = 0.0;
+        mm->khi[k] = whi;
+        a6c_w_lo_d[k][b] = wlo;
+      } else {
+        mm->kap_iv[k] = a6_iv_pt(0.0L);
+        mm->khi[k] = 0.0;
+        a6c_w_lo_d[k][b] = 0.0;
+      }
+    }
+    if(!okb) continue;
+    /* Cross term for (dl=1, ia=1): 2 * (0.5 * 0.5) * (kap0 + sum_{k=1}^{M-1} (-1)^k kap_k). */
+    a6_iv_t Kv_pi = kap0_iv;
+    for(int k=1; k<M; k++){
+      Kv_pi = (k & 1) ? a6_iv_sub(Kv_pi, kap_all[k]) : a6_iv_add(Kv_pi, kap_all[k]);
+    }
+    for(int dl=0; dl<2; dl++){
+      for(int ia=0; ia<2; ia++){
+        int nq = dl + ia;
+        a6_iv_t Nq = a6_iv_pt((long double)N + 0.5L * (long double)nq);
+        a6_iv_t Nsq2 = a6_iv_pt((long double)N + 0.25L * (long double)nq);
+        a6_iv_t cross = (nq == 2) ? a6_iv_mul(a6_iv_pt(0.5L), Kv_pi) : a6_iv_pt(0.0L);
+        a6_iv_t civ = a6_iv_sub(a6_iv_sub(a6_iv_mul(kap0_iv, a6_iv_sqr(Nq)),
+                                          a6_iv_mul(Nsq2, v0_iv)),
+                                cross);
+        double chi = a6_iv_to_d_hi(civ);
+        if(!a6_iv_ok(civ) || !isfinite(chi)){ okb = 0; break; }
+        mm->const_iv[dl][ia] = civ;
+        mm->chi_dl_ia[dl][ia] = chi;
+        a6c_const_hi_dl_ia[dl][ia][b] = chi;
+      }
+      if(!okb) break;
+    }
+    if(!okb) continue;
+    mm->ok = 1;
+    valid_members++;
+    if(b == 0){
+      for(int k=0; k<64; k++){
+        a6c_w0_lo_d[k] = a6c_w_lo_d[k][0];
+        a6c_w0_hi_d[k] = mm->khi[k];
+      }
+    }
+  }
+  a6c_mem0_is_2t = (ck_nb > 0 && a6c_mem[0].ok && ck_M_[0] == 2 * t);
+  return valid_members > 0;
+}
+static inline int a6c_q_lb_lo(__int128 qf, double *out){
+  if(qf <= 0 || L <= 0 || t <= 0 || !out) return 0;
+  a6_iv_t ratio = a6_iv_div_pos(a6_iv_i128(qf), a6_iv_pt((long double)L));
+  a6_iv_t lr = a6_iv_log(a6c_ln2, ratio);
+  a6_iv_t ex = a6_iv_div_pos(lr, a6_iv_pt((long double)t));
+  double ex_lo = a6_iv_to_d_lo(ex);
+  if(!isfinite(ex_lo)) return 0;
+  double val = 0.0;
+  if(!a6_cert_exp_lo(&a6c_logtab, ex_lo, &val)) return 0;
+  if(!isfinite(val) || val < 0.0) return 0;
+  *out = val;
+  return 1;
+}
+/* Per-E1-slice certified state (ASTRA V209: req0_lo_ia_dl lives ONLY here, keyed by a6c_slice_gen). */
+static int a6c_slice_init(long long E1){
+  a6c_slice.valid = 0;
+  a6c_bump_gen(&a6c_slice_gen);
+  a6c_slice.gen = a6c_slice_gen;
+  for(int i=0;i<64;i++){
+    a6c_T_valid_mask[i] = 0;
+    a6c_EW_ok[i] = 0;
+  }
+  for(int v=0;v<2;v++) for(int b=0;b<ck_nb && b<CKB;b++) a6c_T_hat[v][0][b] = 0.0;
+  a6c_T_valid_mask[0] = 3;
+  int is_A = (mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0);
+  int dl_s = (mode==MODE_A1 || mode==MODE_B1 || mode==MODE_A1B0) ? 1 : 0;
+  __int128 a1 = (__int128)2 * t * L - (__int128)E1 + (__int128)(dl_s ? L : 0);
+  __int128 L2 = (__int128)L * (__int128)L;
+  __int128 f0num = 2 * a1 - (__int128)2 * (trace_k + (is_A ? 1 : 0)) * L - L2;
+  a6c_slice.f0num = f0num;
+  if(f0num <= 0) return 0;
+  a6_iv_t L2_iv = a6_iv_sqr(a6_iv_pt((long double)L));
+  a6_iv_t F0_iv = a6_iv_div_pos(a6_iv_i128(f0num), L2_iv);
+  double f0_lo = a6_iv_to_d_lo(F0_iv);
+  double f0_hi = a6_iv_to_d_hi(F0_iv);
+  if(!a6_iv_ok(F0_iv) || !isfinite(f0_lo) || !isfinite(f0_hi) || f0_lo <= 0.0 || f0_hi <= 0.0)
+    return 0;
+  a6c_slice.F0_iv = F0_iv;
+  a6c_slice.F0_lo_d = f0_lo;
+  a6c_slice.F0_hi_d = f0_hi;
+  a6_iv_t N_iv = a6_iv_pt((long double)(2 * t));
+  for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
+    int d = 2 * t + dl + (ia ? 3 : 2);
+    a6_iv_t r_iv = a6_iv_sub(
+        a6_iv_mul(a6_iv_pt((long double)(-(d + 2 * t))), a6c_logL),
+        a6_iv_mul(N_iv, a6_iv_log(a6c_ln2, a6_iv_div_pos(F0_iv, N_iv))));
+    double rlo = a6_iv_to_d_lo(r_iv);
+    a6c_slice.req0_lo_ia_dl[ia][dl] = (a6_iv_ok(r_iv) && isfinite(rlo)) ? rlo : NAN;
+  }
+  __int128 base_qf = par_B0 ? 2 : 1;
+  __int128 q0f = base_qf, q4f = base_qf, qfA = base_qf;
+  if(mode==MODE_B1){
+    __int128 q = L2 / f0num + 1;
+    if(q > q0f) q0f = q;
+  } else if(mode==MODE_A0){
+    __int128 q = L2 / f0num + 1;
+    if(q > q4f) q4f = q;
+  } else if(mode==MODE_A1){
+    __int128 q = L2 / (2 * f0num) + 1;
+    if(q > q0f) q0f = q;
+    if(q > q4f) q4f = q;
+  } else if(mode==MODE_A1B0){
+    __int128 q = L2 / (2 * f0num) + 1;
+    qfA = (q > base_qf) ? q : base_qf;
+    __int128 qmin = (qfA < 2) ? qfA : 2;
+    if(qmin > q0f) q0f = qmin;
+    if(qmin > q4f) q4f = qmin;
+  }
+  a6c_slice.q0_floor = q0f;
+  a6c_slice.q4_floor = q4f;
+  a6c_slice.qfA = qfA;
+  a6c_slice.q_lb_ok[0][0] = a6c_q_lb_lo(q0f, &a6c_slice.q0_lb_lo);
+  a6c_slice.q_lb_ok[0][1] = a6c_q_lb_lo(q4f, &a6c_slice.q4_lb_lo);
+  if(mode == MODE_A1B0){
+    a6c_slice.q_lb_ok[1][0] = a6c_q_lb_lo(qfA, &a6c_slice.q_lb_A1_lo);
+    a6c_slice.q_lb_ok[1][1] = a6c_q_lb_lo(2, &a6c_slice.q_lb_B0_lo);
+  } else {
+    a6c_slice.q_lb_ok[1][0] = 0; a6c_slice.q_lb_A1_lo = 0.0;
+    a6c_slice.q_lb_ok[1][1] = 0; a6c_slice.q_lb_B0_lo = 0.0;
+  }
+  a6c_slice.valid = 1;
+  return 1;
+}
+/* Exact cancellation-free lower bound on (c_n + off_{dl,ia}(n))^2. */
+static inline double a6c_x2_lo(int n, int dl, int ia){
+  if(n < 1 || n >= 64 || !vb_ok_[n] || ipowL_[n] <= 0 || !a6_iv_ok(a6c_ipL[n])) return 0.0;
+  int oo = a6c_exact_oo(dl, ia, n);
+  __int128 t1 = 0, t2 = 0, num = 0;
+  if(__builtin_mul_overflow((__int128)2, SZ_[n], &t1)) return 0.0;
+  if(__builtin_mul_overflow((__int128)oo, ipowL_[n], &t2)) return 0.0;
+  if(__builtin_add_overflow(t1, t2, &num)) return 0.0;
+  if(num == 0) return 0.0;
+  a6_iv_t den = a6_iv_mul(a6_iv_pt(2.0L), a6c_ipL[n]);
+  a6_iv_t abs_x = a6_iv_div_pos(a6_iv_i128(num < 0 ? -num : num), den);
+  double x_lo = a6_iv_to_d_lo(abs_x);
+  if(!isfinite(x_lo) || x_lo <= 0x1p-450) return 0.0;
+  double x2 = a6_cert_mul_lo(x_lo, x_lo);
+  return (isfinite(x2) && x2 > 0.0) ? a6_cert_dn_k(x2, 8) : 0.0;
+}
+/* Certified bank level update: populates a6c_T_hat[v][n] and sets bit (1<<v) in a6c_T_valid_mask[n]. */
+static inline int a6c_ck_level(int v, int n, int dl, int ia, double *U_hi_out){
+  if(v < 0 || v > 1 || n < 1 || n >= 64 || !U_hi_out) return 0;
+  if(!(a6c_T_valid_mask[n-1] & (1 << v))) return 0;
+  double x2 = a6c_x2_lo(n, dl, ia);
+  double best = 1e300;
+  int have = 0, ok_min = 1;
+  for(int b=0; b<ck_nb && b<CKB; b++){
+    if(!a6c_mem[b].ok) continue;
+    double c_hi = a6c_const_hi_dl_ia[dl][ia][b];
+    double add = a6_cert_mul_lo(a6c_w_lo_d[n][b], x2);
+    double t_cur = a6_cert_add_lo(a6c_T_hat[v][n-1][b], add);
+    if(!isfinite(t_cur) || t_cur < 0.0){
+      a6c_T_hat[v][n][b] = 0.0;
+      continue;
+    }
+    a6c_T_hat[v][n][b] = t_cur;
+    double u = a6_cert_bank_u_hi(c_hi, t_cur, n);
+    if(!isfinite(u)) continue;
+    if(!have){ best = u; have = 1; }
+    else best = a6_cert_fmin_checked(best, u, &ok_min);
+  }
+  if(!have || !ok_min || !isfinite(best)) return 0;
+  a6c_T_valid_mask[n] |= (1 << v);
+  *U_hi_out = best;
+  return 1;
+}
+/* Checked EW_[n] computation (base_ok is recursion-local from the caller's ew_base loop). */
+static inline int a6c_ew_checked(int n, __int128 ew_base_in, int base_ok, long long E, __int128 *out){
+  if(n < 1 || n >= 64 || !out) return 0;
+  if(n == 1){
+    __int128 p = 0, res = 0;
+    if(__builtin_mul_overflow((__int128)4 * t, (__int128)L, &p)) return 0;
+    if(__builtin_sub_overflow(p, (__int128)E, &res)) return 0;
+    *out = res;
+    a6c_EW_ok[1] = 1;
+    return 1;
+  }
+  if(!base_ok){ a6c_EW_ok[n] = 0; return 0; }
+  __int128 res = 0;
+  int ovf = (n & 1) ? __builtin_sub_overflow(ew_base_in, (__int128)E, &res)
+                    : __builtin_add_overflow(ew_base_in, (__int128)E, &res);
+  if(ovf){ a6c_EW_ok[n] = 0; return 0; }
+  *out = res;
+  a6c_EW_ok[n] = 1;
+  return 1;
+}
+/* F2.3 extras-adjusted downward req_lo (ASTRA V183). */
+static inline a6_cert_outcome_t a6c_req_with_extras(
+    int ia, int dl, double Q0_hi, int hq0, double Q4_hi, int hq4, double *req_lo_out){
+  double req0_lo = 0.0;
+  if(!a6c_get_req0_lo(ia, dl, &req0_lo)) return A6_CERT_UND;
+  if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen) return A6_CERT_UND;
+  double F0_hi = a6c_slice.F0_hi_d;
+  if(!isfinite(F0_hi) || F0_hi <= 0.0) return A6_CERT_UND;
+  double extra_lo = 0.0;
+  if(dl){
+    if(!hq0 || !isfinite(Q0_hi) || Q0_hi <= 0.0) return A6_CERT_UND;
+    double e0 = a6_cert_div_lo(ia ? 0.5 : 1.0, Q0_hi);
+    if(!isfinite(e0) || e0 < 0.0) return A6_CERT_UND;
+    extra_lo = a6_cert_add_lo(extra_lo, e0);
+  }
+  if(ia){
+    if(!hq4 || !isfinite(Q4_hi) || Q4_hi <= 0.0) return A6_CERT_UND;
+    double e4 = a6_cert_div_lo(dl ? 0.5 : 1.0, Q4_hi);
+    if(!isfinite(e4) || e4 < 0.0) return A6_CERT_UND;
+    extra_lo = a6_cert_add_lo(extra_lo, e4);
+  }
+  if(!isfinite(extra_lo) || extra_lo < 0.0) return A6_CERT_UND;
+  if(extra_lo == 0.0){
+    *req_lo_out = req0_lo;
+    return A6_CERT_ALIVE;
+  }
+  if(extra_lo >= F0_hi){
+    a6c_e4_extra_dead++;
+    return A6_CERT_DEAD;
+  }
+  double z_lo = a6_cert_div_lo(extra_lo, F0_hi);
+  if(!isfinite(z_lo) || z_lo < 0.0) return A6_CERT_UND;
+  if(z_lo >= 1.0){
+    a6c_e4_extra_dead++;
+    return A6_CERT_DEAD;
+  }
+  double neg_log = a6_cert_neg_log1m_full_lo(&a6c_logtab, z_lo);
+  if(!isfinite(neg_log) || neg_log < 0.0) return A6_CERT_UND;
+  double inc_lo = a6_cert_mul_lo((double)(2 * t), neg_log);
+  double req_lo = a6_cert_add_lo(req0_lo, inc_lo);
+  if(!isfinite(req_lo)) return A6_CERT_UND;
+  *req_lo_out = req_lo;
+  return A6_CERT_ALIVE;
+}
+static inline double a6c_logD_with_ext(
+    int ia, int dl, double u_v_hi, double u_0_hi, int have_u0,
+    double Q0_hi, int hq0, double Q4_hi, int hq4){
+  double best = u_v_hi;
+  if((ia || dl) && have_u0 && isfinite(u_0_hi)){
+    double ext = 0.0;
+    int ok = 1;
+    if(dl){
+      double lo = 0.0, hi = 0.0;
+      if(!hq0 || !isfinite(Q0_hi) || Q0_hi <= 0.0 || !a6_cert_log_bounds(&a6c_logtab, Q0_hi, &lo, &hi)) ok = 0;
+      else ext = a6_cert_add_hi(ext, a6_cert_sub_hi(hi, a6c_logL_lo_d));
+    }
+    if(ok && ia){
+      double lo = 0.0, hi = 0.0;
+      if(!hq4 || !isfinite(Q4_hi) || Q4_hi <= 0.0 || !a6_cert_log_bounds(&a6c_logtab, Q4_hi, &lo, &hi)) ok = 0;
+      else ext = a6_cert_add_hi(ext, a6_cert_sub_hi(hi, a6c_logL_lo_d));
+    }
+    if(ok && isfinite(ext)){
+      double cand = a6_cert_add_hi(u_0_hi, ext);
+      if(isfinite(cand) && cand < best) best = cand;
+    }
+  }
+  return best;
+}
+/* Certified E4 point prune (non-masked modes); populates a6c_cand for WS3 M1. */
+static inline int a6c_ck_mode_prune(int n, double Q0_hi, int hq0, double Q4_hi, int hq4){
+  a6c_cand.cand_gen = a6c_cand_gen;
+  a6c_cand.have_logD = a6c_cand.have_logD_A1 = a6c_cand.have_logD_B0 = 0;
+  a6c_cand.hq0 = hq0; a6c_cand.Q0_hi = Q0_hi;
+  a6c_cand.hq4 = hq4; a6c_cand.Q4_hi = Q4_hi;
+  if(mode == MODE_B0){
+    double u0 = 0.0, req_lo = 0.0;
+    if(!a6c_ck_level(0, n, 0, 0, &u0)){ a6c_e4_guard++; return 0; }
+    a6c_cand.have_logD = 1; a6c_cand.logD_hi = u0;
+    a6_cert_outcome_t ro = a6c_req_with_extras(0, 0, Q0_hi, hq0, Q4_hi, hq4, &req_lo);
+    if(ro == A6_CERT_DEAD || (ro == A6_CERT_ALIVE && u0 < req_lo)){ a6c_e4_prunes++; return 1; }
+    if(ro == A6_CERT_UND) a6c_e4_guard++;
+    return 0;
+  }
+  if(mode == MODE_A0 || mode == MODE_A1 || mode == MODE_B1){
+    int ia = (mode == MODE_A0 || mode == MODE_A1);
+    int dl = (mode == MODE_A1 || mode == MODE_B1);
+    double u1 = 0.0, u0 = 0.0, req_lo = 0.0;
+    if(!a6c_ck_level(1, n, dl, ia, &u1)){ a6c_e4_guard++; return 0; }
+    a6_cert_outcome_t ro = a6c_req_with_extras(ia, dl, Q0_hi, hq0, Q4_hi, hq4, &req_lo);
+    if(ro == A6_CERT_DEAD){ a6c_e4_prunes++; return 1; }
+    if(ro == A6_CERT_UND){ a6c_e4_guard++; return 0; }
+    if(u1 < req_lo){ a6c_e4_prunes++; return 1; }
+    /* Complete T_valid_mask[n] invariant (V221-226): populate v=0 whenever v=1 survives. */
+    int ok0 = a6c_ck_level(0, n, 0, 0, &u0);
+    double lD = a6c_logD_with_ext(ia, dl, u1, u0, ok0, Q0_hi, hq0, Q4_hi, hq4);
+    a6c_cand.have_logD = 1; a6c_cand.logD_hi = lD;
+    if(lD < req_lo){ a6c_e4_prunes++; return 1; }
+    return 0;
+  }
+  /* MODE_A1B0 (unmasked) */
+  double u0 = 0.0, u1 = 0.0, reqA = 0.0, reqB = 0.0;
+  int ok0 = a6c_ck_level(0, n, 0, 0, &u0);
+  int ok1 = a6c_ck_level(1, n, 1, 1, &u1);
+  if(!ok0 || !ok1){ a6c_e4_guard++; return 0; }
+  a6_cert_outcome_t roA = a6c_req_with_extras(1, 1, Q0_hi, hq0, Q4_hi, hq4, &reqA);
+  a6_cert_outcome_t roB = a6c_req_with_extras(0, 0, Q0_hi, hq0, Q4_hi, hq4, &reqB);
+  double lDA = a6c_logD_with_ext(1, 1, u1, u0, ok0, Q0_hi, hq0, Q4_hi, hq4);
+  a6c_cand.have_logD_A1 = 1; a6c_cand.logD_hi_A1 = lDA;
+  a6c_cand.have_logD_B0 = 1; a6c_cand.logD_hi_B0 = u0;
+  int deadA = (roA == A6_CERT_DEAD || (roA == A6_CERT_ALIVE && lDA < reqA));
+  int deadB = (roB == A6_CERT_DEAD || (roB == A6_CERT_ALIVE && u0 < reqB));
+  if(roA == A6_CERT_UND || roB == A6_CERT_UND) a6c_e4_guard++;
+  if(deadA && deadB){ a6c_e4_prunes++; return 1; }
+  return 0;
+}
+/* Certified E4 masked A1B0 point prune; populates a6c_cand and keeps T_valid_mask complete. */
+static inline int a6c_ck_a1b0_alive(
+    int n, double Q0_hi, int hq0, double Q4_hi, int hq4, int *mask_io){
+  a6c_cand.cand_gen = a6c_cand_gen;
+  a6c_cand.have_logD = a6c_cand.have_logD_A1 = a6c_cand.have_logD_B0 = 0;
+  a6c_cand.hq0 = hq0; a6c_cand.Q0_hi = Q0_hi;
+  a6c_cand.hq4 = hq4; a6c_cand.Q4_hi = Q4_hi;
+  int cm = *mask_io;
+  double u0 = 0.0, u1 = 0.0;
+  int ok0 = 0;
+  if(cm & ALIVE_B0){
+    ok0 = a6c_ck_level(0, n, 0, 0, &u0);
+    if(!ok0){ a6c_e4_guard++; }
+    else {
+      a6c_cand.have_logD_B0 = 1; a6c_cand.logD_hi_B0 = u0;
+      double reqB = 0.0;
+      a6_cert_outcome_t roB = a6c_req_with_extras(0, 0, Q0_hi, hq0, Q4_hi, hq4, &reqB);
+      if(roB == A6_CERT_DEAD || (roB == A6_CERT_ALIVE && u0 < reqB)) cm &= ~ALIVE_B0;
+      else if(roB == A6_CERT_UND) a6c_e4_guard++;
+    }
+  }
+  if(cm & ALIVE_A1){
+    int ok1 = a6c_ck_level(1, n, 1, 1, &u1);
+    if(!ok1){ a6c_e4_guard++; }
+    else {
+      double reqA = 0.0;
+      a6_cert_outcome_t roA = a6c_req_with_extras(1, 1, Q0_hi, hq0, Q4_hi, hq4, &reqA);
+      if(roA == A6_CERT_DEAD || (roA == A6_CERT_ALIVE && u1 < reqA)) cm &= ~ALIVE_A1;
+      else if(roA == A6_CERT_UND) a6c_e4_guard++;
+      else {
+        /* Complete T_valid_mask[n] invariant (V221-226): populate v=0 whenever A1 survives. */
+        if(!ok0) ok0 = a6c_ck_level(0, n, 0, 0, &u0);
+        double lDA = a6c_logD_with_ext(1, 1, u1, u0, ok0, Q0_hi, hq0, Q4_hi, hq4);
+        a6c_cand.have_logD_A1 = 1; a6c_cand.logD_hi_A1 = lDA;
+        if(roA == A6_CERT_ALIVE && lDA < reqA) cm &= ~ALIVE_A1;
+      }
+    }
+  }
+  *mask_io = cm;
+  if(cm == 0){ a6c_e4_prunes++; return 1; }
+  return 0;
+}
+/* Certified E5 single-variant directed range cut using x87 affine inversion clipped to [Emin, Emax]. */
+static inline a6_cert_outcome_t a6c_ck_var_range(
+    int v, int n, int dl, int ia, __int128 sb,
+    long long Emin, long long Emax, long long *e_lo_out, long long *e_hi_out){
+  if(v < 0 || v > 1 || n < 2 || n >= 64) return A6_CERT_UND;
+  if(!(a6c_T_valid_mask[n-1] & (1 << v)) || ipowL_[n] <= 0 || !a6_iv_ok(a6c_ipL[n])){
+    a6c_e5_guard++;
+    return A6_CERT_UND;
+  }
+  double req_lo = 0.0;
+  if(!a6c_get_req0_lo(ia, dl, &req_lo)){
+    a6c_e5_guard++;
+    return A6_CERT_UND;
+  }
+  double R2_hi = 1e300;
+  int have_r = 0;
+  for(int b=0; b<ck_nb && b<CKB; b++){
+    if(!a6c_mem[b].ok) continue;
+    double c_hi = a6c_const_hi_dl_ia[dl][ia][b];
+    double t_lo = a6c_T_hat[v][n-1][b];
+    double u_hi = a6_cert_bank_u_hi(c_hi, t_lo, n);
+    if(!isfinite(u_hi)) continue;
+    double bud_hi = a6_cert_sub_hi(u_hi, req_lo);
+    if(!isfinite(bud_hi)) continue;
+    if(bud_hi < 0.0) return A6_CERT_DEAD;
+    double w_lo = a6c_w_lo_d[n][b];
+    if(w_lo > 0.0){
+      double r2 = a6_cert_div_hi(bud_hi, w_lo);
+      if(isfinite(r2) && r2 >= 0.0 && r2 < R2_hi){ R2_hi = r2; have_r = 1; }
+    }
+  }
+  if(!have_r || R2_hi >= 1e290) return A6_CERT_UND;
+  double R_hi = a6_cert_sqrt_hi(R2_hi);
+  if(!isfinite(R_hi) || R_hi < 0.0){ a6c_e5_guard++; return A6_CERT_UND; }
+  long double off_ld = 0.5L * (long double)a6c_exact_oo(dl, ia, n);
+  a6_iv_t c_iv = a6_iv_mk(a6_ld_dn(-off_ld - (long double)R_hi),
+                          a6_ld_up(-off_ld + (long double)R_hi));
+  a6_iv_t cb_iv = a6_iv_div_pos(a6_iv_i128(sb), a6c_ipL[n]);
+  a6_iv_t sl_iv = a6_iv_div_pos(a6_iv_pt((long double)n), a6_iv_pt((long double)L));
+  a6_iv_t e_iv = (n & 1)
+      ? a6_iv_div_pos(a6_iv_sub(c_iv, cb_iv), sl_iv)
+      : a6_iv_div_pos(a6_iv_sub(cb_iv, c_iv), sl_iv);
+  if(!a6_iv_ok(e_iv)){ a6c_e5_guard++; return A6_CERT_UND; }
+  long double lo_ld = e_iv.lo, hi_ld = e_iv.hi;
+  if(lo_ld > (long double)Emax || hi_ld < (long double)Emin) return A6_CERT_DEAD;
+  long long lo_out = (lo_ld <= (long double)Emin) ? Emin : (long long)ceill(lo_ld);
+  long long hi_out = (hi_ld >= (long double)Emax) ? Emax : (long long)floorl(hi_ld);
+  if(lo_out > hi_out) return A6_CERT_DEAD;
+  *e_lo_out = lo_out;
+  *e_hi_out = hi_out;
+  return A6_CERT_ALIVE;
+}
+static inline a6_cert_outcome_t a6c_ck_c_interval(
+    int n, __int128 sb, long long Emin, long long Emax, long long *e_lo_out, long long *e_hi_out){
+  if(mode == MODE_B0){
+    return a6c_ck_var_range(0, n, 0, 0, sb, Emin, Emax, e_lo_out, e_hi_out);
+  }
+  if(mode == MODE_A0 || mode == MODE_A1 || mode == MODE_B1){
+    int ia = (mode == MODE_A0 || mode == MODE_A1);
+    int dl = (mode == MODE_A1 || mode == MODE_B1);
+    return a6c_ck_var_range(1, n, dl, ia, sb, Emin, Emax, e_lo_out, e_hi_out);
+  }
+  /* MODE_A1B0 (unmasked): union of A1 and B0. */
+  long long loA = Emin, hiA = Emax, loB = Emin, hiB = Emax;
+  a6_cert_outcome_t oA = a6c_ck_var_range(1, n, 1, 1, sb, Emin, Emax, &loA, &hiA);
+  a6_cert_outcome_t oB = a6c_ck_var_range(0, n, 0, 0, sb, Emin, Emax, &loB, &hiB);
+  if(oA == A6_CERT_UND || oB == A6_CERT_UND) return A6_CERT_UND;
+  if(oA == A6_CERT_DEAD && oB == A6_CERT_DEAD) return A6_CERT_DEAD;
+  if(oA == A6_CERT_DEAD){ *e_lo_out = loB; *e_hi_out = hiB; return A6_CERT_ALIVE; }
+  if(oB == A6_CERT_DEAD){ *e_lo_out = loA; *e_hi_out = hiA; return A6_CERT_ALIVE; }
+  *e_lo_out = (loA < loB) ? loA : loB;
+  *e_hi_out = (hiA > hiB) ? hiA : hiB;
+  return A6_CERT_ALIVE;
+}
+static inline a6_cert_outcome_t a6c_ck_c_interval_a1b0(
+    int n, __int128 sb, long long Emin, long long Emax,
+    int *mask_io, long long alt_lo[2], long long alt_hi[2],
+    long long *e_lo_out, long long *e_hi_out){
+  int cm = *mask_io;
+  long long e_lo = Emax + 1, e_hi = Emin - 1;
+  int have_und = 0;
+  if(cm & ALIVE_A1){
+    long long loA = Emin, hiA = Emax;
+    a6_cert_outcome_t oA = a6c_ck_var_range(1, n, 1, 1, sb, Emin, Emax, &loA, &hiA);
+    if(oA == A6_CERT_DEAD){ cm &= ~ALIVE_A1; }
+    else if(oA == A6_CERT_ALIVE){
+      alt_lo[0] = loA; alt_hi[0] = hiA;
+      if(loA < e_lo) e_lo = loA;
+      if(hiA > e_hi) e_hi = hiA;
+    } else {
+      alt_lo[0] = Emin; alt_hi[0] = Emax;
+      e_lo = Emin; e_hi = Emax;
+      have_und = 1;
+    }
+  }
+  if(cm & ALIVE_B0){
+    long long loB = Emin, hiB = Emax;
+    a6_cert_outcome_t oB = a6c_ck_var_range(0, n, 0, 0, sb, Emin, Emax, &loB, &hiB);
+    if(oB == A6_CERT_DEAD){ cm &= ~ALIVE_B0; }
+    else if(oB == A6_CERT_ALIVE){
+      alt_lo[1] = loB; alt_hi[1] = hiB;
+      if(loB < e_lo) e_lo = loB;
+      if(hiB > e_hi) e_hi = hiB;
+    } else {
+      alt_lo[1] = Emin; alt_hi[1] = Emax;
+      e_lo = Emin; e_hi = Emax;
+      have_und = 1;
+    }
+  }
+  *mask_io = cm;
+  if(cm == 0) return A6_CERT_DEAD;
+  if(have_und) return A6_CERT_UND;
+  *e_lo_out = e_lo;
+  *e_hi_out = e_hi;
+  return A6_CERT_ALIVE;
+}
+
 // Energy-LP running sums at level n for variant v (contiguous stride-1 SIMD loop).
 static inline double ck_level(int v, int n){
   double x = (double)vb_c_[n] + ck_off(v, n);
@@ -2148,6 +3418,668 @@ static inline void a6c_a8_shadow_g1(int is_A, int delta){
     a6c_a8_g1_ovf++;
 }
 
+/* === a6c M1 (weigh-in A.8) certified implementation === */
+static inline int a6c_astra_ipL_iv(int k, a6_iv_t *out){
+  if(!out || k < 0 || k >= 64 || L <= 0) return 0;
+  if(a6_iv_ok(a6c_ipL[k]) && a6c_ipL[k].lo > 0.0L){
+    *out = a6c_ipL[k];
+    return 1;
+  }
+  a6_iv_t p = a6_iv_pt(1.0L);
+  a6_iv_t Liv = a6_iv_pt((long double)L);
+  for(int i=0; i<k; i++){
+    p = a6_iv_mul(p, Liv);
+    if(!a6_iv_ok(p) || p.lo <= 0.0L) return 0;
+  }
+  *out = p;
+  return 1;
+}
+
+static inline int a6c_astra_logL_hi(double *out){
+  if(!out || L <= 0) return 0;
+  if(a6_iv_ok(a6c_logL) && isfinite(a6c_logL_hi_d)){
+    *out = a6c_logL_hi_d;
+    return 1;
+  }
+  a6_iv_t ln2_iv, pi_iv;
+  if(!a6_cert_init_consts(&ln2_iv, &pi_iv)) return 0;
+  a6_iv_t ll = a6_iv_log_pt(ln2_iv, (long double)L);
+  double hi = a6_iv_to_d_hi(ll);
+  if(!isfinite(hi)) return 0;
+  *out = hi;
+  return 1;
+}
+
+static int a6c_astra_table_init(void){
+  a6c_astra_tab_ok = 0;
+  if(t < 1) return 0;
+  a6_iv_t ln2_iv = a6c_ln2;
+  if(!a6_iv_ok(ln2_iv) || !(ln2_iv.lo > 0.0L)){
+    a6_iv_t pi_iv;
+    if(!a6_cert_init_consts(&ln2_iv, &pi_iv)) return 0;
+  }
+  for(int si=0; si<ASTRA_NS; si++){
+    a6_iv_t s_iv = a6_iv_pt((long double)astra_s_vals[si]);
+    if(!a6_iv_ok(s_iv) || s_iv.lo <= 1.0L) return 0;
+    a6_iv_t disc = a6_iv_sub(a6_iv_sqr(s_iv), a6_iv_pt(1.0L));
+    a6_iv_t denom = a6_iv_add(s_iv, a6_iv_sqrt(disc));
+    a6_iv_t rho_iv = a6_iv_div_pos(a6_iv_pt(1.0L), denom);
+    if(!a6_iv_ok(rho_iv) || rho_iv.lo <= 0.0L || rho_iv.hi >= 1.0L) return 0;
+    a6_iv_t logR_iv = a6_iv_neg(a6_iv_log(ln2_iv, rho_iv));
+    a6_iv_t one_m_rho = a6_iv_sub(a6_iv_pt(1.0L), rho_iv);
+    if(!a6_iv_ok(logR_iv) || !a6_iv_ok(one_m_rho) || one_m_rho.lo <= 0.0L) return 0;
+
+    a6c_astra_coeff_lo[si][0] = 0.0;
+    a6c_astra_coeff_hi[si][0] = 0.0;
+    a6_iv_t rp_iv = a6_iv_pt(1.0L);
+    a6_iv_t rho_hi_iv = a6_iv_pt(rho_iv.hi);
+    a6_iv_t rhp_pow = rho_hi_iv;
+    for(int r=0; r<64; r++){
+      /* Geometric upper tail alone: E_r(rho) <= rho_hi^(r+1) / ((r+1) * (1 - rho)) */
+      a6_iv_t tail_iv = a6_iv_div_pos(rhp_pow, a6_iv_mul(a6_iv_pt((long double)(r + 1)), one_m_rho));
+      if(!a6_iv_ok(tail_iv)) return 0;
+      double base_lo = a6_iv_to_d_lo(a6_iv_sub(logR_iv, a6_iv_mul(a6_iv_pt(2.0L), a6_iv_pt(tail_iv.hi))));
+      if(!isfinite(base_lo)) return 0;
+      a6c_astra_base_lo[si][r] = base_lo;
+      rhp_pow = a6_iv_mul(rhp_pow, rho_hi_iv);
+      if(!a6_iv_ok(rhp_pow)) return 0;
+      if(r >= 1){
+        rp_iv = a6_iv_mul(rp_iv, rho_iv);
+        a6_iv_t c_iv = a6_iv_div_pos(rp_iv, a6_iv_pt((long double)r * (long double)t));
+        if((r & 1) == 0) c_iv = a6_iv_neg(c_iv);
+        double clo = a6_iv_to_d_lo(c_iv);
+        double chi = a6_iv_to_d_hi(c_iv);
+        if(!isfinite(clo) || !isfinite(chi) || clo > chi) return 0;
+        a6c_astra_coeff_lo[si][r] = clo;
+        a6c_astra_coeff_hi[si][r] = chi;
+      }
+    }
+  }
+  a6c_astra_tab_ok = 1;
+  return 1;
+}
+
+typedef struct {
+  int max_m, n_cur, is_A, delta, budget, Lpow_max_ok;
+  double w_m1, w_p1, M_hi, A_lo, half_A_lo, eps_heur, eps_psd;
+  long double w_m1_ld, w_p1_ld;
+  double q0_lb_lo, q4_lb_lo;
+  int has_q0_lb, has_q4_lb;
+  double c_lo[64], c_hi[64];
+  double nu_mlo[64], nu_mhi[64];
+  int m_ready[64];
+  double nu_lo[64], nu_hi[64];
+  __int128 G_i128[64], D_i128[64], Lpow_i128[64];
+  a6_iv_t g_iv[64];
+  a6_iv_t D_iv[64];
+  double phi[64][64], beta[64];
+  int psd_ok[64];
+} a6c_astra_ctx_t;
+
+static inline int a6c_astra_compute_nu_bounds(a6c_astra_ctx_t *ctx, int m){
+  if(ctx->m_ready[m]) return (ctx->nu_mlo[m] <= ctx->nu_mhi[m]);
+  ctx->m_ready[m] = 1;
+  double M_hi = ctx->M_hi, half_A_lo = ctx->half_A_lo;
+  double lo_t = -M_hi, hi_t = M_hi;
+  int K = ctx->n_cur / m;
+  int si_start = (K == 1) ? 3 : ((K == 2) ? 1 : 0);
+  for(int si = si_start; si < ASTRA_NS; si++){
+    double se_lo = 0.0, se_hi = 0.0, so_lo = 0.0, so_hi = 0.0;
+    int ok = 1;
+    for(int r = 1; r <= K; r++){
+      int idx = r * m;
+      if(idx >= 64 || r >= 64){ ok = 0; break; }
+      double cl = a6c_astra_coeff_lo[si][r], ch = a6c_astra_coeff_hi[si][r];
+      double ml = ctx->c_lo[idx], mh = ctx->c_hi[idx];
+      double p0 = a6_cert_mul_lo(cl, ml), p1 = a6_cert_mul_lo(cl, mh);
+      double p2 = a6_cert_mul_lo(ch, ml), p3 = a6_cert_mul_lo(ch, mh);
+      double tlo = a6_cert_fmin_checked(a6_cert_fmin_checked(p0, p1, &ok),
+                                        a6_cert_fmin_checked(p2, p3, &ok), &ok);
+      double q0 = a6_cert_mul_hi(cl, ml), q1 = a6_cert_mul_hi(cl, mh);
+      double q2 = a6_cert_mul_hi(ch, ml), q3 = a6_cert_mul_hi(ch, mh);
+      double thi = a6_cert_fmax_checked(a6_cert_fmax_checked(q0, q1, &ok),
+                                        a6_cert_fmax_checked(q2, q3, &ok), &ok);
+      if(!ok || !isfinite(tlo) || !isfinite(thi)){ ok = 0; break; }
+      if(r & 1){
+        so_lo = a6_cert_add_lo(so_lo, tlo);
+        so_hi = a6_cert_add_hi(so_hi, thi);
+      } else {
+        se_lo = a6_cert_add_lo(se_lo, tlo);
+        se_hi = a6_cert_add_hi(se_hi, thi);
+      }
+    }
+    if(!ok || !isfinite(se_lo) || !isfinite(se_hi) || !isfinite(so_lo) || !isfinite(so_hi)) continue;
+    double base_lo = a6c_astra_base_lo[si][K];
+    double sM_hi = a6_cert_mul_hi(astra_s_vals[si], M_hi);
+    if(!isfinite(base_lo) || !isfinite(sM_hi)) continue;
+    double arg_p = a6_cert_add_lo(a6_cert_add_lo(base_lo, se_lo), so_lo);
+    double arg_m = a6_cert_sub_lo(a6_cert_add_lo(base_lo, se_lo), so_hi);
+    double ep_lo = 0.0, em_lo = 0.0;
+    if(a6_cert_exp_lo(&a6c_logtab, arg_p, &ep_lo)){
+      double lb_p = a6_cert_sub_lo(a6_cert_mul_lo(half_A_lo, ep_lo), sM_hi);
+      if(isfinite(lb_p) && lb_p > lo_t) lo_t = lb_p;
+    }
+    if(a6_cert_exp_lo(&a6c_logtab, arg_m, &em_lo)){
+      double lb_m = a6_cert_sub_lo(a6_cert_mul_lo(half_A_lo, em_lo), sM_hi);
+      if(isfinite(lb_m) && -lb_m < hi_t) hi_t = -lb_m;
+    }
+  }
+  if(m == 1){
+    if(ctx->has_q0_lb && isfinite(ctx->q0_lb_lo)){
+      double lb_p = a6_cert_sub_lo(a6_cert_mul_lo(half_A_lo, ctx->q0_lb_lo), M_hi);
+      if(isfinite(lb_p) && lb_p > lo_t) lo_t = lb_p;
+    }
+    if(ctx->has_q4_lb && isfinite(ctx->q4_lb_lo)){
+      double lb_m = a6_cert_sub_lo(a6_cert_mul_lo(half_A_lo, ctx->q4_lb_lo), M_hi);
+      if(isfinite(lb_m) && -lb_m < hi_t) hi_t = -lb_m;
+    }
+  }
+  if(ctx->eps_heur < 0.03){
+    double two_t = (double)(2 * t);
+    double u_lo = a6_cert_div_lo(ctx->c_lo[m], two_t);
+    double u_hi = a6_cert_div_hi(ctx->c_hi[m], two_t);
+    if(isfinite(u_lo) && isfinite(u_hi)){
+      if(u_lo < -1.0) u_lo = -1.0;
+      if(u_hi >  1.0) u_hi =  1.0;
+      if(u_lo <= u_hi){
+        double u_mid = 0.5 * (u_lo + u_hi);
+        double s_opt = 1.0 + sqrt(fmax(1e-12, (1.0 - ctx->eps_heur) * (1.0 - u_mid * u_mid) / (2.0 * ctx->eps_heur)));
+        if(isfinite(s_opt) && s_opt > 7.5 && s_opt < 1e12){
+          double sp1_lo = a6_cert_add_lo(s_opt, 1.0);
+          double sm1_lo = a6_cert_sub_lo(s_opt, 1.0);
+          double lsp1_lo = 0.0, lsp1_hi = 0.0, lsm1_lo = 0.0, lsm1_hi = 0.0;
+          if(sp1_lo > 0.0 && sm1_lo > 0.0
+             && a6_cert_log_bounds(&a6c_logtab, sp1_lo, &lsp1_lo, &lsp1_hi)
+             && a6_cert_log_bounds(&a6c_logtab, sm1_lo, &lsm1_lo, &lsm1_hi)){
+            /* ln(s+1) > ln(s-1), so min for lp is at u_lo and min for lm is at u_hi. */
+            double lp_lo = a6_cert_add_lo(
+                a6_cert_mul_lo(a6_cert_mul_lo(0.5, a6_cert_add_lo(1.0, u_lo)), lsp1_lo),
+                a6_cert_mul_lo(a6_cert_mul_lo(0.5, a6_cert_sub_lo(1.0, u_lo)), lsm1_lo));
+            double lm_lo = a6_cert_add_lo(
+                a6_cert_mul_lo(a6_cert_mul_lo(0.5, a6_cert_sub_lo(1.0, u_hi)), lsp1_lo),
+                a6_cert_mul_lo(a6_cert_mul_lo(0.5, a6_cert_add_lo(1.0, u_hi)), lsm1_lo));
+            double sM_hi = a6_cert_mul_hi(s_opt, M_hi);
+            double ep_lo = 0.0, em_lo = 0.0;
+            if(isfinite(sM_hi) && a6_cert_exp_lo(&a6c_logtab, lp_lo, &ep_lo)){
+              double lb_p = a6_cert_sub_lo(a6_cert_mul_lo(ctx->A_lo, ep_lo), sM_hi);
+              if(isfinite(lb_p) && lb_p > lo_t) lo_t = lb_p;
+            }
+            if(isfinite(sM_hi) && a6_cert_exp_lo(&a6c_logtab, lm_lo, &em_lo)){
+              double lb_m = a6_cert_sub_lo(a6_cert_mul_lo(ctx->A_lo, em_lo), sM_hi);
+              if(isfinite(lb_m) && -lb_m < hi_t) hi_t = -lb_m;
+            }
+          }
+        }
+      }
+    }
+  }
+  ctx->nu_mlo[m] = lo_t;
+  ctx->nu_mhi[m] = hi_t;
+  return (lo_t <= hi_t);
+}
+
+static inline int a6c_astra_seed_g_iv(a6c_astra_ctx_t *ctx, int m){
+  for(int i=0; i<=m; i++){
+    a6_iv_t g = a6_iv_i128(ctx->G_i128[i]);
+    a6_iv_t ip;
+    if(a6c_astra_ipL_iv(i + 1, &ip)){
+      g = a6_iv_div_pos(g, ip);
+    } else {
+      a6_iv_t Liv = a6_iv_pt((long double)L);
+      for(int j=0; j<i+1; j++){
+        g = a6_iv_div_pos(g, Liv);
+        if(!a6_iv_ok(g)) return 0;
+      }
+    }
+    if(!a6_iv_ok(g)) return 0;
+    ctx->g_iv[i] = g;
+  }
+  return 1;
+}
+
+static inline int a6c_astra_nu_to_mu(a6_iv_t w_off_iv, double nu_lo, double nu_hi,
+                                     double *mu_lo_out, double *mu_hi_out){
+  if(!isfinite(nu_lo) || !isfinite(nu_hi) || nu_lo > nu_hi) return 0;
+  a6_iv_t mu_iv = a6_iv_add(a6_iv_mk((long double)nu_lo, (long double)nu_hi), w_off_iv);
+  double mlo = a6_iv_to_d_lo(mu_iv);
+  double mhi = a6_iv_to_d_hi(mu_iv);
+  if(!isfinite(mlo) || !isfinite(mhi) || mlo > mhi) return 0;
+  *mu_lo_out = mlo;
+  *mu_hi_out = mhi;
+  return 1;
+}
+
+static int a6c_astra_dfs(a6c_astra_ctx_t *ctx, int m, int iv_mode){
+  if(m > ctx->max_m) return 1;
+  if(ctx->budget <= 0){ astra_budget_hits++; a6c_m1_budget_hits++; return 1; }
+  ctx->budget--;
+
+  if(!a6c_astra_compute_nu_bounds(ctx, m)) return 0;
+  double nu_lo = ctx->nu_mlo[m], nu_hi = ctx->nu_mhi[m];
+  a6_iv_t w_off_iv = (m & 1)
+      ? a6_iv_sub(a6_iv_pt(ctx->w_p1_ld), a6_iv_pt(ctx->w_m1_ld))
+      : a6_iv_add(a6_iv_pt(ctx->w_m1_ld), a6_iv_pt(ctx->w_p1_ld));
+  if(!a6_iv_ok(w_off_iv)){ a6c_m1_guard++; return 1; }
+
+  double mu_lo = 0.0, mu_hi = 0.0;
+  if(!a6c_astra_nu_to_mu(w_off_iv, nu_lo, nu_hi, &mu_lo, &mu_hi)){
+    a6c_m1_guard++;
+    return 1;
+  }
+
+  __int128 H = 0;
+  a6_iv_t ipL_mp1 = a6_iv_bad(), ipL_mp2 = a6_iv_bad();
+  a6_iv_t B_iv = a6_iv_bad();
+  if(!iv_mode){
+    if(m >= 1 && m <= 32 && m + 2 <= ctx->n_cur + 1
+       && ctx->Lpow_max_ok && ctx->Lpow_i128[m + 1] > 0
+       && a6c_astra_ipL_iv(m + 1, &ipL_mp1)
+       && a6c_astra_ipL_iv(m + 2, &ipL_mp2)
+       && a6_cert_a8_horner(m, ctx->G_i128, ctx->D_i128, (__int128)L, &H)){
+      B_iv = a6_iv_div_pos(a6_iv_i128(H), ipL_mp1);
+      if(!a6_iv_ok(B_iv)){
+        iv_mode = 1;
+        if(!a6c_astra_seed_g_iv(ctx, m)){ a6c_m1_guard++; return 1; }
+      } else {
+        a6c_a8_horner_ok++;
+      }
+    } else {
+      a6c_a8_horner_ovf++;
+      iv_mode = 1;
+      if(!a6c_astra_seed_g_iv(ctx, m)){ a6c_m1_guard++; return 1; }
+    }
+  }
+  if(iv_mode){
+    a6c_m1_iv_fallback++;
+    B_iv = a6_iv_pt(0.0L);
+    for(int i=0; i<=m; i++){
+      B_iv = a6_iv_add(B_iv, a6_iv_mul(ctx->g_iv[i], ctx->D_iv[m + 2 - i]));
+      if(!a6_iv_ok(B_iv)){ a6c_m1_guard++; return 1; }
+    }
+  }
+
+  long long c_lo = 0, c_hi = 0;
+  a6_cert_outcome_t wst = a6_cert_a8_c_window(B_iv, L, m, mu_lo, mu_hi, &c_lo, &c_hi);
+  if(wst == A6_CERT_DEAD) return 0;
+  if(wst == A6_CERT_UND){ a6c_m1_guard++; return 1; }
+
+  int k = m - 1;
+  if(c_hi - c_lo > 2 && ctx->psd_ok[k]){
+    a6c_m1_psd_calls++;
+    double psd_nlo = 0.0, psd_nhi = 0.0;
+    a6_cert_outcome_t pst = a6_cert_a8_psd_bounds(
+        k, ctx->phi[k], ctx->nu_lo, ctx->nu_hi, &psd_nlo, &psd_nhi);
+    if(pst == A6_CERT_DEAD){ a6c_m1_psd_cuts++; return 0; }
+    if(pst == A6_CERT_ALIVE){
+      if(psd_nlo > nu_lo) nu_lo = psd_nlo;
+      if(psd_nhi < nu_hi) nu_hi = psd_nhi;
+      if(nu_lo > nu_hi){ a6c_m1_psd_cuts++; return 0; }
+      if(a6c_astra_nu_to_mu(w_off_iv, nu_lo, nu_hi, &mu_lo, &mu_hi)){
+        long long c_lo2 = 0, c_hi2 = 0;
+        a6_cert_outcome_t wst2 = a6_cert_a8_c_window(B_iv, L, m, mu_lo, mu_hi, &c_lo2, &c_hi2);
+        if(wst2 == A6_CERT_DEAD){ a6c_m1_psd_cuts++; return 0; }
+        if(wst2 == A6_CERT_ALIVE){
+          if(c_lo2 > c_lo) c_lo = c_lo2;
+          if(c_hi2 < c_hi) c_hi = c_hi2;
+          if(c_lo > c_hi){ a6c_m1_psd_cuts++; return 0; }
+        }
+      }
+    }
+  }
+
+  long long c_mid = (c_lo + c_hi) / 2;
+  long long span = c_hi - c_lo;
+  for(long long step = 0; step <= span; step++){
+    long long c;
+    if(step == 0) c = c_mid;
+    else {
+      long long dlt = (step + 1) / 2;
+      c = (step & 1) ? (c_mid + dlt) : (c_mid - dlt);
+      if(c < c_lo || c > c_hi){
+        c = (step & 1) ? (c_mid - dlt) : (c_mid + dlt);
+        if(c < c_lo || c > c_hi) continue;
+      }
+    }
+
+    int child_iv_mode = iv_mode;
+    double nlo = 0.0, nhi = 0.0;
+    if(!iv_mode){
+      __int128 G_next = 0;
+      if(a6_cert_a8_exact_child(H, c, ctx->Lpow_i128[m + 1], ipL_mp2,
+                                ctx->Lpow_i128[2], m, w_off_iv,
+                                &G_next, &nlo, &nhi)){
+        ctx->G_i128[m + 1] = G_next;
+        child_iv_mode = 0;
+        a6c_m1_exact_steps++;
+      } else {
+        if(!a6c_astra_seed_g_iv(ctx, m)){ a6c_m1_guard++; return 1; }
+        if(!a6_cert_a8_iv_child(B_iv, c, L, m, w_off_iv,
+                                &ctx->g_iv[m + 1], &nlo, &nhi)){
+          a6c_m1_guard++;
+          return 1;
+        }
+        child_iv_mode = 1;
+        a6c_m1_iv_fallback++;
+      }
+    } else {
+      if(!a6_cert_a8_iv_child(B_iv, c, L, m, w_off_iv,
+                              &ctx->g_iv[m + 1], &nlo, &nhi)){
+        a6c_m1_guard++;
+        return 1;
+      }
+      child_iv_mode = 1;
+    }
+
+    ctx->nu_lo[m] = nlo;
+    ctx->nu_hi[m] = nhi;
+
+    /* Heuristic Levinson update ONLY — never rejects candidates on om < -1e-5. */
+    if(ctx->psd_ok[k] && ctx->beta[k] > 0.0){
+      double pred = 0.0;
+      for(int i=0; i<k; i++) pred += ctx->phi[k][i] * (0.5 * (ctx->nu_lo[i+1] + ctx->nu_hi[i+1]));
+      double mut_m = 0.5 * (nlo + nhi);
+      double num = pred + mut_m;
+      double al = num / ctx->beta[k];
+      double om = 1.0 - al * al;
+      if(isfinite(om) && om > 1e-5 && ctx->beta[k] * om > ctx->eps_psd){
+        ctx->phi[m][0] = 0.0;
+        for(int i=0; i<=k; i++) ctx->phi[m][i+1] = ctx->phi[k][i];
+        for(int i=0; i<=k; i++) ctx->phi[m][i] -= al * ctx->phi[k][k-i];
+        ctx->beta[m] = ctx->beta[k] * om;
+        ctx->psd_ok[m] = 1;
+      } else {
+        ctx->psd_ok[m] = 0;
+      }
+    } else {
+      ctx->psd_ok[m] = 0;
+    }
+
+    if(a6c_astra_dfs(ctx, m + 1, child_iv_mode)) return 1;
+    if(ctx->budget <= 0) return 1;
+  }
+  return 0;
+}
+
+static int a6c_astra_branch_feasible(
+    int n, int is_A, int delta, double logD_hi,
+    double Q0_hi, int hq0, double Q4_hi, int hq4){
+  int max_m = n - 1;
+  if(max_m < 1) return 1;
+  if(!a6c_astra_tab_ok || !a6c_logtab.ok || !isfinite(logD_hi)
+     || !a6c_slice.valid || a6c_slice.gen != a6c_slice_gen){
+    a6c_m1_guard++;
+    return 1;
+  }
+  if((delta && (!hq0 || !isfinite(Q0_hi) || Q0_hi <= 0.0))
+     || (is_A && (!hq4 || !isfinite(Q4_hi) || Q4_hi <= 0.0))){
+    a6c_m1_guard++;
+    return 1;
+  }
+  double logL_hi = 0.0;
+  if(!a6c_astra_logL_hi(&logL_hi)){
+    a6c_m1_guard++;
+    return 1;
+  }
+
+  __int128 tmp1 = 0, tmp2 = 0, a1_i = 0, tk_i = 0, two_a1 = 0, tk_2L = 0, L2_i = 0, f0_num = 0;
+  if(__builtin_mul_overflow((__int128)2 * (__int128)t, (__int128)L, &tmp1)
+     || __builtin_sub_overflow(tmp1, (__int128)E_[1], &tmp2)
+     || __builtin_add_overflow(tmp2, delta ? (__int128)L : (__int128)0, &a1_i)
+     || __builtin_add_overflow((__int128)trace_k, is_A ? (__int128)1 : (__int128)0, &tk_i)
+     || __builtin_mul_overflow((__int128)2, a1_i, &two_a1)
+     || __builtin_mul_overflow(tk_i, (__int128)2 * (__int128)L, &tk_2L)
+     || __builtin_mul_overflow((__int128)L, (__int128)L, &L2_i)
+     || __builtin_sub_overflow(two_a1, tk_2L, &tmp1)
+     || __builtin_sub_overflow(tmp1, L2_i, &f0_num)){
+    a6c_m1_guard++;
+    return 1;
+  }
+  a6_iv_t F0_iv = a6_iv_div_pos(a6_iv_i128(f0_num), a6_iv_i128(L2_i));
+  if(!a6_iv_ok(F0_iv)){ a6c_m1_guard++; return 1; }
+  if(F0_iv.hi <= 0.0L) return 0;
+
+  long double w_m1_ld = 0.0L, w_p1_ld = 0.0L;
+  if(delta){
+    a6_iv_t d0 = a6_iv_mul(a6_iv_pt(is_A ? 2.0L : 1.0L), a6_iv_pt((long double)Q0_hi));
+    a6_iv_t w0 = a6_iv_div_pos(a6_iv_pt(1.0L), d0);
+    if(!a6_iv_ok(w0) || w0.lo < 0.0L){ a6c_m1_guard++; return 1; }
+    w_m1_ld = w0.lo;
+  }
+  if(is_A){
+    a6_iv_t d4 = a6_iv_mul(a6_iv_pt(delta ? 2.0L : 1.0L), a6_iv_pt((long double)Q4_hi));
+    a6_iv_t w4 = a6_iv_div_pos(a6_iv_pt(1.0L), d4);
+    if(!a6_iv_ok(w4) || w4.lo < 0.0L){ a6c_m1_guard++; return 1; }
+    w_p1_ld = w4.lo;
+  }
+  a6_iv_t M_iv = a6_iv_sub(a6_iv_sub(F0_iv, a6_iv_pt(w_m1_ld)), a6_iv_pt(w_p1_ld));
+  if(!a6_iv_ok(M_iv)){ a6c_m1_guard++; return 1; }
+  if(M_iv.hi <= 0.0L) return 0;
+  double M_hi = a6_iv_to_d_hi(M_iv);
+  if(!isfinite(M_hi) || M_hi <= 0.0){ a6c_m1_guard++; return 1; }
+
+  int d_deg = 2 * t + delta + (is_A ? 3 : 2);
+  double num_hi = a6_cert_add_hi(a6_cert_mul_hi((double)(d_deg + 2 * t), logL_hi), logD_hi);
+  double arg_lo = a6_cert_div_lo(-num_hi, (double)(2 * t));
+  double e_lo = 0.0;
+  if(!isfinite(arg_lo) || !a6_cert_exp_lo(&a6c_logtab, arg_lo, &e_lo)){
+    a6c_m1_guard++;
+    return 1;
+  }
+  double A_lo = a6_cert_mul_lo((double)(2 * t), e_lo);
+  if(!isfinite(A_lo) || A_lo < 0.0){ a6c_m1_guard++; return 1; }
+  if(A_lo > M_hi) return 0;
+  if(A_lo < astra_min_ratio * M_hi) return 1;
+
+  a6c_astra_ctx_t ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.max_m = max_m;
+  ctx.n_cur = n;
+  ctx.is_A = is_A;
+  ctx.delta = delta;
+  ctx.budget = astra_budget;
+  ctx.w_m1 = (double)w_m1_ld;
+  ctx.w_p1 = (double)w_p1_ld;
+  ctx.w_m1_ld = w_m1_ld;
+  ctx.w_p1_ld = w_p1_ld;
+  ctx.M_hi = M_hi;
+  ctx.A_lo = A_lo;
+  ctx.half_A_lo = a6_cert_mul_lo(0.5, A_lo);
+  if(!isfinite(ctx.half_A_lo)){ a6c_m1_guard++; return 1; }
+  ctx.eps_heur = (M_hi - A_lo) / M_hi;
+  ctx.eps_psd = 1e-5 * (1.0 + M_hi);
+
+  if(mode == MODE_A1B0 && a1b0_alive_on){
+    if(is_A){
+      ctx.has_q0_lb = a6c_slice.q_lb_ok[1][0];
+      ctx.has_q4_lb = a6c_slice.q_lb_ok[1][0];
+      ctx.q0_lb_lo = a6c_slice.q_lb_A1_lo;
+      ctx.q4_lb_lo = a6c_slice.q_lb_A1_lo;
+    } else {
+      ctx.has_q0_lb = a6c_slice.q_lb_ok[1][1];
+      ctx.has_q4_lb = a6c_slice.q_lb_ok[1][1];
+      ctx.q0_lb_lo = a6c_slice.q_lb_B0_lo;
+      ctx.q4_lb_lo = a6c_slice.q_lb_B0_lo;
+    }
+  } else {
+    ctx.has_q0_lb = a6c_slice.q_lb_ok[0][0];
+    ctx.has_q4_lb = a6c_slice.q_lb_ok[0][1];
+    ctx.q0_lb_lo = a6c_slice.q0_lb_lo;
+    ctx.q4_lb_lo = a6c_slice.q4_lb_lo;
+  }
+
+  for(int j=1; j<=n; j++){
+    a6_iv_t ip;
+    if(!a6c_astra_ipL_iv(j, &ip)){ a6c_m1_guard++; return 1; }
+    a6_iv_t cj = a6_iv_div_pos(a6_iv_i128(SZ_[j]), ip);
+    double clo = a6_iv_to_d_lo(cj);
+    double chi = a6_iv_to_d_hi(cj);
+    if(!isfinite(clo) || !isfinite(chi) || clo > chi){ a6c_m1_guard++; return 1; }
+    ctx.c_lo[j] = clo;
+    ctx.c_hi[j] = chi;
+    ctx.m_ready[j] = 0;
+  }
+
+  int hok = (n >= 1 && n <= 62 && max_m >= 1 && max_m <= n - 1 && max_m <= 32);
+  ctx.Lpow_max_ok = 0;
+  if(hok){
+    ctx.Lpow_i128[0] = 1;
+    int lok = 1;
+    for(int j=1; j<=max_m+2; j++){
+      __int128 p = 0;
+      if(__builtin_mul_overflow(ctx.Lpow_i128[j-1], (__int128)L, &p)){ lok = 0; break; }
+      ctx.Lpow_i128[j] = p;
+    }
+    ctx.Lpow_max_ok = lok;
+  }
+
+  __int128 Ap_i[64];
+  a6_iv_t Ap_iv[64];
+  for(int j=0; j<=n; j++){
+    a6_iv_t v_iv = a6_iv_i128(AZ_[j]);
+    if(delta && j >= 1) v_iv = a6_iv_add(v_iv, a6_iv_i128(AZ_[j-1]));
+    if(!a6_iv_ok(v_iv)){ a6c_m1_guard++; return 1; }
+    Ap_iv[j] = v_iv;
+    if(hok){
+      __int128 v = AZ_[j];
+      if(delta && j >= 1 && __builtin_add_overflow(v, AZ_[j-1], &v)) hok = 0;
+      Ap_i[j] = v;
+    }
+  }
+  for(int j=0; j<=n; j++){
+    a6_iv_t Hj_iv = is_A
+        ? a6_iv_sub((j >= 1) ? Ap_iv[j-1] : a6_iv_pt(0.0L), Ap_iv[j])
+        : a6_iv_neg(Ap_iv[j]);
+    if(!a6_iv_ok(Hj_iv)){ a6c_m1_guard++; return 1; }
+    ctx.D_iv[j + 1] = Hj_iv;
+    if(hok){
+      __int128 Hj = 0;
+      if(is_A){
+        __int128 prev = (j >= 1) ? Ap_i[j-1] : 0;
+        if(__builtin_sub_overflow(prev, Ap_i[j], &Hj)) hok = 0;
+      } else {
+        if(__builtin_sub_overflow((__int128)0, Ap_i[j], &Hj)) hok = 0;
+      }
+      ctx.D_i128[j + 1] = Hj;
+    }
+  }
+
+  __int128 g1 = 0;
+  int iv_mode = 1;
+  if(hok && ctx.Lpow_max_ok
+     && a1_i >= INT64_MIN && a1_i <= INT64_MAX
+     && a6_cert_a8_g1((int64_t)a1_i, (int64_t)trace_k, is_A, (int64_t)L, &g1)){
+    ctx.G_i128[0] = -1;
+    ctx.G_i128[1] = g1;
+    iv_mode = 0;
+  } else {
+    a6_iv_t ip1, ip2;
+    if(!a6c_astra_ipL_iv(1, &ip1) || !a6c_astra_ipL_iv(2, &ip2)){
+      a6c_m1_guard++;
+      return 1;
+    }
+    ctx.g_iv[0] = a6_iv_div_pos(a6_iv_pt(-1.0L), ip1);
+    if(!a6_cert_a8_g1((int64_t)(a1_i >= INT64_MIN && a1_i <= INT64_MAX ? a1_i : 0),
+                      (int64_t)trace_k, is_A, (int64_t)L, &g1)){
+      a6_iv_t g1_num = a6_iv_sub(a6_iv_i128(a1_i),
+                                 a6_iv_mul(a6_iv_i128(tk_i), a6_iv_pt((long double)L)));
+      ctx.g_iv[1] = a6_iv_div_pos(g1_num, ip2);
+    } else {
+      ctx.g_iv[1] = a6_iv_div_pos(a6_iv_i128(g1), ip2);
+    }
+    if(!a6_iv_ok(ctx.g_iv[0]) || !a6_iv_ok(ctx.g_iv[1])){
+      a6c_m1_guard++;
+      return 1;
+    }
+  }
+
+#ifdef A6C_TEST_FORCE_M1_IV
+  if(!iv_mode){
+    if(!a6c_astra_seed_g_iv(&ctx, 1)){ a6c_m1_guard++; return 1; }
+    iv_mode = 1;
+  }
+#endif
+
+  ctx.nu_lo[0] = A_lo;
+  ctx.nu_hi[0] = M_hi;
+  ctx.phi[0][0] = 1.0;
+  ctx.beta[0] = M_hi;
+  ctx.psd_ok[0] = (M_hi > ctx.eps_psd);
+
+  return a6c_astra_dfs(&ctx, 1, iv_mode);
+}
+
+static inline int a6c_astra_mode_prune(int n, int *mask_io){
+  if(!a6c_astra_tab_ok || a6c_cand.cand_gen != a6c_cand_gen
+     || !a6c_slice.valid || a6c_slice.gen != a6c_slice_gen){
+    a6c_m1_guard++;
+    return 0;
+  }
+  if(mode == MODE_A0){
+    if(!a6c_cand.have_logD){ a6c_m1_guard++; return 0; }
+    int pr = !a6c_astra_branch_feasible(n, 1, 0, a6c_cand.logD_hi,
+                                        a6c_cand.Q0_hi, a6c_cand.hq0,
+                                        a6c_cand.Q4_hi, a6c_cand.hq4);
+    if(pr) a6c_m1_prunes++;
+    return pr;
+  }
+  if(mode == MODE_A1){
+    if(!a6c_cand.have_logD){ a6c_m1_guard++; return 0; }
+    int pr = !a6c_astra_branch_feasible(n, 1, 1, a6c_cand.logD_hi,
+                                        a6c_cand.Q0_hi, a6c_cand.hq0,
+                                        a6c_cand.Q4_hi, a6c_cand.hq4);
+    if(pr) a6c_m1_prunes++;
+    return pr;
+  }
+  if(mode == MODE_B0){
+    if(!a6c_cand.have_logD){ a6c_m1_guard++; return 0; }
+    int pr = !a6c_astra_branch_feasible(n, 0, 0, a6c_cand.logD_hi,
+                                        a6c_cand.Q0_hi, a6c_cand.hq0,
+                                        a6c_cand.Q4_hi, a6c_cand.hq4);
+    if(pr) a6c_m1_prunes++;
+    return pr;
+  }
+  if(mode == MODE_B1){
+    if(!a6c_cand.have_logD){ a6c_m1_guard++; return 0; }
+    int pr = !a6c_astra_branch_feasible(n, 0, 1, a6c_cand.logD_hi,
+                                        a6c_cand.Q0_hi, a6c_cand.hq0,
+                                        a6c_cand.Q4_hi, a6c_cand.hq4);
+    if(pr) a6c_m1_prunes++;
+    return pr;
+  }
+  if(mask_io){
+    int cm = *mask_io;
+    if(cm & ALIVE_A1){
+      if(!a6c_cand.have_logD_A1){ a6c_m1_guard++; return 0; }
+      if(a6c_astra_branch_feasible(n, 1, 1, a6c_cand.logD_hi_A1,
+                                   a6c_cand.Q0_hi, a6c_cand.hq0,
+                                   a6c_cand.Q4_hi, a6c_cand.hq4)) return 0;
+      cm &= ~ALIVE_A1;
+    }
+    if(cm & ALIVE_B0){
+      if(!a6c_cand.have_logD_B0){ a6c_m1_guard++; return 0; }
+      if(a6c_astra_branch_feasible(n, 0, 0, a6c_cand.logD_hi_B0,
+                                   a6c_cand.Q0_hi, a6c_cand.hq0,
+                                   a6c_cand.Q4_hi, a6c_cand.hq4)){
+        *mask_io = cm;
+        return 0;
+      }
+      cm &= ~ALIVE_B0;
+    }
+    *mask_io = cm;
+    a6c_m1_prunes++;
+    return 1;
+  }
+  if(!a6c_cand.have_logD_A1 || !a6c_cand.have_logD_B0){ a6c_m1_guard++; return 0; }
+  if(a6c_astra_branch_feasible(n, 1, 1, a6c_cand.logD_hi_A1,
+                               a6c_cand.Q0_hi, a6c_cand.hq0,
+                               a6c_cand.Q4_hi, a6c_cand.hq4)) return 0;
+  int pr = !a6c_astra_branch_feasible(n, 0, 0, a6c_cand.logD_hi_B0,
+                                       a6c_cand.Q0_hi, a6c_cand.hq0,
+                                       a6c_cand.Q4_hi, a6c_cand.hq4);
+  if(pr) a6c_m1_prunes++;
+  return pr;
+}
+
 static inline int astra_mode_prune(int n, double Q0_max, double Q4_max, double ck0, double ck1, int *mask_io){
   astra_calls++;
   if(__builtin_expect(a6c_on,0)){
@@ -2157,6 +4089,7 @@ static inline int astra_mode_prune(int n, double Q0_max, double Q4_max, double c
     else if(mode==MODE_B0) a6c_a8_shadow_g1(0, 0);
     else if(mode==MODE_B1) a6c_a8_shadow_g1(0, 1);
     else if(mode==MODE_A1B0){ a6c_a8_shadow_g1(1, 1); a6c_a8_shadow_g1(0, 0); }
+    return a6c_astra_mode_prune(n, mask_io);
   }
   if(mode==MODE_A0){
     double lD = vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max);
@@ -3776,11 +5709,52 @@ void rec(int k,double *g,double *roots,int alive_mask){
   double req_B0 = a1b0_alive_on ? (2.0 / L - 1e-9) : req0;
 
   // v0.4: exact moment base values for this node and necessary E-interval from the energy LP
+  long long Emax_orig = Emax;
+  if(__builtin_expect(a6c_on,0)) a6c_bump_gen(&a6c_prefix_gen[n]);
   int vb_use = 0; __int128 vb_azb = 0, vb_sb = 0; long double nd_cb = 0.0L, nd_sl = 0.0L;
   int ck_have_alt = 0; long long ck_elo[2] = {1, 1}, ck_ehi[2] = {0, 0};
   if(vb_on && mode!=MODE_RAW && n>=2 && Emax>=Emin){
     vb_use = vb_prepare(n, Emax, &vb_azb, &vb_sb);
-    if(vb_use){
+    if(vb_use && __builtin_expect(a6c_on,0)){
+      nd_cb = i128_ld(vb_sb) / ipowL_ld_[n];
+      nd_sl = (long double)n / (long double)L;
+      if(a1b0_alive_on){
+        long long e_lo = Emin, e_hi = Emax;
+        int prev_mask = node_mask;
+        a6_cert_outcome_t eo = a6c_ck_c_interval_a1b0(n, vb_sb, Emin, Emax, &node_mask, ck_elo, ck_ehi, &e_lo, &e_hi);
+        if(eo == A6_CERT_DEAD){ a6c_e5_cuts += (Emax - Emin + 1); ck_range_cut += (Emax - Emin + 1); return; }
+        if(prev_mask == ALIVE_BOTH && node_mask != ALIVE_BOTH){
+          if(!resuming){
+            if(node_mask == ALIVE_B0) a1b0_drop_a1++;
+            else if(node_mask == ALIVE_A1) a1b0_drop_b0++;
+          }
+          double qf = (node_mask == ALIVE_B0) ? 2.0 : cur_qfA;
+          node_q0_floor = qf; node_q4_floor = qf;
+          node_par_B0 = (node_mask == ALIVE_B0);
+          req0 = qf / L - 1e-9; req4 = req0;
+        }
+        ck_have_alt = (node_mask == ALIVE_BOTH);
+        if(eo == A6_CERT_ALIVE){
+          long long cut = 0;
+          if(e_lo > Emin){ cut += e_lo - Emin; Emin = e_lo; }
+          if(e_hi < Emax){ cut += Emax - e_hi; Emax = e_hi; }
+          if(Emax < Emin) cut -= (Emin - Emax - 1);
+          if(cut > 0){ a6c_e5_cuts += cut; ck_range_cut += cut; }
+          if(n==t && Emin < (long long)node_q0_floor) Emin = (long long)node_q0_floor;
+        }
+      } else {
+        long long e_lo = Emin, e_hi = Emax;
+        a6_cert_outcome_t eo = a6c_ck_c_interval(n, vb_sb, Emin, Emax, &e_lo, &e_hi);
+        if(eo == A6_CERT_DEAD){ a6c_e5_cuts += (Emax - Emin + 1); ck_range_cut += (Emax - Emin + 1); return; }
+        if(eo == A6_CERT_ALIVE){
+          long long cut = 0;
+          if(e_lo > Emin){ cut += e_lo - Emin; Emin = e_lo; }
+          if(e_hi < Emax){ cut += Emax - e_hi; Emax = e_hi; }
+          if(Emax < Emin) cut -= (Emin - Emax - 1);
+          if(cut > 0){ a6c_e5_cuts += cut; ck_range_cut += cut; }
+        }
+      }
+    } else if(vb_use){
       if(a1b0_alive_on){
         double alt_lo[2], alt_hi[2];
         int prev_mask = node_mask;
@@ -3843,6 +5817,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
   }
   // v0.6.2 (#2): lift O(n) EW_n / AU_n / ph2 / ph4 base sums out of E-loop and tighten [Emin, Emax]
   __int128 ew_base = 0, au_base = 0;
+  int ew_base_ok = 0;
   double En1_nd = 0.0, Ewn1_nd = 0.0, Ewn2_nd = 1.0, ph2_base = 0.0, ph4_base = 0.0;
   double inv_L_binom = 0.0, inv_En1 = 0.0, inv_Ewn1 = 0.0, ewn_cap = 0.0;
   if(n >= 2 && Emax >= Emin){
@@ -3853,24 +5828,36 @@ void rec(int k,double *g,double *roots,int alive_mask){
     inv_En1 = 1.0 / En1_nd;
     inv_Ewn1 = 1.0 / Ewn1_nd;
     ewn_cap = Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12;
+    ew_base_ok = 1;
     for(int i=0;i<n;i++){
-      __int128 tw = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i];
-      if(i&1) ew_base -= tw; else ew_base += tw;
+      if(__builtin_expect(a6c_on,0)){
+        __int128 tw = 0, ttmp = 0;
+        int ovf = __builtin_mul_overflow(ibinom_[t-i][n-i], ipow4_[n-i], &ttmp);
+        ovf |= __builtin_mul_overflow(ttmp, (__int128)E_[i], &tw);
+        if(i&1) ovf |= __builtin_sub_overflow(ew_base, tw, &ew_base);
+        else    ovf |= __builtin_add_overflow(ew_base, tw, &ew_base);
+        if(ovf) ew_base_ok = 0;
+      } else {
+        __int128 tw = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i];
+        if(i&1) ew_base -= tw; else ew_base += tw;
+      }
       __int128 tu = ibinom_[t-i][n-i] * ipow2_[n-i] * (__int128)E_[i];
       if(i&1) au_base -= tu; else au_base += tu;
     }
     if(n & 1) au_base = -au_base; // so AU_[n] = au_base + E for both parities!
     // Pre-loop interval tightening: ew_int >= 1 and Ewn <= Ewn1^2/Ewn2 + 1e-12
     long double ew_max_ld = (long double)L * (long double)binom_[t][n] * ((long double)(Ewn1_nd * Ewn1_nd / Ewn2_nd) + 1e-9L);
-    long double ewb_ld = i128_ld(ew_base);
-    if(n & 1){ // ew_int = ew_base - E in [1, ew_max] => E in [ew_base - ew_max, ew_base - 1]
-      long double lo_d = ewb_ld - ew_max_ld, hi_d = ewb_ld - 1.0L;
-      if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
-      if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
-    } else {   // ew_int = ew_base + E in [1, ew_max] => E in [1 - ew_base, ew_max - ew_base]
-      long double lo_d = 1.0L - ewb_ld, hi_d = ew_max_ld - ewb_ld;
-      if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
-      if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+    if(!a6c_on || ew_base_ok){
+      long double ewb_ld = i128_ld(ew_base);
+      if(n & 1){ // ew_int = ew_base - E in [1, ew_max] => E in [ew_base - ew_max, ew_base - 1]
+        long double lo_d = ewb_ld - ew_max_ld, hi_d = ewb_ld - 1.0L;
+        if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
+        if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+      } else {   // ew_int = ew_base + E in [1, ew_max] => E in [1 - ew_base, ew_max - ew_base]
+        long double lo_d = 1.0L - ewb_ld, hi_d = ew_max_ld - ewb_ld;
+        if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
+        if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+      }
     }
     if(n >= 3 && Emax >= Emin){
       long double aub_ld = i128_ld(au_base);
@@ -3977,6 +5964,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
       }
     } else if(n==t && node_par_B0 && (E&1)) continue;
     E_[n]=E;
+    if(__builtin_expect(a6c_on,0)){
+      a6c_bump_gen(&a6c_cand_gen);
+      vb_ok_[n] = 0; tz_ok_[n] = 0; a6c_T_valid_mask[n] = 0; a6c_EW_ok[n] = 0;
+    }
     double c=((n%2==0)?1.0:-1.0)*((double)E/L);
     double Ewn=0.0;
 
@@ -4071,24 +6062,34 @@ void rec(int k,double *g,double *roots,int alive_mask){
       }
 
       // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w) (O(1) via lifted ew_base!)
-      __int128 ew_int = ew_base + ((n&1) ? -(__int128)E : (__int128)E);
-      if(ew_int < 1) continue;
-      if(a1b0_alive_on){
-        if(n == t && (cm & ALIVE_B0) && (ew_int & 1)){
-          cm &= ~ALIVE_B0;
-          if(cm == 0){ a1b0_par_b0_cuts++; continue; }
-        }
-      } else if(n==t && par_B0 && (ew_int & 1)) continue;
-      EW_[n] = ew_int;
-      Ewn = (double)ew_int * inv_L_binom;
-      if(Ewn > ewn_cap) continue;
-      double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn * inv_Ewn1, t - n)) : ((double)ew_int);
-      if(a1b0_alive_on){
-        if((cm & ALIVE_A1) && Q4_max < cur_qfA - 1e-12) cm &= ~ALIVE_A1;
-        if((cm & ALIVE_B0) && Q4_max < 2.0 - 1e-12)     cm &= ~ALIVE_B0;
-        if(cm == 0) continue;
+      __int128 ew_int = 0;
+      int ew_ok_cand = 1;
+      if(__builtin_expect(a6c_on,0)){
+        ew_ok_cand = a6c_ew_checked(n, ew_base, ew_base_ok, E, &ew_int);
+        if(!ew_ok_cand){ a6c_EW_ok[n] = 0; a6c_e4_guard++; }
       } else {
-        if(Q4_max < cur_q4_floor - 1e-12) continue;
+        ew_int = ew_base + ((n&1) ? -(__int128)E : (__int128)E);
+      }
+      double Q4_max = 0.0;
+      if(ew_ok_cand && ew_int < 1) continue;
+      if(ew_ok_cand){
+        if(a1b0_alive_on){
+          if(n == t && (cm & ALIVE_B0) && (ew_int & 1)){
+            cm &= ~ALIVE_B0;
+            if(cm == 0){ a1b0_par_b0_cuts++; continue; }
+          }
+        } else if(n==t && par_B0 && (ew_int & 1)) continue;
+        EW_[n] = ew_int;
+        Ewn = (double)ew_int * inv_L_binom;
+        if(Ewn > ewn_cap) continue;
+        Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn * inv_Ewn1, t - n)) : ((double)ew_int);
+        if(a1b0_alive_on){
+          if((cm & ALIVE_A1) && Q4_max < cur_qfA - 1e-12) cm &= ~ALIVE_A1;
+          if((cm & ALIVE_B0) && Q4_max < 2.0 - 1e-12)     cm &= ~ALIVE_B0;
+          if(cm == 0) continue;
+        } else {
+          if(Q4_max < cur_q4_floor - 1e-12) continue;
+        }
       }
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
@@ -4126,7 +6127,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
 
       // 3b. v0.4.1 conditional bounds: Energy-LP BEFORE Levinson (skips Levinson + 3x logl on pruned candidates!)
       int have_logQ0 = 0, have_logQ4 = 0;
-      if(vb_use){
+      if(vb_use && (!a6c_on || llabs(E) <= Emax_orig)){
         vb_set_moment(n, E, vb_azb, vb_sb);
         if(smode){
           if(sm_vns >= 0){
@@ -4138,7 +6139,30 @@ void rec(int k,double *g,double *roots,int alive_mask){
         } else if(a1b0_alive_on){
           if(cm & ALIVE_A1){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1, lbA_ck, lbB_ck;
-          if(vb_ck_a1b0_alive(n, Q0_max, Q4_max, &cm, &ck0, &ck1, &lbA_ck, &lbB_ck)){ vb_prunes++; continue; }
+          if(__builtin_expect(a6c_on,0)){
+            double a6c_Q0_hi = 0.0, a6c_Q4_hi = 0.0;
+            int a6c_hq0 = 0, a6c_hq4 = 0;
+            if(n < t){
+              a6c_hq0 = a6_cert_newton_hi(n, t, (__int128)E, (__int128)E_[n-1], ibinom_[t], &a6c_Q0_hi);
+              if(a6c_EW_ok[n] && a6c_EW_ok[n-1])
+                a6c_hq4 = a6_cert_newton_hi(n, t, ew_int, EW_[n-1], ibinom_[t], &a6c_Q4_hi);
+            } else {
+              a6c_Q0_hi = a6_iv_to_d_hi(a6_iv_i128((__int128)E));
+              a6c_hq0 = isfinite(a6c_Q0_hi) && a6c_Q0_hi > 0.0;
+              if(a6c_EW_ok[n]){
+                a6c_Q4_hi = a6_iv_to_d_hi(a6_iv_i128(ew_int));
+                a6c_hq4 = isfinite(a6c_Q4_hi) && a6c_Q4_hi > 0.0;
+              }
+            }
+            if(a6c_ck_a1b0_alive(n, a6c_Q0_hi, a6c_hq0, a6c_Q4_hi, a6c_hq4, &cm)){ vb_prunes++; continue; }
+            /* Keep legacy ck_s_ populated for Step 3b cuts. */
+            ck0 = ck_level(0, n);
+            ck1 = (ck_nvar > 1) ? ck_level(1, n) : ck0;
+            lbA_ck = (cm & ALIVE_A1) ? vb_whole_lb(1, 1, vb_ck_logD(1, 1, ck1, ck0, Q0_max, Q4_max), Q0_max, Q4_max) : (cur_F0 * (1.0 + 1e-6) + 1.0);
+            lbB_ck = (cm & ALIVE_B0) ? vb_whole_lb(0, 0, ck0, Q0_max, Q4_max) : (cur_F0 * (1.0 + 1e-6) + 1.0);
+          } else {
+            if(vb_ck_a1b0_alive(n, Q0_max, Q4_max, &cm, &ck0, &ck1, &lbA_ck, &lbB_ck)){ vb_prunes++; continue; }
+          }
           if(cpa_on && cpa_cut(n)) continue;
           if(tp_ready_[n]){
             int dead = 1;
@@ -4171,8 +6195,38 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(mode==MODE_A1 || mode==MODE_B1 || mode==MODE_A1B0){ cur_logQ0 = log(Q0_max); have_logQ0 = 1; }
           if(mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0){ cur_logQ4 = log(Q4_max); have_logQ4 = 1; }
           double ck0, ck1;
-          double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
-          if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          double lb_ck = 0.0;
+          if(__builtin_expect(a6c_on,0)){
+            double a6c_Q0_hi = 0.0, a6c_Q4_hi = 0.0;
+            int a6c_hq0 = 0, a6c_hq4 = 0;
+            if(n < t){
+              a6c_hq0 = a6_cert_newton_hi(n, t, (__int128)E, (__int128)E_[n-1], ibinom_[t], &a6c_Q0_hi);
+              if(a6c_EW_ok[n] && a6c_EW_ok[n-1])
+                a6c_hq4 = a6_cert_newton_hi(n, t, ew_int, EW_[n-1], ibinom_[t], &a6c_Q4_hi);
+            } else {
+              a6c_Q0_hi = a6_iv_to_d_hi(a6_iv_i128((__int128)E));
+              a6c_hq0 = isfinite(a6c_Q0_hi) && a6c_Q0_hi > 0.0;
+              if(a6c_EW_ok[n]){
+                a6c_Q4_hi = a6_iv_to_d_hi(a6_iv_i128(ew_int));
+                a6c_hq4 = isfinite(a6c_Q4_hi) && a6c_Q4_hi > 0.0;
+              }
+            }
+            if(a6c_ck_mode_prune(n, a6c_Q0_hi, a6c_hq0, a6c_Q4_hi, a6c_hq4)){ vb_prunes++; continue; }
+            /* Keep legacy ck_s_ populated for Step 3b cuts. */
+            ck0 = ck_level(0, n);
+            ck1 = (ck_nvar > 1) ? ck_level(1, n) : ck0;
+            if(mode == MODE_B0) lb_ck = vb_whole_lb(0, 0, ck0, Q0_max, Q4_max);
+            else if(mode == MODE_A0 || mode == MODE_A1 || mode == MODE_B1){
+              int ia_ = (mode == MODE_A0 || mode == MODE_A1), dl_ = (mode == MODE_A1 || mode == MODE_B1);
+              lb_ck = vb_whole_lb(ia_, dl_, vb_ck_logD(ia_, dl_, ck1, ck0, Q0_max, Q4_max), Q0_max, Q4_max);
+            } else {
+              lb_ck = fmin(vb_whole_lb(1, 1, vb_ck_logD(1, 1, ck1, ck0, Q0_max, Q4_max), Q0_max, Q4_max),
+                           vb_whole_lb(0, 0, ck0, Q0_max, Q4_max));
+            }
+          } else {
+            lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
+            if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          }
           if(cpp_on) cpp_step(n);
           if(cpa_on && cpa_cut(n)) continue;
           if(cp_mode){
@@ -4892,6 +6946,14 @@ int main(int argc,char**argv){
     for(int i=0;i<64;i++){ ipowL_ld_[i] = ipowL_[i] ? i128_ld(ipowL_[i]) : 0.0L; inv_ipowL_[i] = ipowL_[i] ? (1.0L / ipowL_ld_[i]) : 0.0L; }
     for(int j=0;j<64;j++) tp_B_[j] = (j <= 2*t) ? (long double)L*(long double)binom_[2*t][j] : 0.0L;
   }
+  if(a6c_on && !a6c_bank_init()){
+    fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 failed a6c_bank_init\n");
+    return 2;
+  }
+  if(a6c_on && !a6c_astra_table_init()){
+    fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 failed a6c_astra_table_init\n");
+    return 2;
+  }
 
   // Elementary AM-GM lower bound on E1: sum y_j >= t * (q_floor / L)^(1/t)
   double base_q_floor = par_B0 ? 2.0 : 1.0;
@@ -4909,6 +6971,11 @@ int main(int argc,char**argv){
     force_q1_zero = 0;   // per E_1 slice; set again below only if the Phi_3 test fires
     EW_[1]=(__int128)4*t*L - (__int128)E1;
     AU_[1]=(__int128)E1 - (__int128)2*t*L; // a_1(u) = -T = e_1(y) - 2t
+    if(__builtin_expect(a6c_on,0)){
+      __int128 ew1_chk = 0;
+      a6c_slice_init(E1);
+      if(a6c_ew_checked(1, 0, 1, E1, &ew1_chk)) EW_[1] = ew1_chk;
+    }
 
     cur_q0_floor = base_q_floor;
     cur_q4_floor = base_q_floor;
@@ -4996,7 +7063,43 @@ int main(int argc,char**argv){
           double ck0 = ck_level(0, 1);
           double ck1 = (ck_nvar > 1) ? ck_level(1, 1) : ck0;
           ci_nalt = 1; ci_n_[0] = 1; ci_n_[1] = 1;
-          if(mode==MODE_B0){ ci_v_[0][0] = 0; ci_req_[0][0] = reqA[0][0]; dead = (ck0 < reqA[0][0]); }
+          if(__builtin_expect(a6c_on,0)){
+            double u0_c = 0.0, u1_c = 0.0, r0_c = 0.0, r1_c = 0.0;
+            if(mode==MODE_B0){
+              ci_v_[0][0] = 0; ci_req_[0][0] = reqA[0][0];
+              int ok0 = a6c_ck_level(0, 1, 0, 0, &u0_c);
+              int gr0 = a6c_get_req0_lo(0, 0, &r0_c);
+              if(ok0 && gr0 && u0_c < r0_c){ dead = 1; a6c_e4_prunes++; }
+              else { dead = 0; if(!ok0 || !gr0) a6c_e4_guard++; }
+            } else if(mode==MODE_A1B0){
+              ci_nalt = 2;
+              ci_v_[0][0] = 1; ci_req_[0][0] = reqA[1][1];
+              ci_v_[1][0] = 0; ci_req_[1][0] = reqA[0][0];
+              int ok0 = a6c_ck_level(0, 1, 0, 0, &u0_c);
+              int ok1 = a6c_ck_level(1, 1, 1, 1, &u1_c);
+              int gr0 = a6c_get_req0_lo(0, 0, &r0_c);
+              int gr1 = a6c_get_req0_lo(1, 1, &r1_c);
+              int deadA = (ok1 && gr1 && u1_c < r1_c);
+              int deadB = (ok0 && gr0 && u0_c < r0_c);
+              if(!ok0 || !ok1 || !gr0 || !gr1) a6c_e4_guard++;
+              if(a1b0_alive_on){
+                if(deadA) root_mask &= ~ALIVE_A1;
+                if(deadB) root_mask &= ~ALIVE_B0;
+                dead = (root_mask == 0);
+              } else {
+                dead = deadA && deadB;
+              }
+              if(dead) a6c_e4_prunes++;
+            } else {
+              int ia = (mode==MODE_A0 || mode==MODE_A1), dl = (mode==MODE_A1 || mode==MODE_B1);
+              ci_v_[0][0] = 1; ci_req_[0][0] = reqA[ia][dl];
+              int ok1 = a6c_ck_level(1, 1, dl, ia, &u1_c);
+              int ok0 = a6c_ck_level(0, 1, 0, 0, &u0_c);
+              int gr1 = a6c_get_req0_lo(ia, dl, &r1_c);
+              if(ok1 && gr1 && u1_c < r1_c){ dead = 1; a6c_e4_prunes++; }
+              else { dead = 0; if(!ok1 || !ok0 || !gr1) a6c_e4_guard++; }
+            }
+          } else if(mode==MODE_B0){ ci_v_[0][0] = 0; ci_req_[0][0] = reqA[0][0]; dead = (ck0 < reqA[0][0]); }
           else if(mode==MODE_A1B0){
             ci_nalt = 2;
             ci_v_[0][0] = 1; ci_req_[0][0] = reqA[1][1];
@@ -5081,7 +7184,7 @@ int main(int argc,char**argv){
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
-  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch);
+  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld a6c_e4_prunes=%lld a6c_e4_extra_dead=%lld a6c_e4_guard=%lld a6c_e5_cuts=%lld a6c_e5_guard=%lld a6c_slice_guard=%lld a6c_m1_prunes=%lld a6c_m1_guard=%lld a6c_m1_budget_hits=%lld a6c_m1_iv_fallback=%lld a6c_m1_psd_calls=%lld a6c_m1_psd_cuts=%lld a6c_m1_exact_steps=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch,a6c_e4_prunes,a6c_e4_extra_dead,a6c_e4_guard,a6c_e5_cuts,a6c_e5_guard,a6c_slice_guard,a6c_m1_prunes,a6c_m1_guard,a6c_m1_budget_hits,a6c_m1_iv_fallback,a6c_m1_psd_calls,a6c_m1_psd_cuts,a6c_m1_exact_steps);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(lf_exact_on && mode!=MODE_RAW && (smode || lf_on)) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());

@@ -34,6 +34,39 @@ def _dec_from_float(x: float) -> decimal.Decimal:
   return decimal.Decimal(f.numerator) / decimal.Decimal(f.denominator)
 
 
+def _frac_from_hex_ld(s: str) -> Fraction:
+  """Parse a C %.21La hex float losslessly into an exact Fraction (preserves 80-bit x87)."""
+  s = s.strip()
+  neg = False
+  if s.startswith("-"):
+    neg = True
+    s = s[1:]
+  elif s.startswith("+"):
+    s = s[1:]
+  if not s.lower().startswith("0x"):
+    raise ValueError(f"not a hex float: {s!r}")
+  mant, exp_s = s[2:].lower().split("p")
+  exp = int(exp_s)
+  if "." in mant:
+    ip, fp = mant.split(".")
+    frac_bits = 4 * len(fp)
+    num = int(ip + fp, 16)
+  else:
+    frac_bits = 0
+    num = int(mant, 16)
+  if neg:
+    num = -num
+  shift = exp - frac_bits
+  if shift >= 0:
+    return Fraction(num << shift, 1)
+  return Fraction(num, 1 << (-shift))
+
+
+def _dec_from_hex_ld(s: str) -> decimal.Decimal:
+  f = _frac_from_hex_ld(s)
+  return decimal.Decimal(f.numerator) / decimal.Decimal(f.denominator)
+
+
 def _dec_ln(x: float) -> decimal.Decimal:
   return _dec_from_float(x).ln()
 
@@ -78,6 +111,48 @@ __attribute__((noinline)) int call_exp_probe(
 __attribute__((noinline)) int call_log_probe(
     const a6_cert_logtab_t *tab, double x, double *lo, double *hi) {
   return a6_cert_log_bounds(tab, x, lo, hi);
+}
+
+__attribute__((noinline)) double call_neg_log1m_full_probe(
+    const a6_cert_logtab_t *tab, double z) {
+  return a6_cert_neg_log1m_full_lo(tab, z);
+}
+
+__attribute__((noinline)) int call_newton_probe(
+    int n, int t, __int128 en, __int128 en1, const __int128 *ib, double *out) {
+  return a6_cert_newton_hi(n, t, en, en1, ib, out);
+}
+
+__attribute__((noinline)) a6_cert_outcome_t call_psd_probe(
+    int k, const double *w, const double *lo, const double *hi,
+    double *olo, double *ohi) {
+  return a6_cert_a8_psd_bounds(k, w, lo, hi, olo, ohi);
+}
+
+__attribute__((noinline)) a6_cert_outcome_t call_c_win_probe(
+    a6_iv_t B_iv, int L, int m, double mlo, double mhi,
+    long long *clo, long long *chi) {
+  return a6_cert_a8_c_window(B_iv, L, m, mlo, mhi, clo, chi);
+}
+
+__attribute__((noinline)) int call_iv_child_probe(
+    a6_iv_t B_iv, long long c, int L, int m, a6_iv_t w_off,
+    a6_iv_t *gn, double *nlo, double *nhi) {
+  return a6_cert_a8_iv_child(B_iv, c, L, m, w_off, gn, nlo, nhi);
+}
+
+__attribute__((noinline)) int call_exact_child_probe(
+    __int128 H, long long c, __int128 Lp1, a6_iv_t ipL2, __int128 L2,
+    int m, a6_iv_t w_off, __int128 *Gn, double *nlo, double *nhi) {
+  return a6_cert_a8_exact_child(H, c, Lp1, ipL2, L2, m, w_off, Gn, nlo, nhi);
+}
+
+__attribute__((noinline)) int call_consts_probe(a6_iv_t *ln2, a6_iv_t *pi) {
+  return a6_cert_init_consts(ln2, pi);
+}
+
+__attribute__((noinline)) a6_iv_t call_cospi_probe(a6_iv_t pi, long long p, long long q) {
+  return a6_iv_cospi(pi, p, q);
 }
 
 static void dump_i128(__int128 x) {
@@ -261,6 +336,153 @@ int main(int argc, char **argv) {
     printf("%d %d\n", ok, isnan(r));
     return 0;
   }
+  if (strcmp(cmd, "fmin_chk") == 0) {
+    int ok = 1;
+    double r = a6_cert_fmin_checked(1.0, NAN, &ok);
+    int ok2 = 1;
+    double r2 = a6_cert_fmin_checked(2.5, -1.5, &ok2);
+    printf("%d %d %d %.17a\n", ok, isnan(r), ok2, r2);
+    return 0;
+  }
+  if (strcmp(cmd, "dir_ops") == 0) {
+    double a = strtod(argv[2], NULL);
+    double b = strtod(argv[3], NULL);
+    printf("%.17a %.17a %.17a %.17a %.17a %.17a %.17a %.17a\n",
+           a6_cert_add_lo(a, b), a6_cert_add_hi(a, b),
+           a6_cert_sub_lo(a, b), a6_cert_sub_hi(a, b),
+           a6_cert_mul_lo(a, b), a6_cert_mul_hi(a, b),
+           a6_cert_div_lo(a, b), a6_cert_div_hi(a, b));
+    return 0;
+  }
+  if (strcmp(cmd, "nlog1m_full") == 0) {
+    a6_cert_logtab_t tab;
+    if (!a6_cert_log_init(&tab)) return 3;
+    double z = strtod(argv[2], NULL);
+    printf("%.17a\n", call_neg_log1m_full_probe(&tab, z));
+    return 0;
+  }
+  if (strcmp(cmd, "consts") == 0) {
+    a6_iv_t ln2, pi;
+    int ok = call_consts_probe(&ln2, &pi);
+    printf("%d %.21La %.21La %.21La %.21La\n", ok, ln2.lo, ln2.hi, pi.lo, pi.hi);
+    return 0;
+  }
+  if (strcmp(cmd, "cospi") == 0) {
+    a6_iv_t ln2, pi;
+    if (!call_consts_probe(&ln2, &pi)) return 3;
+    long long p = strtoll(argv[2], NULL, 10);
+    long long q = strtoll(argv[3], NULL, 10);
+    a6_iv_t r = call_cospi_probe(pi, p, q);
+    printf("%d %.17a %.17a\n", a6_iv_ok(r), a6_iv_to_d_lo(r), a6_iv_to_d_hi(r));
+    return 0;
+  }
+  if (strcmp(cmd, "iv_misc") == 0) {
+    a6_iv_t ln2, pi;
+    if (!call_consts_probe(&ln2, &pi)) return 3;
+    /* i128: INT128_MIN and INT128_MAX */
+    __int128 i_max = (__int128)(((unsigned __int128)1 << 127) - 1);
+    __int128 i_min = -i_max - 1;
+    a6_iv_t vmax = a6_iv_i128(i_max);
+    a6_iv_t vmin = a6_iv_i128(i_min);
+    /* div_pos bad domain */
+    a6_iv_t bad1 = a6_iv_div_pos(a6_iv_pt(1.0L), a6_iv_mk(-1.0L, 1.0L));
+    a6_iv_t bad2 = a6_iv_div_pos(a6_iv_pt(1.0L), a6_iv_pt(0.0L));
+    a6_iv_t lp = a6_iv_log_pt(ln2, 3.0L);
+    a6_iv_t lg = a6_iv_log(ln2, a6_iv_mk(2.0L, 4.0L));
+    printf("%d %d %.21La %.21La %.21La %.21La %d %d %.17a %.17a %.17a %.17a\n",
+           a6_iv_ok(vmax), a6_iv_ok(vmin),
+           vmax.lo, vmax.hi, vmin.lo, vmin.hi,
+           a6_iv_ok(bad1), a6_iv_ok(bad2),
+           a6_iv_to_d_lo(lp), a6_iv_to_d_hi(lp),
+           a6_iv_to_d_lo(lg), a6_iv_to_d_hi(lg));
+    return 0;
+  }
+  if (strcmp(cmd, "newton") == 0) {
+    int n = atoi(argv[2]);
+    int t = atoi(argv[3]);
+    int shift = atoi(argv[4]);
+    __int128 ib[33] = {0};
+    ib[0] = 1;
+    for (int i = 1; i <= t; i++) {
+      for (int j = i; j >= 1; j--) ib[j] += ib[j - 1];
+    }
+    __int128 en = (__int128)strtoll(argv[5], NULL, 10) << shift;
+    __int128 en1 = (__int128)strtoll(argv[6], NULL, 10) << shift;
+    double q_hi = 0.0;
+    int ok = call_newton_probe(n, t, en, en1, ib, &q_hi);
+    printf("%d %.17a\n", ok, q_hi);
+    return 0;
+  }
+  if (strcmp(cmd, "psd_batch") == 0) {
+    /* Read test cases from stdin: k, w[0..k], nu_lo[0..k], nu_hi[0..k]. */
+    int k;
+    while (scanf("%d", &k) == 1) {
+      double w[16], lo[16], hi[16];
+      for (int i = 0; i <= k; i++) if (scanf("%lf", &w[i]) != 1) return 4;
+      for (int i = 0; i <= k; i++) if (scanf("%lf", &lo[i]) != 1) return 4;
+      for (int i = 0; i <= k; i++) if (scanf("%lf", &hi[i]) != 1) return 4;
+      double olo = 0.0, ohi = 0.0;
+      a6_cert_outcome_t st = call_psd_probe(k, w, lo, hi, &olo, &ohi);
+      printf("%d %.17a %.17a\n", (int)st, olo, ohi);
+    }
+    return 0;
+  }
+  if (strcmp(cmd, "psd_bad") == 0) {
+    double w_bad_k[2] = {0.0, 2.0}, lo0[2] = {1.0, 0.0}, hi0[2] = {1.0, 0.0};
+    double w_big[2] = {0x1p41, 1.0};
+    double w_ok[2] = {0.0, 1.0}, lo_nan[2] = {1.0, NAN}, hi_nan[2] = {1.0, 0.0};
+    double olo, ohi;
+    int s1 = (int)call_psd_probe(1, w_bad_k, lo0, hi0, &olo, &ohi);
+    int s2 = (int)call_psd_probe(1, w_big, lo0, hi0, &olo, &ohi);
+    int s3 = (int)call_psd_probe(1, w_ok, lo_nan, hi_nan, &olo, &ohi);
+    /* Non-PSD: w = [-1, 1], nu_0 = 1, nu_1 = 2 -> Q = 2*1 - 2*2 = -2 < 0 */
+    double w_np[2] = {-1.0, 1.0}, lo_np[2] = {1.0, 2.0}, hi_np[2] = {1.0, 2.0};
+    int s4 = (int)call_psd_probe(1, w_np, lo_np, hi_np, &olo, &ohi);
+    printf("%d %d %d %d\n", s1, s2, s3, s4);
+    return 0;
+  }
+  if (strcmp(cmd, "a8_boundary") == 0) {
+    /* ASTRA precision boundary: m=9, L=64, H=2^60+1, c=1 -> exact g_10 = 2^-66 */
+    __int128 H = ((__int128)1 << 60) + 1;
+    __int128 L10 = ((__int128)1 << 60);
+    a6_iv_t B_iv = a6_iv_div_pos(a6_iv_i128(H), a6_iv_i128(L10));
+    a6_iv_t g_next;
+    double nlo = 0.0, nhi = 0.0;
+    int ok = call_iv_child_probe(B_iv, 1, 64, 9, a6_iv_pt(0.0L), &g_next, &nlo, &nhi);
+    /* Mutant: narrow B_iv to binary64 before subtracting c. */
+    a6_iv_t B_narrow = a6_iv_pt((long double)(double)B_iv.lo);
+    a6_iv_t g_bad;
+    double blo = 0.0, bhi = 0.0;
+    int ok_bad = call_iv_child_probe(B_narrow, 1, 64, 9, a6_iv_pt(0.0L), &g_bad, &blo, &bhi);
+    printf("%d %.21La %.21La %d %.21La %.21La\n",
+           ok, g_next.lo, g_next.hi, ok_bad, g_bad.lo, g_bad.hi);
+    return 0;
+  }
+  if (strcmp(cmd, "a8_shift") == 0) {
+    /* ASTRA m=1, L=10, B=-80, F0=3/5, w_-=1/2, w_+=0, nu_1=0 -> c=-76, g_2 != mu_1 */
+    a6_iv_t B_iv = a6_iv_pt(-80.0L);
+    a6_iv_t w_off = a6_iv_pt(-0.5L);
+    double mu_pt = -0.5; /* nu_1 + w_off */
+    long long clo = 0, chi = 0;
+    int st = (int)call_c_win_probe(B_iv, 10, 1, mu_pt, mu_pt, &clo, &chi);
+    /* Mutant: drop w_off shift (pass nu_1 = 0 directly). */
+    long long clo_bad = 0, chi_bad = 0;
+    int st_bad = (int)call_c_win_probe(B_iv, 10, 1, 0.0, 0.0, &clo_bad, &chi_bad);
+    /* Exact child update: H = B * L^2 = -8000, Lpow_2 = 100, ipL_3 = 1000 */
+    __int128 Gn = 0;
+    double enlo = 0.0, enhi = 0.0;
+    int ok_ex = call_exact_child_probe(-8000, -76, 100, a6_iv_pt(1000.0L), 100,
+                                       1, w_off, &Gn, &enlo, &enhi);
+    /* Interval child update */
+    a6_iv_t g2;
+    double inlo = 0.0, inhi = 0.0;
+    int ok_iv = call_iv_child_probe(B_iv, -76, 10, 1, w_off, &g2, &inlo, &inhi);
+    printf("%d %lld %lld %d %lld %lld %d ", st, clo, chi, st_bad, clo_bad, chi_bad, ok_ex);
+    dump_i128(Gn);
+    printf(" %.17a %.17a %d %.21La %.21La %.17a %.17a\n",
+           enlo, enhi, ok_iv, g2.lo, g2.hi, inlo, inhi);
+    return 0;
+  }
   if (strcmp(cmd, "a8_g1_max") == 0) {
     __int128 g1 = 0;
     int ok = a6_cert_a8_g1(0, INT64_MAX, 1, 5, &g1);
@@ -366,15 +588,15 @@ class TestA6CertArith(unittest.TestCase):
     self.assertIn("control_fma_probe", sections)
     self.assertTrue(fused_re.search(sections["control_fma_probe"]),
                     "control_fma_probe did not emit a fused instruction")
-    # Every a6_cert_* helper except lat_rem_hi (explicit fma) must have zero fused ops.
+    # Every a6_cert_* / a6_iv_* helper except lat_rem_hi (explicit fma) must have zero fused ops.
     checked = 0
     for name, body in sections.items():
-      if name.startswith("a6_cert_"):
+      if name.startswith("a6_cert_") or name.startswith("a6_iv_"):
         checked += 1
         if name.startswith("a6_cert_lat_rem_hi"):
           continue
         self.assertIsNone(fused_re.search(body), f"unexpected FMA fusion in {name}")
-    self.assertGreaterEqual(checked, 1)
+    self.assertGreaterEqual(checked, 10)
 
   def test_even_k_and_f0_counterexample_n57(self):
     a = (39.0 / 32.0) * math.ldexp(1.0, -847)
@@ -529,6 +751,179 @@ class TestA6CertArith(unittest.TestCase):
           G = [-1, g1_exact.numerator] + [i * 3 - 5 for i in range(2, m + 1)]
           D = [j * j + 1 for j in range(m + 3)]
           self.assertEqual(h_got, sum(G[i] * D[m + 2 - i] * (L ** (m - i)) for i in range(m + 1)))
+
+  def test_ws1_fmin_directed_ops_and_neg_log1m_full(self):
+    zs = [0.0, 0.25, math.nextafter(0.25, 1.0), 0.5, 0.9, 0.99, 0.9999]
+    bad_zs = [-1e-15, 1.0, float("nan")]
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        ok1, isn, ok2, r2 = self._run(exe, "fmin_chk").split()
+        self.assertEqual((ok1, isn, ok2), ("0", "1", "1"))
+        self.assertEqual(float.fromhex(r2), -1.5)
+        # Directed arithmetic
+        a, b = 1.0 + math.ldexp(1.0, -52), 3.0
+        parts = [float.fromhex(x) for x in self._run(exe, "dir_ops", a.hex(), b.hex()).split()]
+        fa, fb = Fraction(a), Fraction(b)
+        self.assertLessEqual(Fraction(parts[0]), fa + fb)
+        self.assertGreaterEqual(Fraction(parts[1]), fa + fb)
+        self.assertLessEqual(Fraction(parts[2]), fa - fb)
+        self.assertGreaterEqual(Fraction(parts[3]), fa - fb)
+        self.assertLessEqual(Fraction(parts[4]), fa * fb)
+        self.assertGreaterEqual(Fraction(parts[5]), fa * fb)
+        self.assertLessEqual(Fraction(parts[6]), fa / fb)
+        self.assertGreaterEqual(Fraction(parts[7]), fa / fb)
+        # Division by zero returns NAN
+        div_parts = [float.fromhex(x) for x in self._run(exe, "dir_ops", (1.0).hex(), (0.0).hex()).split()]
+        self.assertTrue(math.isnan(div_parts[6]) and math.isnan(div_parts[7]))
+        # neg_log1m_full_lo
+        for z in zs:
+          got = float.fromhex(self._run(exe, "nlog1m_full", z.hex()))
+          exact = -_dec_ln(1.0 - z)
+          self.assertLessEqual(_dec_from_float(got), exact)
+          if z == 0.25:
+            self.assertLess(float(exact - _dec_from_float(got)), 0.000248)
+          if z in (0.5, 0.99):
+            self.assertLess(float(exact - _dec_from_float(got)), 1e-13)
+        for z in bad_zs:
+          got = float.fromhex(self._run(exe, "nlog1m_full", repr(z)))
+          self.assertTrue(math.isnan(got))
+
+  def test_ws1_iv_consts_cospi_and_i128(self):
+    ln2_exact = decimal.Decimal(2).ln()
+    # High-precision pi (60 digits)
+    pi_exact = decimal.Decimal("3.14159265358979323846264338327950288419716939937510582097494")
+    cos_cases = [(0, 1), (1, 6), (1, 4), (1, 3), (1, 2), (2, 3), (3, 4), (1, 1), (-1, 5), (7, 13)]
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        parts = self._run(exe, "consts").split()
+        self.assertEqual(parts[0], "1")
+        ln2_lo = _dec_from_hex_ld(parts[1])
+        ln2_hi = _dec_from_hex_ld(parts[2])
+        pi_lo = _dec_from_hex_ld(parts[3])
+        pi_hi = _dec_from_hex_ld(parts[4])
+        self.assertLessEqual(ln2_lo, ln2_exact)
+        self.assertGreaterEqual(ln2_hi, ln2_exact)
+        self.assertLess(ln2_hi - ln2_lo, decimal.Decimal("1e-17"))
+        self.assertLessEqual(pi_lo, pi_exact)
+        self.assertGreaterEqual(pi_hi, pi_exact)
+        self.assertLess(pi_hi - pi_lo, decimal.Decimal("1e-16"))
+        for p, q in cos_cases:
+          ok_s, lo_s, hi_s = self._run(exe, "cospi", str(p), str(q)).split()
+          self.assertEqual(ok_s, "1")
+          lo, hi = float.fromhex(lo_s), float.fromhex(hi_s)
+          exact = math.cos(math.pi * p / q)
+          self.assertLessEqual(lo, exact + 1e-15)
+          self.assertGreaterEqual(hi, exact - 1e-15)
+          self.assertLess(hi - lo, 1e-14)
+        misc = self._run(exe, "iv_misc").split()
+        self.assertEqual((misc[0], misc[1]), ("1", "1"))
+        i_max = decimal.Decimal((1 << 127) - 1)
+        i_min = decimal.Decimal(-(1 << 127))
+        self.assertLessEqual(_dec_from_hex_ld(misc[2]), i_max)
+        self.assertGreaterEqual(_dec_from_hex_ld(misc[3]), i_max)
+        self.assertLessEqual(_dec_from_hex_ld(misc[4]), i_min)
+        self.assertGreaterEqual(_dec_from_hex_ld(misc[5]), i_min)
+        self.assertEqual((misc[6], misc[7]), ("0", "0"))
+        self.assertLessEqual(_dec_from_float(float.fromhex(misc[8])), decimal.Decimal(3).ln())
+        self.assertGreaterEqual(_dec_from_float(float.fromhex(misc[9])), decimal.Decimal(3).ln())
+        self.assertLessEqual(_dec_from_float(float.fromhex(misc[10])), decimal.Decimal(2).ln())
+        self.assertGreaterEqual(_dec_from_float(float.fromhex(misc[11])), decimal.Decimal(4).ln())
+
+  def test_ws1_newton_hi(self):
+    cases = [
+        (2, 6, 0, 50, 20),     # small (< 2^52)
+        (4, 10, 0, 1200, 400), # small
+        (3, 8, 55, 7, 3),      # large (>= 2^52 -> x87 fallback)
+        (5, 12, 60, 11, 5),    # large
+    ]
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        for n, t, sh, e_n, e_n1 in cases:
+          ok_s, q_s = self._run(exe, "newton", str(n), str(t), str(sh), str(e_n), str(e_n1)).split()
+          self.assertEqual(ok_s, "1")
+          en = e_n << sh
+          en1 = e_n1 << sh
+          cn = math.comb(t, n)
+          cn1 = math.comb(t, n - 1)
+          exact = Fraction(en, cn) * (Fraction(en * cn1, en1 * cn) ** (t - n))
+          self.assertGreaterEqual(Fraction(float.fromhex(q_s)), exact)
+
+  def test_ws1_a8_psd_bounds_50_plus(self):
+    rng = random.Random(20270102)
+    # Build 55 exact rational PSD Toeplitz matrices via positive sums of cosines:
+    # nu_d = sum_j c_j * cos(d * theta_j)
+    cases = []
+    for idx in range(55):
+      k = 15 if idx < 5 else rng.randint(0, 15)
+      n_atoms = rng.randint(2, 6)
+      atoms = [(Fraction(rng.randint(1, 10), 10), rng.uniform(0.0, math.pi)) for _ in range(n_atoms)]
+      nu_exact = [sum(float(a) * math.cos(d * th) for a, th in atoms) for d in range(k + 2)]
+      # Exact small outward pad around float cosines
+      nu_lo = [nu_exact[d] - 1e-12 for d in range(k + 1)]
+      nu_hi = [nu_exact[d] + 1e-12 for d in range(k + 1)]
+      w = [rng.uniform(-2.0, 2.0) for _ in range(k)] + [1.0]
+      cases.append((k, w, nu_lo, nu_hi, nu_exact[k + 1]))
+
+    lines = []
+    for k, w, lo, hi, _ in cases:
+      lines.append(str(k))
+      lines.append(" ".join(repr(x) for x in w))
+      lines.append(" ".join(repr(x) for x in lo))
+      lines.append(" ".join(repr(x) for x in hi))
+    stdin_data = "\n".join(lines) + "\n"
+
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # Invalid/bad inputs + non-PSD DEAD
+        self.assertEqual(self._run(exe, "psd_bad"), "0 0 0 2")
+        res = subprocess.run([str(exe), "psd_batch"], input=stdin_data,
+                             capture_output=True, text=True, check=True)
+        out_lines = [ln.strip() for ln in res.stdout.strip().splitlines() if ln.strip()]
+        self.assertEqual(len(out_lines), len(cases))
+        for (k, _w, _lo, _hi, nu_next), out in zip(cases, out_lines):
+          st_s, olo_s, ohi_s = out.split()
+          self.assertEqual(st_s, "1")
+          olo, ohi = float.fromhex(olo_s), float.fromhex(ohi_s)
+          self.assertLessEqual(olo, nu_next + 1e-10)
+          self.assertGreaterEqual(ohi, nu_next - 1e-10)
+
+  def test_ws1_a8_boundary_and_shift_mutants(self):
+    exact_g10 = Fraction(1, 1 << 66)
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # ASTRA precision boundary: m=9, L=64, H=2^60+1, c=1 -> g_10 = 2^-66
+        parts = self._run(exe, "a8_boundary").split()
+        self.assertEqual(parts[0], "1")
+        glo, ghi = _frac_from_hex_ld(parts[1]), _frac_from_hex_ld(parts[2])
+        self.assertGreater(glo, 0)
+        self.assertLessEqual(glo, exact_g10)
+        self.assertGreaterEqual(ghi, exact_g10)
+        # Mutant: narrowing B_iv to binary64 before - c collapses g_10 to 0.
+        self.assertEqual(parts[3], "1")
+        bad_hi = _frac_from_hex_ld(parts[5])
+        self.assertLess(bad_hi, exact_g10)
+
+        # ASTRA m=1, L=10, B=-80, w_-=1/2, w_+=0, nu_1=0 -> c=-76 inside [c_lo, c_hi]
+        sh = self._run(exe, "a8_shift").split()
+        self.assertEqual(sh[0], "1")
+        clo, chi = int(sh[1]), int(sh[2])
+        self.assertLessEqual(clo, -76)
+        self.assertGreaterEqual(chi, -76)
+        # Mutant: dropping w_off loses c=-76
+        clo_bad, chi_bad = int(sh[4]), int(sh[5])
+        self.assertFalse(clo_bad <= -76 <= chi_bad)
+        # Exact child: G_2 = -400 (so g_2 = -0.4), mu_1 = -0.5, nu_1 = 0.0
+        self.assertEqual(sh[6], "1")
+        self.assertEqual(int(sh[7]), -400)
+        self.assertLessEqual(float.fromhex(sh[8]), 0.0)
+        self.assertGreaterEqual(float.fromhex(sh[9]), 0.0)
+        # Interval child: g_2 encloses -0.4 (distinct from mu_1 = -0.5)
+        self.assertEqual(sh[10], "1")
+        g2_lo, g2_hi = _dec_from_hex_ld(sh[11]), _dec_from_hex_ld(sh[12])
+        self.assertLessEqual(g2_lo, decimal.Decimal("-0.4"))
+        self.assertGreaterEqual(g2_hi, decimal.Decimal("-0.4"))
+        self.assertLessEqual(float.fromhex(sh[13]), 0.0)
+        self.assertGreaterEqual(float.fromhex(sh[14]), 0.0)
 
 
 if __name__ == "__main__":
