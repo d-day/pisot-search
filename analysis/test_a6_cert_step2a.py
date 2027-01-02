@@ -70,6 +70,25 @@ class TestA6CertStep2a(unittest.TestCase):
         m = re.search(r"a6c_vb_prep=(\d+)", r_on.stderr)
         self.assertIsNotNone(m)
         self.assertGreater(int(m.group(1)), 0)
+        mm = re.search(r"a6c_a8_horner_mismatch=(\d+)", r_on.stderr)
+        self.assertIsNotNone(mm)
+        self.assertEqual(int(mm.group(1)), 0)
+
+  def test_step2b_horner_and_lat_shadow_on_l7_slice(self):
+    # L=7 activates weigh-in (A.8); cap nodes to keep test fast while exercising real DFS.
+    args = ["7", "7", "23", "2", "50000"]
+    r_off = self._run(args, {"ENUM_Q_MODE": "B0", "ENUM_Q_WEIGHIN": "1"})
+    r_on = self._run(args, {"ENUM_Q_MODE": "B0", "ENUM_Q_WEIGHIN": "1", "ENUM_Q_ELBOWROOM_CERT": "1"})
+    self.assertEqual(r_off.returncode, 0)
+    self.assertEqual(r_on.returncode, 0)
+    self.assertEqual(r_off.stdout, r_on.stdout)
+    self.assertIn("a6c_a8_horner_mismatch=0", r_on.stderr)
+    m_h = re.search(r"a6c_a8_horner_ok=(\d+)", r_on.stderr)
+    m_g = re.search(r"a6c_a8_g1_ok=(\d+)", r_on.stderr)
+    self.assertIsNotNone(m_h)
+    self.assertIsNotNone(m_g)
+    self.assertGreater(int(m_g.group(1)), 0)
+    self.assertGreaterEqual(int(m_h.group(1)), 0)
 
   def test_startup_refusals(self):
     bad = [
