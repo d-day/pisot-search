@@ -4,7 +4,7 @@
 usage: replay_job.py OUT WORKERS [--cells A13.1.4 ...] [--lines N] [--window-lines N]
                      [--max-windows N] [--max-sec S] [--max-minutes M] [--min-depth N]
                      [--seeds FILE] [--no-second-eval] [--cflags=FLAGS]
-                     [--feed DIR] [--allow-resume-mismatch]
+                     [--feed DIR] [--allow-resume-mismatch] [--elbowroom-margins] [--b1-trace]
 
 Run it with `job.py start ID --code runs/ID --workdir analysis/cube-pair
 --program "replay_job.py {out} {workers}" ...` (docs/JOBS.md, "Program jobs").
@@ -43,7 +43,8 @@ every requested cell started, every window had an expected enum_q exit status, e
 no unconfirmed kill, wrong mask, bad line or full-check difference, and (A1B0 cells) the second
 evaluator confirmed every kill, mask and score.
 
-It never prunes and changes no answer: the probe only counts. Nothing here is a proof step.
+--elbowroom-margins enables experimental margins; --b1-trace accepts B1 cells and replays
+CP traces with replay_c.py. Both are opt-in research paths; neither is a proof run.
 """
 import argparse
 import concurrent.futures
@@ -70,7 +71,7 @@ from job_helpers import DashboardFeed  # noqa: E402
 DEFAULT_CELLS = ('A13.1.4', 'A13.1.5', 'A13.1.6', 'A13.1.7', 'A13.1.8',
                  'A13.0.5', 'A13.0.6', 'A13.0.7', 'A13.0.8')
 CFLAGS = '-O3 -fno-math-errno -march=native'
-CELL = re.compile(r'^A(\d+)\.([01])\.(\d+)$')
+CELL = re.compile(r'^([AB])(\d+)\.([01])\.(\d+)$')
 CHUNKS = 64
 GOLD1, GOLD2 = 0.6180339887498949, 0.7548776662466927      # low-discrepancy steps (plastic number)
 SUM_KEYS = ('lines', 'bit_kills', 'prefix_kills', 'unconfirmed_kills', 'wrong_masks', 'missed_kills',
@@ -102,7 +103,7 @@ def write_json(path, obj):
 
 
 def build_manifest(a):
-    return {
+    manifest = {
         'v': 1,
         'cflags': a.cflags,
         'min_depth': a.min_depth,
@@ -115,6 +116,10 @@ def build_manifest(a):
             'second_eval.py': sha256_file(os.path.join(HERE, 'second_eval.py')),
         },
     }
+    if getattr(a, 'elbowroom_margins', False) or getattr(a, 'b1_trace', False):
+        manifest.update(elbowroom_margins=a.elbowroom_margins, b1_trace=a.b1_trace)
+        manifest['code_sha256']['replay_c.py'] = sha256_file(os.path.join(HERE, 'replay_c.py'))
+    return manifest
 
 
 def check_manifest(out, manifest, has_windows, allow_mismatch=False):
@@ -161,6 +166,8 @@ def window_bad(r, no_second):
     st = rep and rep.get('stats')
     if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS):
         return True
+    if r['mode'] == 'B1':
+        return st.get('lines') != r['lines'] or any(st.get(k) for k in ('wrong_prunes', 'wrong_local', 'a_mismatch', 'bad'))
     if r['mode'] == 'A1B0' and not no_second:
         sec = r.get('second')
         sst = sec and sec.get('stats')
@@ -172,9 +179,12 @@ def window_bad(r, no_second):
 def parse_cell(label):
     m = CELL.match(label)
     if not m:
-        raise SystemExit(f'cell {label!r} is not of the form A<t>.<delta>.<L> (A1B0 and A0 trees only)')
-    t, delta, L = (int(x) for x in m.groups())
-    return t, delta, L, ('A1B0' if delta else 'A0')
+        raise SystemExit(f'cell {label!r} must be A<t>.<delta>.<L> or B<t>.1.<L>')
+    case, ts, ds, ls = m.groups()
+    t, delta, L = map(int, (ts, ds, ls))
+    if case == 'B' and delta != 1:
+        raise SystemExit('B cells must use delta 1')
+    return t, delta, L, ('B1' if case == 'B' else ('A1B0' if delta else 'A0'))
 
 
 def candidates(t, L, ceil):
@@ -233,7 +243,7 @@ def build(out, cflags):
     return exe
 
 
-def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth=0):
+def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth=0, elbowroom_margins=False, b1_trace=False):
     """Run enum_q on one window; returns (trace lines kept, enum_q exit status, seconds, stop_reason).
 
     With min_depth, only trace lines for prefixes of that depth or deeper are kept and counted."""
@@ -244,8 +254,13 @@ def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth
     os.mkfifo(fifo)
     env = {k: v for k, v in os.environ.items() if not k.startswith('ENUM_Q_')}
     env.update(q_search.RESEARCH_DEFAULTS)                      # the settings a node runs with
-    env.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2', ENUM_Q_CUBE_PAIR_PROBE_A='1',
-               ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=fifo)
+    env.update(ENUM_Q_MODE=mode, ENUM_Q_TRACE='2')
+    if not b1_trace:
+        env.update(ENUM_Q_CUBE_PAIR_PROBE_A='1', ENUM_Q_CUBE_PAIR_PROBE_A_TRACE=fifo)
+    if elbowroom_margins:
+        env['ENUM_Q_ELBOWROOM_MARGINS'] = '1'
+    if b1_trace:
+        env['ENUM_Q_CUBE_PAIR_TRACE'] = fifo
     args = [exe, str(t), str(L), str(ceil.numerator), str(ceil.denominator)]
     for lo, hi in ranges:
         args += [str(lo), str(hi)]
@@ -262,8 +277,8 @@ def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth
                     buf += chunk
                     *lines, buf = buf.split(b'\n')
                     for ln in lines:
-                        if kept < cap and ln.startswith(b'CPA ') and \
-                                (not min_depth or int(ln.split(b' ', 5)[4]) >= min_depth):
+                        if kept < cap and ln.startswith(b'CP ' if b1_trace else b'CPA ') and \
+                                (not min_depth or int(ln.split()[4]) >= min_depth):
                             tf.write(ln + b'\n')
                             kept += 1
                 elif proc.poll() is not None:
@@ -288,8 +303,8 @@ def run_window(exe, out, name, mode, t, L, ceil, ranges, cap, max_sec, min_depth
     return kept, status, time.time() - t0, stop_reason
 
 
-def replay(trace):
-    p = subprocess.run([sys.executable, os.path.join(HERE, 'replay_a.py'), trace],
+def replay(trace, b1_trace=False):
+    p = subprocess.run([sys.executable, os.path.join(HERE, 'replay_c.py' if b1_trace else 'replay_a.py'), trace],
                        capture_output=True, text=True)
     try:
         st = json.loads(p.stdout.strip().splitlines()[-1])
@@ -325,6 +340,9 @@ def merge(total, st):
         d = total.setdefault(key, {})
         for k, v in st.get(key, {}).items():
             d[k] = d.get(k, 0) + v
+    for k in ('wrong_prunes', 'wrong_local', 'exact_kills_missed', 'prunes'):
+        if k in st:
+            total[k] = total.get(k, 0) + st[k]
     total['max_value_gap'] = max(total.get('max_value_gap', 0.0), st.get('max_value_gap', 0.0))
     total['max_enclosure_width'] = max(total.get('max_enclosure_width', 0.0), st.get('max_enclosure_width', 0.0))
 
@@ -346,6 +364,8 @@ def main(argv=None):
                     help='JSON-lines file of prefixes E_1..E_K to use as windows for the cells it names')
     ap.add_argument('--no-second-eval', action='store_true',
                     help='skip the independent second evaluator (A1B0 cells only run it by default)')
+    ap.add_argument('--elbowroom-margins', action='store_true', help='enable experimental margins')
+    ap.add_argument('--b1-trace', action='store_true', help='replay B1 cube-pair CP traces with replay_c.py')
     ap.add_argument('--cflags', default=CFLAGS)
     ap.add_argument('--feed', default=None,
                     help='dashboard run folder for run.json, ckpt/, results.jsonl and stages.json '
@@ -357,12 +377,14 @@ def main(argv=None):
     os.makedirs(os.path.join(out, 'traces'), exist_ok=True)
     rec_path = os.path.join(out, 'windows.jsonl')
     parsed = [parse_cell(label) for label in a.cells]             # a bad label stops the run before the build
+    if any((mode == 'B1') != a.b1_trace for _, _, _, mode in parsed):
+        ap.error('--b1-trace requires only B1 cells; B1 cells require --b1-trace')
     manifest = build_manifest(a)
     check_manifest(out, manifest, os.path.exists(rec_path), a.allow_resume_mismatch)
 
     t_start = time.time()
     feed = DashboardFeed(out_dir=out, run_dir=a.feed, total_steps=len(a.cells), sampled=True,
-                         cells=[('A', t, delta, L) for t, delta, L, _ in parsed])
+                         cells=[('B' if mode == 'B1' else 'A', t, delta, L) for t, delta, L, mode in parsed])
     feed.update(result='building')
 
     done = {}
@@ -385,7 +407,8 @@ def main(argv=None):
     def one_window(label, mode, t, L, ceil, ranges, name):
         """Generate one window's trace and replay it; one worker thread does both."""
         kept, status, secs, stop_reason = run_window(exe, out, name, mode, t, L, ceil, ranges,
-                                                     a.window_lines, a.max_sec, a.min_depth)
+                                                     a.window_lines, a.max_sec, a.min_depth,
+                                                     a.elbowroom_margins, a.b1_trace)
         rec = dict(name=name, cell=label, mode=mode, e1=ranges[0][0], ranges=[list(r) for r in ranges],
                    lines=kept, enum_status=status, stop_reason=stop_reason,
                    enum_ok=enum_status_ok(status, stop_reason), seconds=round(secs, 2))
@@ -394,7 +417,7 @@ def main(argv=None):
             if os.path.exists(trace):
                 os.unlink(trace)
         else:
-            rc, st, errtail = replay(trace)
+            rc, st, errtail = replay(trace, a.b1_trace)
             rec['replay'] = dict(rc=rc, stats=st, err=errtail)
             if second_wanted(mode):
                 rc, st, errtail = second_eval(trace)
@@ -402,13 +425,17 @@ def main(argv=None):
         return rec
 
     for label, (t, delta, L, mode) in zip(a.cells, parsed):
-        cell = ('A', t, delta, L)
-        ceil = q_search.ceiling('A', t, delta, L)
+        case = 'B' if mode == 'B1' else 'A'
+        cell = (case, t, delta, L)
+        ceil = q_search.ceiling(case, t, delta, L)
         have = sum(r['lines'] for r in done.values() if r['cell'] == label)
         tried, stopped[label] = 0, 'windows'
         cell_t0 = time.time()
         if deadline and time.time() > deadline and have == 0:
             stopped[label] = 'time'
+            if a.b1_trace or a.elbowroom_margins:
+                feed.finish_cell(cell, ok=False, extra={'reason': 'unstarted: deadline'})
+                feed.record_step(0, ok=False)
             continue
         started_cells.add(label)
         feed.start_cell(cell)
@@ -449,9 +476,11 @@ def main(argv=None):
                   f'{int(time.time() - t_start)} s', flush=True)
             feed.start_cell(cell)
             feed.update(now=label, now_sec=time.time() - cell_t0)
+        if have >= a.lines:
+            stopped[label] = 'lines'
         # a restart can leave a window with lines but no replay (it was killed in between)
         for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' not in r]:
-            rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'))
+            rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'), a.b1_trace)
             r['replay'] = dict(rc=rc, stats=st, err=errtail)
         # likewise a window that has a replay but no second evaluation
         for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' in r
@@ -459,8 +488,12 @@ def main(argv=None):
             rc, st, errtail = second_eval(os.path.join(out, 'traces', r['name'] + '.trace'))
             r['second'] = dict(rc=rc, stats=st, err=errtail)
         cell_recs = [r for r in done.values() if r['cell'] == label]
-        cell_bad = sorted(r['name'] for r in cell_recs if window_bad(r, a.no_second_eval))
+        cell_bad = sorted(r['name'] for r in cell_recs if window_bad(r, a.no_second_eval) or
+                          ((a.b1_trace or a.elbowroom_margins) and r['lines'] > 0 and not os.path.isfile(
+                              os.path.join(out, 'traces', r['name'] + '.trace'))))
         extra = {'lines': have, 'windows': len(cell_recs), 'elapsed': round(time.time() - cell_t0, 3)}
+        if (a.b1_trace or a.elbowroom_margins) and (have == 0 or stopped[label] != 'lines' or any(r.get('stop_reason') == 'max_sec' for r in cell_recs)):
+            cell_bad.append('incomplete')
         if cell_bad:
             extra.update(failed_window_count=len(cell_bad), failed_windows=cell_bad[:20])
         feed.finish_cell(cell, ok=not cell_bad, extra=extra)
@@ -480,7 +513,7 @@ def main(argv=None):
             continue
         rep = r.get('replay')
         st = rep and rep.get('stats')
-        if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS):
+        if not st or rep['rc'] != 0 or any(st.get(k) for k in FAIL_KEYS) or (r['mode'] == 'B1' and window_bad(r, a.no_second_eval)):
             if r['name'] not in bad:
                 bad.append(r['name'])
         if st:
@@ -503,7 +536,14 @@ def main(argv=None):
     zero_line_cells = [c for c in a.cells if c in started_cells
                        and sum(r['lines'] for r in done.values() if r['cell'] == c) == 0]
     incomplete_cells = [c for c in a.cells if stopped.get(c) in ('time', 'windows')]
+    if a.b1_trace or a.elbowroom_margins:
+        bad.extend(r['name'] for r in done.values() if r['lines'] > 0 and
+                   not os.path.isfile(os.path.join(out, 'traces', r['name'] + '.trace')) and r['name'] not in bad)
+        bad.extend(r['name'] for r in done.values() if r.get('stop_reason') == 'max_sec' and r['name'] not in bad)
     ok = not bad and not unstarted_cells and total.get('lines', 0) > 0
+    if a.b1_trace or a.elbowroom_margins:
+        ok = ok and not zero_line_cells and not incomplete_cells
+        ok = ok and not any(r.get('stop_reason') == 'max_sec' for r in done.values())
     summary = dict(
         ok=ok,
         windows=sum(1 for r in done.values() if r['lines']),
@@ -539,6 +579,8 @@ def main(argv=None):
         lines.append(f'unstarted_cells: {unstarted_cells}')
     if zero_line_cells:
         lines.append(f'zero_line_cells: {zero_line_cells}')
+    if incomplete_cells:
+        lines.append(f'incomplete_cells: {incomplete_cells}')
     with open(os.path.join(out, 'report.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     feed.update(now='', result='PASSED' if ok else 'FAILED')
