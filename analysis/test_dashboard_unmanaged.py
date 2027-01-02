@@ -20,7 +20,8 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read
 
 def test_static_wiring():
     # the cost KPI, the sparkline legend, the Bench vCPUs and the merged feeds all use it
-    assert 'liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length' in HTML
+    cond = open(os.path.join(REPO, 'docs', 'dashboard', 'renderall.js'), encoding='utf-8').read()  # the conductor moved out; the page loads both
+    assert 'liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length' in HTML + cond
     feeds = open(os.path.join(REPO, 'docs', 'dashboard', 'feeds.js'), encoding='utf-8').read()  # the merger moved out; the page loads both
     assert 'unmanaged: mergeUnmanaged(live.map(x => x.data))' in HTML + feeds
     # the activity chart's legend never says "unmanaged" (it shows the CPU or throughput figure only)

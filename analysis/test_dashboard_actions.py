@@ -504,10 +504,11 @@ def test_queued_dashboard_decisions():
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'found.js')).read()  # so did the found banner
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'feeds.js')).read()  # so did the feed merges
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heatmap.js')).read()  # so did the heat grid renderer
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'renderall.js')).read()  # so did the conductor
     # 4: coverage-by-t deleted entirely.
     assert 'covList' not in html and 'Coverage by Half-Degree' not in html
     # 1: shared-ledger totals take max, never sum across feeds.
-    assert "sharedMax('completed_tasks')" in html
+    assert "sharedMax('completed_tasks')" in shipped
     assert 'completed_tasks: Math.max(0,' in shipped
     assert 'valid.reduce((s, x) => s + (x.data.completed_tasks' not in html
     # 2: provider cards removed entirely (stale-throughput claim went with them).
@@ -541,7 +542,7 @@ def test_queued_dashboard_decisions():
         assert short in html, short
     assert 'function fmtCount(n)' in shipped
     assert '${fmtCount(undecidedCount)}' in shipped
-    assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
+    assert 'fmtShort(totSurv)' in shipped and 'fmtShort(totDead)' in shipped
     # Skipped decisions stay out.
     assert '>OPEN<' not in html and 'proof-status strip' not in html
     assert 'burn-down' not in html and 'burndown' not in html
