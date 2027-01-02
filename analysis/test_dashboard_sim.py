@@ -200,10 +200,11 @@ def test_off_unless_asked():
     # The buttons are always on the page; only the switch decides whether anything is simulated.
     assert html.count('<script src="dashboard_sim.js"></script>') == 1, 'the page must name the simulator script once'
     assert '<section id="simHost" class="card"></section>' in html, 'the simulator panel is always on the page'
+    shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the loop moved out; the page loads both
     assert "PisotSim.mount(simHost, undefined, simToggled, params.has('simulate'))" in html, 'the switch starts off unless ?simulate'
-    assert 'if (simOn()) return simTick();' in html, 'a poll must be skipped only while the switch is on'
-    assert 'simOn() ? undefined : pulses.get(id)' in html, 'no real pulse may be laid over a simulated feed'
-    assert 'if (simOn()) { realFull = ' in html, 'a poll finishing while the switch is on must not replace the simulated feeds'
+    assert 'if (simOn()) return simTick();' in shipped, 'a poll must be skipped only while the switch is on'
+    assert 'simOn() ? undefined : pulses.get(id)' in shipped, 'no real pulse may be laid over a simulated feed'
+    assert 'if (simOn()) { realFull = ' in shipped, 'a poll finishing while the switch is on must not replace the simulated feeds'
     with open(SIM, encoding='utf-8') as f:
         sim = f.read()
     for word in ('fetch(', 'XMLHttpRequest', 'WebSocket', 'sendBeacon', 'localStorage', 'cookie'):

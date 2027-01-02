@@ -100,7 +100,8 @@ console.log(JSON.stringify(out));""" % code).encode())
 
 
 def test_the_relay_switches_it_on():
-    assert "pl.snapshot === true" in HTML and "'pisot.snapshot', url.replace(/^ws/, 'http').replace(/\\/ws$/, '/snapshot')" in HTML
+    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the relay socket moved out; the page loads both
+    assert "pl.snapshot === true" in shipped and "'pisot.snapshot', url.replace(/^ws/, 'http').replace(/\\/ws$/, '/snapshot')" in shipped
     files = sorted(glob.glob(os.path.join(REPO, 'cluster', 'relay', 'test', '*.test.mjs')))
     assert any('snapshot' in f for f in files), files
     r = subprocess.run(['node', '--test', *files], capture_output=True, timeout=120)

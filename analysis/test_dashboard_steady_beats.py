@@ -99,7 +99,8 @@ def test_steady_beats():
 
 
 def test_wiring():
-    assert 'if (!simOn()) paceBeat(pl);' in PAGE
+    shipped = PAGE + open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the relay socket moved out; the page loads both
+    assert 'if (!simOn()) paceBeat(pl);' in shipped
     for k in ('Gcp', 'Aws', 'Ora', 'Local'):
         assert 'id="dot%s" data-beat="%s"' % (k, k.lower()) in PAGE, k
     print('[ok] every relay pulse is paced, and the provider dots can be found')

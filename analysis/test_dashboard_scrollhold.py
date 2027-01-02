@@ -129,9 +129,10 @@ def test_unchanged_blocks_are_not_rewritten():
 def test_the_gate_is_in_one_place():
     with open(PAGE, encoding='utf-8') as f:
         html = f.read()
-    assert len(re.findall(r'^const SCROLL_SETTLE_MS = 350, SCROLL_HOLD_MAX_MS = 10000;', html, re.M)) == 1
-    assert len(re.findall(r'scrollBusy\(\)', html)) == 2, 'scrollBusy() is defined once and read by holdRender once'
-    assert len(re.findall(r'holdRender\(\)', html)) == 3, 'holdRender() is still read by uiTick and scheduleRender only'
+    shipped = html + open(os.path.join(os.path.dirname(PAGE), 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the scroll gate moved out; the page loads both
+    assert len(re.findall(r'^const SCROLL_SETTLE_MS = 350, SCROLL_HOLD_MAX_MS = 10000;', shipped, re.M)) == 1
+    assert len(re.findall(r'scrollBusy\(\)', shipped)) == 2, 'scrollBusy() is defined once and read by holdRender once'
+    assert len(re.findall(r'holdRender\(\)', shipped)) == 3, 'holdRender() is still read by uiTick and scheduleRender only'
     for ev in ('scroll', 'touchstart', 'touchend', 'touchcancel'):
         assert ("'%s'" % ev) in html, ev
     print('[ok] scrollhold: one gate, folded into holdRender, read by uiTick and scheduleRender')
