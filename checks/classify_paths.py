@@ -110,12 +110,13 @@ def is_docs_only(path):
 #   docs/dashboard/format.js: analysis/test_dashboard_format_unit.py, same shape as the eta one.
 #   docs/dashboard/found.js: analysis/test_dashboard_found_unit.py, same shape.
 #   docs/dashboard/checkpoint.js: analysis/test_dashboard_checkpoint_unit.py, same shape.
+#   docs/dashboard/flex.js: analysis/test_dashboard_flex_unit.py, same shape.
 #   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
 #   docs/tollbooth.html: test_dashboard_tollbooth.py (it is also opened by the dashboard's 🚧 button).
 # Not eligible: docs/disks.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
 # tests and frontier tests read too.
 PAGES_FILES = frozenset((
-    'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard/eta.js', 'docs/dashboard/jobs_timeline.js', 'docs/dashboard/spark.js', 'docs/dashboard/billing.js', 'docs/dashboard/ddb_cap.js', 'docs/dashboard/heartbeat.js', 'docs/dashboard/format.js', 'docs/dashboard/found.js', 'docs/dashboard/checkpoint.js',
+    'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard/eta.js', 'docs/dashboard/jobs_timeline.js', 'docs/dashboard/spark.js', 'docs/dashboard/billing.js', 'docs/dashboard/ddb_cap.js', 'docs/dashboard/heartbeat.js', 'docs/dashboard/format.js', 'docs/dashboard/found.js', 'docs/dashboard/checkpoint.js', 'docs/dashboard/flex.js',
     'docs/exclusion_library.html', 'docs/intro.html', 'docs/tollbooth.html', 'analysis/dashboard_page.js',
 ))
 PAGES_TESTS = ('analysis/test_dashboard_', 'analysis/test_exclusion_library.py', 'analysis/test_watch_speed.py')
