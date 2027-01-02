@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T01:17:33Z",
+ "generated_at": "2027-01-02T02:04:42Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,48 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/proven-margins-elbowroom",
-   "conclusion": "failure",
-   "created": "2027-01-01T09:59:07Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-5, 4)",
-    "turnstile"
-   ],
-   "id": 53122560499,
-   "jobs": 19,
-   "longest_job": 88.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 1013,
-   "slowest_checkout": 4.0,
-   "start_spread": 127.0,
-   "suites": [
-    [
-     "bash cluster/ops/test_ops.sh",
-     61.6,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     60.8,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 57.3,
-    "changes": 2.0,
-    "checks": 5.8,
-    "cluster": 27.3,
-    "enum": 3.8,
-    "fleet": 10.8,
-    "gap": 20.0,
-    "turnstile": 4.0,
-    "wait": 2.0
-   },
-   "wall": 134.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/docs-pr-proof-path-changes-need-ping",
    "conclusion": "success",
@@ -1327,6 +1285,44 @@
     "wait": 3.0
    },
    "wall": 113.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/restore-local-node-env-files",
+   "conclusion": "success",
+   "created": "2027-01-02T02:02:24Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53233140192,
+   "jobs": 19,
+   "longest_job": 86.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1032,
+   "slowest_checkout": 5.0,
+   "start_spread": 108.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     77.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     60.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 50.8,
+    "changes": 4.5,
+    "checks": 10.5,
+    "cluster": 26.8,
+    "fleet": 11.3,
+    "gap": 4.0,
+    "turnstile": 3.0,
+    "wait": 11.0
+   },
+   "wall": 123.0,
    "warn_sec": 200.0
   }
  ],
