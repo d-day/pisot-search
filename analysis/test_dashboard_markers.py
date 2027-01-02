@@ -87,6 +87,7 @@ def test_only_online_nodes_have_a_marker():
 
 def test_markers_name_their_node_and_use_the_oracle_colors():
     html = open(HTML, encoding='utf-8').read()
+    shipped = html + open(os.path.join(os.path.dirname(HTML), 'dashboard', 'playback.js'), encoding='utf-8').read()  # playback moved out; the page loads both
     # Each Oracle burst node has its own cell class and marker color.
     for cls in ('active-ora', 'active-ora-e3', 'active-ora-s3', 'active-ora-e5-12'):
         assert f'.hquad.{cls}{{' in html, cls
@@ -98,7 +99,7 @@ def test_markers_name_their_node_and_use_the_oracle_colors():
               '#22d3ee', '#f472b6', '#a3e635', '#e2e8f0'}
     assert not others & set(marks.values())
     # A marker says which node it is, and a crowded row wraps instead of growing wider.
-    assert 'data-node="${tag}"' in html and 'title="${tag}: ${actionTip(ev)}"' in html
+    assert 'data-node="${tag}"' in shipped and 'title="${tag}: ${actionTip(ev)}"' in shipped
     assert '.action-slots.many{' in html
     # The legend lists the existing Oracle nodes (terminated O-E5-12 is gone); an entry is dimmed (class off) until its node is live.
     for leg in ('heatLegOraE5', 'heatLegOraE3', 'heatLegOraS3'):
@@ -107,8 +108,8 @@ def test_markers_name_their_node_and_use_the_oracle_colors():
 
 def test_layout_for_any_count():
     # The row layout: 4 or fewer at full size, 5 narrower, more on rows of at most 4 (9 never overflow the 80px label).
-    html = open(HTML, encoding='utf-8').read()
-    m = re.search(r'function heatSlotLayout\(n\) \{\s*return (.*?);\s*\}', html, re.S)
+    shipped = open(HTML, encoding='utf-8').read() + open(os.path.join(os.path.dirname(HTML), 'dashboard', 'playback.js'), encoding='utf-8').read()  # playback moved out; the page loads both
+    m = re.search(r'function heatSlotLayout\(n\) \{\s*return (.*?);\s*\}', shipped, re.S)
     assert m, 'heatSlotLayout not found'
     assert "n <= 4 ? { cls: '', cols: 4 }" in m.group(1)
     assert "{ cls: ' many', cols: Math.min(4, Math.ceil(n / 2)) }" in m.group(1)
