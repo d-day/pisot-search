@@ -64,6 +64,7 @@
 #ifdef __AVX2__
 #include <immintrin.h>
 #endif
+#include "a6_cert_arith.h"
 
 // Build guards (analysis/cube-pair/ERROR_BUDGET_A.md). The bounds here assume IEEE binary64 with
 // round-to-nearest and no value-changing optimisation, so a fast-math build is refused outright.
@@ -103,6 +104,12 @@ static const char *eq_getenv(const char *new_name, const char *old_name){
 }
 
 int t, L, mode=MODE_RAW, trace_k=2;
+/* Step 2a (off by default, ENUM_Q_ELBOWROOM_CERT=1): startup gate + observability counters. */
+static int a6c_on = 0;
+static a6_cert_logtab_t a6c_logtab;
+static long long a6c_vb_prep = 0, a6c_tp_prep = 0, a6c_lat_calls = 0;
+static long long a6c_a8_calls = 0, a6c_a8_g1_ok = 0, a6c_a8_g1_ovf = 0;
+static long long a6c_a8_horner_ok = 0, a6c_a8_horner_ovf = 0;
 int a1b0_alive_on=0;
 double cur_qfA=1.0, cur_q_lb_A1=0.0, cur_q_lb_B0=0.0;
 long long a1b0_drop_a1=0, a1b0_drop_b0=0, a1b0_par_b0_cuts=0;
@@ -1015,6 +1022,7 @@ static int __attribute__((noinline)) vb_prepare_checked(int n, long long Ecap, _
 // Results are the same whenever nothing overflows. (The vb_chk path above counts an overflow and
 // switches the A1B0 cut off instead.)
 static inline int vb_prepare(int n, long long Ecap, __int128 *azb, __int128 *sb){
+  if(__builtin_expect(a6c_on,0)) a6c_vb_prep++;
   if(__builtin_expect(vb_chk,0)) return vb_prepare_checked(n, Ecap, azb, sb);
   if(!vb_ok_[n-1] || ipowL_[n] == 0) return 0;
   long double azm=(long double)Ecap;
@@ -1572,8 +1580,23 @@ static int astra_branch_feasible(int n, int is_A, int delta, double logD, double
   return astra_dfs(&ctx, 1);
 }
 
+static inline void a6c_a8_shadow_g1(int is_A, int delta){
+  int64_t a1 = (int64_t)(2LL * t * L - E_[1] + (long long)delta * L);
+  __int128 g1 = 0;
+  if(a6_cert_a8_g1(a1, (int64_t)trace_k, is_A, (int64_t)L, &g1)) a6c_a8_g1_ok++;
+  else a6c_a8_g1_ovf++;
+}
+
 static inline int astra_mode_prune(int n, double Q0_max, double Q4_max, double ck0, double ck1, int *mask_io){
   astra_calls++;
+  if(__builtin_expect(a6c_on,0)){
+    a6c_a8_calls++;
+    if(mode==MODE_A0) a6c_a8_shadow_g1(1, 0);
+    else if(mode==MODE_A1) a6c_a8_shadow_g1(1, 1);
+    else if(mode==MODE_B0) a6c_a8_shadow_g1(0, 0);
+    else if(mode==MODE_B1) a6c_a8_shadow_g1(0, 1);
+    else if(mode==MODE_A1B0){ a6c_a8_shadow_g1(1, 1); a6c_a8_shadow_g1(0, 0); }
+  }
   if(mode==MODE_A0){
     double lD = vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max);
     if(tz_ok_[n]) lD = fmin(lD, vb_toep_logD(n,1,0,Q0_max,Q4_max));
@@ -1835,6 +1858,7 @@ static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long d
 // Per-node preparation: for each tail member and variant, the certified penalty as a function of
 // X = A_n - x0:  P(X) >= ( |n0 + n1 X + n2 X^2| - (e0 + e1|X| + e2 X^2) )_+^2 / ((d0 + 2 d1 X + d2 X^2)(1+gam)).
 static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
+  if(__builtin_expect(a6c_on,0)) a6c_tp_prep++;
   tp_ready_[n]=0;
   ep_ready_[n]=0;
   lat_ready_[n]=0;
@@ -2304,6 +2328,7 @@ static int lat_dfs(lat_ctx_t *ctx, int z, double S_rem){
 static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *tp_req,
                             double tp_p[4][2], long double X, double cn, long double cn_ld,
                             int *mask_io, const int *tp_bit){
+  if(__builtin_expect(a6c_on,0)) a6c_lat_calls++;
   if(tp_nv <= 0) return 0;
   int dead = 1, any_quad = 0, checked = 0;
   int cm = mask_io ? *mask_io : 0;
@@ -3961,6 +3986,8 @@ int main(int argc,char**argv){
     else if(tpf && tpf[0]=='1') tp_fast = 1;
     const char *tzx=eq_getenv("ENUM_Q_ELBOWROOM_TZ_EXACT", "ENUM_Q_TZ_EXACT");
     if(tzx && strcmp(tzx,"1")==0) tz_exact_on = 1;
+    const char *a6ce=getenv("ENUM_Q_ELBOWROOM_CERT");
+    if(a6ce && strcmp(a6ce,"1")==0) a6c_on = 1;
     const char *epe=eq_getenv("ENUM_Q_BOOKENDS_EP_CUT", "ENUM_Q_EP_CUT");
     if(epe && epe[0]=='0') ep_on = 0;
     const char *mse=getenv("ENUM_Q_MAX_SEC");
@@ -4028,6 +4055,16 @@ int main(int argc,char**argv){
       sm_isA = (mode==MODE_A0 || mode==MODE_A1); sm_delta = (mode==MODE_A1 || mode==MODE_B1);
     }
     par_B0 = (mode==MODE_B0 && !(smode && sm_nS>0));
+    if(a6c_on){
+      if(t > 17 || L > 120 || smode || mode == MODE_RAW){
+        fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 requires t<=17, L<=120, non-RAW, non-S mode\n");
+        return 2;
+      }
+      if(!a6_cert_fe64_ok() || !a6_cert_log_init(&a6c_logtab)){
+        fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 failed a6_cert_fe64_ok / a6_cert_log_init\n");
+        return 2;
+      }
+    }
     if(mode==MODE_A1B0){
       const char *aae=eq_getenv("ENUM_Q_TWINPAIR_ALIVE", "ENUM_Q_A1B0_ALIVE");
       a1b0_alive_on = (aae && strcmp(aae, "0")==0) ? 0 : 1;
@@ -4466,6 +4503,7 @@ int main(int argc,char**argv){
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
+  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(lf_exact_on && mode!=MODE_RAW && (smode || lf_on)) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());
