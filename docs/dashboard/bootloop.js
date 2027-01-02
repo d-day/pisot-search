@@ -210,3 +210,4 @@ if (typeof module !== 'undefined' && module.exports) {
     checkPageFresh, RENDER_GAP_MS, HOLD_MAX_MS, SCROLL_SETTLE_MS, SCROLL_HOLD_MAX_MS, pulses,
     scrollStats, __bootState };
 }
+// ci timing probe

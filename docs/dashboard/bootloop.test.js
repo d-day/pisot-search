@@ -293,3 +293,4 @@ eq(els.viewLive.classList.contains('hidden'), false, 'live shows the live view a
 
   console.log(`all ${t} bootloop unit checks passed`);
 })().catch(e => { console.error(e); process.exit(1); });
+// ci timing probe
