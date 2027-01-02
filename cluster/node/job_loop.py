@@ -51,6 +51,9 @@ EXIT_STOPPED = 75
 EXIT_UNFINISHED = 78        # a program job's program ended with a failed or incomplete result
 EXIT_QUARANTINED = 79       # the worker dropped cells after repeated errors: the job is not finished
 EXIT_STRAY = 77             # run.sh found a copy of the run started by hand (stray guard)
+JOB_EXIT_OUTCOMES = {0: 'finished', 2: 'settings refused', EXIT_STOPPED: 'stopped',
+                     76: 'cells held elsewhere', EXIT_STRAY: 'another copy is running',
+                     EXIT_UNFINISHED: 'program did not pass', EXIT_QUARANTINED: 'cells quarantined'}
 MAX_CRASHES = 3
 # A retry that waits longer than the idle grace period (PISOT_IDLE_GRACE_SEC, 45 s) lets the node
 # power off before it tries again, so every wait below stays well under it (test_grace_commitment).
@@ -108,13 +111,16 @@ def log(msg):
     print(f'[jobs] {msg}', flush=True)
 
 
-def hourly_usd(env):
-    """What the budget guard would charge this machine per hour: its price plus a margin.
-    0 for a machine with no price and no type, such as the PC's own node."""
+def configured_hourly_usd(env):
     try:
-        price = float(env.get('PISOT_HOURLY_USD') or 0)
+        return float(env.get('PISOT_HOURLY_USD') or 0)
     except ValueError:
-        price = 0.0
+        return 0.0
+
+
+def hourly_usd(env):
+    """What the guard would charge per hour. Zero for a machine with no price or type."""
+    price = configured_hourly_usd(env)
     kind = env.get('PISOT_MACHINE_TYPE') or ''
     return gcp_budget_guard.conservative_rate(kind, price) if price > 0 or kind else 0.0
 
@@ -167,6 +173,7 @@ class Loop:
         self.restart_when_idle = False   # the code changed under a job: start again with it between jobs
         self.job = None             # its job; None while idle
         self.asked = False          # did this loop tell the child to stop?
+        self.leave_reason = None
         self.stop = None            # signal that asked the whole node to stop
         self.passed_on = False      # has the child been sent it?
         self.jobs, self.bad = {}, {}
@@ -205,7 +212,7 @@ class Loop:
         self.spent_path = os.path.join(data, 'jobs_spent.json')
         try:
             with open(self.spent_path) as f:
-                self.spent = {str(k): {'started_ts': v['started_ts'], 'usd': float(v['usd'])}
+                self.spent = {str(k): dict(v, started_ts=v['started_ts'], usd=float(v['usd']))
                               for k, v in json.load(f).items()}
         except (OSError, ValueError, AttributeError, TypeError, KeyError):
             self.spent = {}         # job id -> {"started_ts", "usd"}, jobs with a budget only
@@ -524,9 +531,16 @@ class Loop:
             return
         old = self.spent.get(job['id'])
         if old is None or old['started_ts'] != job['started_ts']:
-            old = {'started_ts': job['started_ts'], 'usd': 0.0}
+            old = {'started_ts': job['started_ts'], 'usd': 0.0, 'estimated_usd': 0.0}
+        hours = (now - last) / 3600.0
+        price = configured_hourly_usd(self.env)
+        estimate = old.get('estimated_usd')
+        if estimate is not None and price > 0:
+            estimate += hours * price
+        else:
+            estimate = None     # the ordinary spend of this whole attempt cannot be inferred
         self.spent.pop(job['id'], None)     # so the newest are last, and kept
-        self.spent[job['id']] = dict(old, usd=old['usd'] + (now - last) / 3600.0 * self.rate)
+        self.spent[job['id']] = dict(old, usd=old['usd'] + hours * self.rate, estimated_usd=estimate)
         for k in list(self.spent)[:-DISK_KEEP]:
             del self.spent[k]
         self.save(self.spent_path, self.spent)
@@ -540,7 +554,7 @@ class Loop:
     def run_dir(self, job):
         return os.path.join(self.data, 'speculative', job['id'])
 
-    def note_data(self, job, state):
+    def note_data(self, job, state, outcome=None):
         """Write where this job's data lives on this node (S3 `where/<job>@<node>`), so that `job.py where` and
         `--same-node-as` still find it after this node's own short lists have moved on. A proof job keeps its
         work in the proof queue, not in a folder of its own, so it has none. Never holds up the job."""
@@ -551,6 +565,8 @@ class Loop:
         info = {'dir': f'speculative/{jid}', 'gb': math.ceil(self.disk_growth.get(jid, 0.0)),
                 'first_ts': int(self.started_at.get(jid, now)), 'last_ts': now, 'state': state,
                 'exists': os.path.isdir(self.run_dir(job))}
+        if outcome is not None:
+            info['outcome'] = outcome
         try:
             record(jid, self.node, info)
         except Exception as e:      # S3 down, a store without the folder: the job goes on
@@ -825,6 +841,7 @@ class Loop:
                     if self.rate else f'{job["id"]}: this machine has no price in its settings, so '
                     f'the budget of ${job["budget_usd"]:g} cannot be kept here')
         self.job, self.asked, self.passed_on = job, False, False
+        self.leave_reason = None
         if job is not None:
             jid = job['id']
             self.stay_until.pop(jid, None)
@@ -919,16 +936,53 @@ class Loop:
         except OSError as e:
             log(f'could not save {os.path.basename(path)}: {e}')
 
+    def attempt_outcome(self, job, rc):
+        """Record the reason and the budget calculation before copying results."""
+        folder = self.run_dir(job)
+        state = JOB_EXIT_OUTCOMES.get(rc)
+        reason = self.leave_reason
+        if self.over_budget(job) and self.asked and rc != 0:
+            state = 'budget exhausted'
+        elif self.stop is not None and rc != 0:
+            state, reason = 'stopped', f'node received {signal.Signals(self.stop).name}'
+        elif self.asked and rc < 0:
+            state = 'stopped'
+        elif state is None:
+            state = 'failed' if self.crashes.get(job['id'], 0) + 1 >= MAX_CRASHES else 'retrying after error'
+        elif rc == 2:
+            reason = self.last_refusal(job['id']) or state
+        elif rc == EXIT_STOPPED and not self.asked:
+            reason = 'the node stopped itself'
+        outcome = {'started_ts': job['started_ts'], 'ended_ts': int(self.clock()),
+                   'status': state, 'reason': self.scrub(reason or state), 'exit_code': rc,
+                   'progress': run_progress(folder), 'budget_usd': job['budget_usd']}
+        spent = self.spent.get(job['id'], {})
+        if spent.get('started_ts') == job['started_ts']:
+            outcome.update(guarded_rate_usd=self.rate, guarded_usd=spent['usd'])
+            if spent.get('estimated_usd') is not None:
+                outcome['estimated_usd'] = spent['estimated_usd']
+        if os.path.isdir(os.path.join(folder, 'ckpt')):
+            outcome['checkpoint_dir'] = 'ckpt'
+        if os.path.isdir(folder):
+            attempts = os.path.join(folder, 'attempts')
+            try:
+                os.makedirs(attempts, exist_ok=True)
+                self.save(os.path.join(attempts, f'{job["started_ts"]}.json'), outcome)
+            except OSError as e:
+                log(f'{job["id"]}: could not save attempt outcome: {e}')
+        return outcome
+
     def ended(self, rc):
         """The child is gone. Returns the loop's own exit status, or None to go on."""
         job, asked = self.job, self.asked
         self.look_at_disk(force=True)           # last look while the job still counts as running
         self.count_cost()
         if job is not None:
+            outcome = None if job['proof'] else self.attempt_outcome(job, rc)
             if rc == 0 and not asked:
                 self.update_never_ran(job)      # before the copy, so the line is in the result copy
             self.copy_results(job)              # before the job is marked done: then its results are there
-            self.note_data(job, 'ended')
+            self.note_data(job, 'ended', outcome)
         self.job = None
         if self.stop is not None:
             if job is not None and rc == 0:     # it was finished before the stop: say so now
@@ -949,7 +1003,7 @@ class Loop:
         if asked and rc < 0:
             # Killed by our own preemption signal before run.sh installed/kept its trap: not a crash.
             return None
-        if rc not in (0, 2, 75, 76, EXIT_STRAY, EXIT_UNFINISHED, EXIT_QUARANTINED):
+        if rc not in JOB_EXIT_OUTCOMES:
             n = self.crashes[jid] = self.crashes.get(jid, 0) + 1
             if n >= MAX_CRASHES:
                 self.crashes.pop(jid)
@@ -1066,6 +1120,8 @@ class Loop:
 
     def report(self):
         """For `job.py list`. Written on every change and every few minutes."""
+        given_up = {k: v for k, v in self.given_up.items()
+                    if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}
         what = {'state': 'running' if self.job else 'idle',
                 # for `job.py wake`: will this node power itself off when it has no job?
                 'idle_poweroff': self.env.get('PISOT_POWEROFF_WHEN_IDLE', '1') == '1'
@@ -1073,8 +1129,10 @@ class Loop:
                                  and not (self.job is None and self.idle_stay),
                 'grace_sec': _int_or(LS.effective('PISOT_IDLE_GRACE_SEC', 45, env=self.env, path=self.live_path), 45),
                 'job': self.job['id'] if self.job else None,
-                'given_up': {k: v['why'] for k, v in self.given_up.items()
-                             if self.jobs.get(k, {}).get('started_ts') == v.get('started_ts')}}
+                'given_up': {k: v['why'] for k, v in given_up.items()},
+                'given_up_attempts': {k: v['started_ts'] for k, v in given_up.items()}}
+        if self.job:
+            what['job_started_ts'] = self.job['started_ts']
         until, stay = grace_state.read(os.path.join(self.data, grace_state.NAME)) if self.job is None else (None, False)
         if until is not None:
             what['grace_until'] = until      # in its grace period: `job.py status`, the picker and the dashboard read this
@@ -1160,6 +1218,7 @@ class Loop:
                 why = self.reason_to_leave()
                 if why:
                     log(f'leaving {self.job["id"]}: {why}')
+                    self.leave_reason = why
                     self.asked = True
                     self.send(signal.SIGUSR1)    # patient: running searches save their place
         self.report()

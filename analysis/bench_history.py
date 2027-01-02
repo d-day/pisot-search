@@ -67,7 +67,8 @@ def summarize(run_dir, machine=''):
         done.update({cell_name(r): r for r in _lines(os.path.join(d, 'results.jsonl'))})
     work = collections.defaultdict(lambda: [0, 0.0, 0, 0, 0.0])
     per_t = collections.defaultdict(lambda: collections.Counter())
-    start, first, last = {}, None, None
+    start, first, last, first_start = {}, None, None, None
+    cell_finish_sec = {}
     events = [(_ts(e['ts_wall']), i, e) for i, d in enumerate(dirs)
               for e in _lines(os.path.join(d, 'shadow_ledger.jsonl'))]
     events.sort(key=lambda x: x[0])         # one node's own order is kept (the sort is stable)
@@ -77,6 +78,8 @@ def summarize(run_dir, machine=''):
         first, last = when if first is None else first, when
         if e['event'] == 'run_start':
             start = start or e
+            if first_start is None:
+                first_start = when
             node[i]['cpu'], node[i]['vcpus'] = e.get('cpu_model'), e.get('vcpus')
         elif e['event'] == 'subtask_attempt':
             # a piece-queue attempt reports its time as attempt_wall_sec
@@ -112,6 +115,8 @@ def summarize(run_dir, machine=''):
             t['pieces'] += 1
         elif e['event'] == 'task_finish':
             per_t[e['t']]['last_finish_sec'] = round(when - first, 1)
+            if len(dirs) == 1 and first_start is not None:
+                cell_finish_sec.setdefault(cell_name(e), round(when - first_start, 1))
 
     def tidy(w):
         return [w[0], round(w[1], 3), w[2], w[3], round(w[4], 3)]
@@ -121,6 +126,8 @@ def summarize(run_dir, machine=''):
         c['cells'] = sum(1 for k in run['cells'] if k[1] == t)
         c['cells_done'] = sum(1 for r in done.values() if r['t'] == t)
     extra = {}
+    if cell_finish_sec:
+        extra['cell_finish_sec'] = {k: cell_finish_sec[k] for k in cells if k in cell_finish_sec}
     if run.get('work'):
         with open(os.path.join(dirs[0], 'stages.json')) as f:
             extra = {'work': run['work'], 'stages': json.load(f)}

@@ -1030,14 +1030,15 @@ class Nodes(unittest.TestCase):
         # changes nothing, so the job is given up after the first run, with its output uploaded.
         sha = self.commit_program()
         self.node(PISOT_PROGRAM_SYNC_SEC='0.2')
-        for jid, rc in (('incomplete', '4'), ('checkfailed', '3')):
+        for jid, rc, reason in (('incomplete', '4', 'without a pass'), ('checkfailed', '3', 'without a pass'),
+                                ('bad-input', '64', 'invalid inputs')):
             self.write('prog_end', rc)
             self.assertEqual(self.program_job(jid, sha).returncode, 0)
             self.until(f'prog exit-{rc}', 1, timeout=60)
             end = time.time() + 30
             while time.time() < end and jid not in (self.store.nodes().get('n1', {}).get('given_up') or {}):
                 time.sleep(0.2)
-            self.assertIn('without a pass', self.store.nodes()['n1']['given_up'][jid])
+            self.assertIn(reason, self.store.nodes()['n1']['given_up'][jid])
             self.assertNotIn('crashes', self.store.nodes()['n1']['given_up'][jid])
             self.state(jid, 'on')                                  # not done
             top = os.path.join(self.t, 's3', 'bucket', 'queue', 'test-runs', jid)
@@ -1047,6 +1048,7 @@ class Nodes(unittest.TestCase):
         time.sleep(3)                                              # a restart would show by now
         self.assertEqual(self.events().count('prog exit-4'), 1)
         self.assertEqual(self.events().count('prog exit-3'), 1)
+        self.assertEqual(self.events().count('prog exit-64'), 1)
 
     def pid_gone(self, name, timeout=10):
         with open(os.path.join(self.t, name)) as f:
@@ -1202,8 +1204,13 @@ class Nodes(unittest.TestCase):
         # Its results were there before it was marked done, without code and checkpoints. The
         # node's journal and settings come with them.
         self.assertEqual(sorted(os.listdir(self.results('crt'))),
-                         ['job_done', 'journal_excerpt.log', 'node_settings.txt', 'program.json', 'program.log',
-                          'report.md', 'run.json', 'worker_out.txt'])
+                         ['attempts', 'job_done', 'journal_excerpt.log', 'node_settings.txt', 'program.json',
+                          'program.log', 'report.md', 'run.json', 'worker_out.txt'])
+        attempt = self.store.get('crt')['started_ts']
+        with open(os.path.join(self.results('crt'), 'attempts', f'{attempt}.json')) as f:
+            outcome = json.load(f)
+        self.assertEqual((outcome['started_ts'], outcome['status'], outcome['exit_code']), (attempt, 'finished', 0))
+        self.assertEqual(outcome['checkpoint_dir'], 'ckpt')
         seen = self.seen('n1', 'rck')
         self.assertEqual(seen['argv'][-4:], ['--dir', os.path.join(self.t, 'data/n1/recheck_inputs/t14/out/root'),
                                              '--workers', '1'])         # back to the node's own number
@@ -2214,7 +2221,22 @@ class OneWay(unittest.TestCase):
         x = loop(job(budget_usd=2))                                 # the node started again
         now[0] += 1800
         x.count_cost()
-        self.assertIn('budget of $2 is spent', x.reason_to_leave())
+        x.leave_reason = x.reason_to_leave()
+        self.assertIn('budget of $2 is spent', x.leave_reason)
+        attempt = x.job['started_ts']
+        folder = x.run_dir(x.job)
+        os.makedirs(os.path.join(folder, 'ckpt'))
+        with open(os.path.join(folder, 'stages.json'), 'w') as f:
+            json.dump({'done': 3, 'total': 4}, f)
+        x.asked = True
+        x.ended(job_loop.EXIT_STOPPED)
+        with open(os.path.join(folder, 'attempts', f'{attempt}.json')) as f:
+            outcome = json.load(f)
+        self.assertEqual(outcome['status'], 'budget exhausted')
+        self.assertEqual(outcome['checkpoint_dir'], 'ckpt')
+        self.assertEqual(outcome['progress'], [3, 4])
+        self.assertAlmostEqual(outcome['guarded_usd'], 2.025)
+        self.assertAlmostEqual(outcome['estimated_usd'], 1.5)
         x.job = None
         self.assertIsNone(x.best())
         x = loop(job(budget_usd=2, started_ts=2))                   # a person started the job again
@@ -2516,10 +2538,18 @@ class DataNotes(unittest.TestCase):
         x = self.loop(self.Store([job('a')]))
         x.refresh()
         calls = []
-        x.copy_results = lambda j: calls.append('copy')
+        x.job = x.jobs['a']
+        folder = x.run_dir(x.job)
+        os.makedirs(folder)
+
+        def copy_results(j):
+            with open(os.path.join(folder, 'attempts', f'{j["started_ts"]}.json')) as f:
+                self.assertEqual(json.load(f)['status'], 'finished')
+            calls.append('copy')
+
+        x.copy_results = copy_results
         real = x.store.record_data
         x.store.record_data = lambda *a: calls.append(a[2]['state']) or real(*a)
-        x.job = x.jobs['a']
         x.child = None
         x.stop = None
         x.look_at_disk = lambda force=False: None
@@ -2527,6 +2557,7 @@ class DataNotes(unittest.TestCase):
         x.mark_done = lambda j: None
         x.ended(0)
         self.assertEqual(calls[:2], ['copy', 'ended'])                # after the results are copied
+        self.assertEqual(x.store.notes[-1][2]['outcome']['status'], 'finished')
 
     def test_a_follow_up_is_taken_by_the_node_the_note_names_even_when_its_own_lists_forgot(self):
         follow = job('b', same_node_as='a')
@@ -2985,6 +3016,27 @@ class ProgramPreflight(unittest.TestCase):
             cli.preflight_program(want, repo=td)
             with self.assertRaises(J.BadJob):
                 cli.preflight_program({'program': ['missing.py'], 'code': 'HEAD', 'workdir': 'exp'}, repo=td)
+
+    def test_preflight_checks_declared_hash_and_export_membership(self):
+        import hashlib
+        for attributes, data, error in (
+            ('', 'original', None),
+            ('base.c export-ignore\n', 'original', 'export has no file base.c'),
+            ('', 'changed', 'does not match its SHA-256'),
+        ):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as td:
+                manifest = {'base.c': hashlib.sha256(b'original').hexdigest()}
+                self._make_repo(td, {'exp/run.py': 'raise AssertionError("do not run")\n',
+                                    'exp/run.py.inputs.json': json.dumps(manifest),
+                                    'base.c': data, '.gitattributes': attributes})
+                want = {'program': ['run.py'], 'code': 'HEAD', 'workdir': 'exp'}
+                if error:
+                    with self.assertRaisesRegex(J.BadJob, error):
+                        cli.preflight_program(want, repo=td)
+                else:
+                    lines = []
+                    cli.preflight_program(want, repo=td, say=lines.append)
+                    self.assertEqual(lines, ['program export preflight: checked 1 declared input(s)'])
 
 
 class DefaultPollIntervalTest(unittest.TestCase):

@@ -38,7 +38,7 @@ All four checks must pass; anything unreadable blocks start for that round and r
 - **Alerts (ntfy):** budget cap, 3 failed starts in a row, unreadable marker/feed (sent once until cleared).
 - **Bark deletes:** with `PISOT_BARK_KEY`, checks `queue/bark/` every `ORCH_BARK_POLL_SEC` (default 5 s; `0` = once per round) and deletes below-high notices only after verifying their claim (down, healthy check-in, or TTL). Updates `bark_deletes` counters ([NOTIFICATIONS.md](NOTIFICATIONS.md), "Who deletes a Bark notice").
 - **Oracle off-guest stop (`ORCH_STOP_OFF_GUESTS=1`, default off):** if Oracle reports `RUNNING` for a parked node with no feed update since (120 s proof), sends `STOP` (~4 min total). Adds `stop_off_guests` (`stopped`, `failed`); failed `STOP` alerts; notifies if `PISOT_NTFY_TOPIC` is set. Oracle only.
-- **Unstaffed job alert (`ORCH_ALERT_UNSTAFFED_MIN=10`, default off):** requires `ORCH_JOBS_URI` ([JOBS.md](JOBS.md#switching-on-the-held-cells-settings)). Alerts once per `on` job seen running since orchestrator start when no node is awake (stopped counts at once; others awake for 15 min after last report). Never wakes nodes; alert names `job.py wake <id> --wake auto`.
+- **Unstaffed job alert (`ORCH_ALERT_UNSTAFFED_MIN=10`, default off):** requires `ORCH_JOBS_URI` ([JOBS.md](JOBS.md#switching-on-the-held-cells-settings)). Alerts on an attempt that was seen running or has a recorded refusal and has no eligible node awake. For a refusal it points to `job.py show`. Otherwise it points to a read-only wake preview. For owner and affinity checks, grant read access to job `claims/` and read/list access to job `where/`.
 
 ## Status file
 

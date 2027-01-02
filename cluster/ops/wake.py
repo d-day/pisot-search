@@ -62,6 +62,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'cluster'))
 sys.path.insert(0, os.path.join(REPO, 'cluster', 'orchestrator'))
 import flex_budget as FB  # noqa: E402  (money and size limits for flex nodes)
+import gcp_budget_guard  # noqa: E402
 import jobs as J  # noqa: E402
 import live_settings as LS  # noqa: E402
 import node_facts as NF  # noqa: E402
@@ -75,6 +76,10 @@ FLEET_HARD, FLEET_WARN = 450.0, 360.0   # modelled dollars, all clouds together 
 BUDGET_FRACTION = 0.95
 # What a node writes in its own marker when it powers off with nothing wrong (run.sh).
 OK_NODE_REASONS = ('out of work', 'idle', 'job done', 'test run done', 'job done earlier')
+
+
+class NoPlacement(RuntimeError):
+    """A requested wake or placement preview had no eligible node."""
 
 
 def node_facts():
@@ -169,23 +174,16 @@ def queued_for_nodes(job, jobs, reports, names, store=None, now=None):
     now = time.time() if now is None else now
     taken = {r.get('job') for r in (reports or {}).values()
              if isinstance(r, dict) and r.get('job') and (_report_age(r, now) or 0) <= SILENT_SEC}
-    owner_of = getattr(store, 'owner', None)
-    nodes_of = getattr(store, 'job_nodes', None)
     out = {n: [] for n in names}
     for j in sorted(jobs.values(), key=J.order):
         if j['id'] == job['id'] or j.get('state') != 'on' or j.get('watch') or j['id'] in taken:
             continue
-        owner = owner_of(j['id']) if (j.get('shared') is False and owner_of) else None
-        same = (nodes_of(j['same_node_as'], reports=reports) if (j.get('same_node_as') and nodes_of) else None)
+        owner, same = J.job_scope(store, j, reports)
         for n in names:
-            if j.get('nodes') and n not in j['nodes']:
-                continue
-            if owner and n != owner:
-                continue
-            if same is not None and n not in same:
+            if J.node_scope_reason(j, n, owner, same):
                 continue
             rep = (reports or {}).get(n) or {}
-            if any(j['id'] in (rep.get(k) or {}) for k in ('given_up', 'skipped_disk', 'refused')):
+            if J.reported_refusal(j, rep) or j['id'] in (rep.get('skipped_disk') or {}):
                 continue            # the node has said it will not run it
             out[n].append(j['id'])
     return {n: ids for n, ids in out.items() if ids}
@@ -271,17 +269,11 @@ def judge(c, job, owner=None, allowed_nodes=None, queued=None, now=None):
         return 'skip', 'it takes no jobs (it runs the orchestrator, or its cluster file says PISOT_TAKES_JOBS=no)'
     if c['wake'] != 'auto':
         return 'skip', 'WAKE=auto is not set in its cluster file'
-    if job['nodes'] and c['node'] not in job['nodes']:
-        return 'skip', 'the job is limited to other nodes'
-    if owner and c['node'] != owner:
-        return 'skip', f'owned by {owner} (its local files are there)'
-    if allowed_nodes is not None:
-        if not allowed_nodes:
-            return 'skip', f'waiting for {job["same_node_as"]} to run on a node first'
-        if c['node'] not in allowed_nodes:
-            return 'skip', f'needs the node that ran {job["same_node_as"]} ({", ".join(allowed_nodes)})'
+    restriction = J.node_scope_reason(job, c['node'], owner, allowed_nodes)
+    if restriction:
+        return 'skip', restriction
     rep = c['report']
-    if rep and any(job['id'] in (rep.get(k) or {}) for k in ('given_up', 'refused')):
+    if rep and J.reported_refusal(job, rep):
         return 'skip', 'it already gave up on or refused this job'
     if job.get('disk_gb') and rep:
         free = rep.get('disk_free_gb')
@@ -746,17 +738,14 @@ def start_flex_checked(c, job, flex_names, ops, read, settings, lock=None, now=N
 
 
 def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=W.ops, read=W.s3_read,
-        names=None, reports=None, prefetch=None, clock=time.time, prefer=CHEAPEST, all_names=None):
+        names=None, reports=None, prefetch=None, clock=time.time, prefer=CHEAPEST, all_names=None,
+        require_placement=False):
     """Plan and (after confirmation) start nodes for the job. Returns the names started.
     prefetch: a Prefetch begun earlier; its facts replace the cloud reads done here."""
     # If the job list cannot be read this raises and nothing is started. A flex node with NO report is a first start only
     # because the list WAS read (`reports_read`); see judge().
     reports = store.nodes() if reports is None else reports
-    owner = None if job.get('shared', True) else getattr(store, 'owner', lambda _: None)(job['id'])
-    allowed_nodes = None
-    if job.get('same_node_as'):
-        finder = getattr(store, 'job_nodes', None)
-        allowed_nodes = finder(job['same_node_as'], reports=reports) if finder else []
+    owner, allowed_nodes = J.job_scope(store, job, reports)
     if prefetch is not None:
         facts, took, waited = prefetch.result()
         clusters = attach_reports(facts, reports)
@@ -804,7 +793,19 @@ def run(job, store, wanted, dry_run=False, yes=False, say=print, ask=input, ops=
     todo = [name for name, action, _ in steps if action == 'start']
     if auto:
         say(placement_line(steps, clusters, todo, prefer))
+    cap = job.get('budget_usd')
+    for name, action, _ in steps:
+        c = by_name[name]
+        if cap and action in ('start', 'up') and c['hourly'] > 0 and not is_flex(c):
+            rate = gcp_budget_guard.conservative_rate('', c['hourly'])
+            mins, secs = divmod(round(3600 * cap / rate), 60)
+            say(f'  {name}: a fresh job cap of ${cap:g} covers about {mins}m {secs:02d}s '
+                f'at the guarded rate of ${rate:.4f}/h (estimated node rate ${c["hourly"]:.4f}/h)')
     if not todo:
+        if require_placement and not any(action == 'up' for _, action, _ in steps):
+            if not clusters and not getattr(clusters, 'failed', ()):
+                raise NoPlacement('no cluster files found (check PISOT_CLUSTERS_DIR or the local S3 config cache)')
+            raise NoPlacement('no eligible node for this job')
         say('nothing to start')
         return []
     if dry_run:
