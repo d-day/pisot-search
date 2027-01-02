@@ -23,6 +23,9 @@ SOURCES = {
                  '31f53fe4e9e74dae3f336c349cbf3b0f99f9f381af75754d00c3b925f7b7748f'),
     'candidate': ('a4e2b733088db12c423e58a543bca38125049e8f',
                   '08e492c3b771b396128655688cb0bba68057576231d20d93517ae28f97a4e866'),
+    # PR #1080: the candidate plus compile-time per-check timers (built with -DA6C_PROF).
+    'prof': ('c2e1fbe6b70111c7e10e1ec167e96cac0fa42f74',
+             'e4de239f0faadfd9efe0566aadf7cea72f19e5f66085608205c5f164090d2180'),
 }
 SLICES = (
     ('startup', ('A', 11, 0, 5), (77, 77, 1, 77, 1, 0)),
@@ -30,7 +33,7 @@ SLICES = (
     ('a7', ('A', 11, 0, 7), (89, 89, 476, 515, 1, 0)),
     ('b5', ('B', 11, 1, 5), (82, 82, 583, 612, 1, 0)),
 )
-VARIANTS = ('baseline', 'off', 'on')
+VARIANTS = ('baseline', 'off', 'on', 'prof')
 FLAGS = ('-O3', '-fno-math-errno', '-march=native', '-g')
 COUNTERS = re.compile(rb'\b(nodes_total|a6c_\w+)=(\d+)')
 
@@ -41,7 +44,7 @@ def run_slice(exe, variant, cell, ranges, path, profiler=()):
     args = [str(exe), *map(str, (t, length, bound.numerator, bound.denominator, *ranges))]
     env = {key: value for key, value in os.environ.items() if not key.startswith(('ENUM_Q_', 'TZX_'))}
     env.update(RESEARCH_DEFAULTS, ENUM_Q_MODE=f'{case}{delta}', ENUM_Q_TRACE='2',
-               ENUM_Q_ELBOWROOM_CERT=str(int(variant == 'on')))
+               ENUM_Q_ELBOWROOM_CERT=str(int(variant in ('on', 'prof'))))
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.monotonic()
     with path.with_suffix('.stdout').open('wb') as stdout, path.with_suffix('.stderr').open('wb') as stderr:
@@ -52,7 +55,7 @@ def run_slice(exe, variant, cell, ranges, path, profiler=()):
     lines = path.with_suffix('.stdout').read_bytes().splitlines()
     counters = {key.decode(): int(value) for key, value in COUNTERS.findall(err)}
     ok = proc.returncode == 0 and b'RESUME_CURSOR' not in err and 'nodes_total' in counters
-    ok &= (counters.get('a6c_mode') == 1) == (variant == 'on')
+    ok &= (counters.get('a6c_mode') == 1) == (variant in ('on', 'prof'))
     row = dict(variant=variant, wall_seconds=wall,
                cpu_seconds=after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime,
                q_lines=len(lines), counters=counters, ok=ok)
@@ -62,7 +65,7 @@ def run_slice(exe, variant, cell, ranges, path, profiler=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
-    parser.add_argument('bundle', type=Path, help='Contains hash-verified baseline.c and candidate.c')
+    parser.add_argument('bundle', type=Path, help='Contains hash-verified baseline.c, candidate.c and prof.c')
     a = parser.parse_args()
     a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -76,7 +79,8 @@ def main():
         source = a.bundle / f'{label}.c'
         if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
             parser.error(f'unexpected {label} source hash')
-        subprocess.run(['gcc', *FLAGS, str(source), '-lm', '-o', str(a.out / label)],
+        subprocess.run(['gcc', *FLAGS, *(('-DA6C_PROF',) if label == 'prof' else ()),
+                        str(source), '-lm', '-o', str(a.out / label)],
                        env=compiler_env(), check=True, timeout=120)
 
     perf = shutil.which('perf')
@@ -95,7 +99,7 @@ def main():
                     continue
                 outputs = {}
                 for variant in VARIANTS:
-                    binary = a.out / ('baseline' if variant == 'baseline' else 'candidate')
+                    binary = a.out / {'baseline': 'baseline', 'prof': 'prof'}.get(variant, 'candidate')
                     try:
                         row, outputs[variant] = run_slice(binary, variant, cell, ranges,
                                                           a.out / f'{name}-{variant}')
