@@ -83,12 +83,22 @@ class TestA6CertStep2a(unittest.TestCase):
     self.assertEqual(r_on.returncode, 0)
     self.assertEqual(r_off.stdout, r_on.stdout)
     self.assertIn("a6c_a8_horner_mismatch=0", r_on.stderr)
+    self.assertIn("a6c_lat_rem_preneg=", r_on.stderr)
     m_h = re.search(r"a6c_a8_horner_ok=(\d+)", r_on.stderr)
     m_g = re.search(r"a6c_a8_g1_ok=(\d+)", r_on.stderr)
     self.assertIsNotNone(m_h)
     self.assertIsNotNone(m_g)
     self.assertGreater(int(m_g.group(1)), 0)
     self.assertGreaterEqual(int(m_h.group(1)), 0)
+
+  def test_inlined_header_matches_verbatim(self):
+    h_text = (ROOT / "muse-resume" / "pipeline" / "a6_cert_arith.h").read_text(encoding="utf-8")
+    c_text = SRC.read_text(encoding="utf-8")
+    start_marker = "/* Inlined verbatim from a6_cert_arith.h so enum_q.c remains single-file self-contained. */\n"
+    end_marker = "#endif /* A6_CERT_ARITH_H */\n"
+    s = c_text.index(start_marker) + len(start_marker)
+    e = c_text.index(end_marker, s) + len(end_marker)
+    self.assertEqual(c_text[s:e], h_text)
 
   def test_startup_refusals(self):
     bad = [
