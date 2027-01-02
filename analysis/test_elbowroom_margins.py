@@ -158,6 +158,25 @@ class ElbowroomMargins(unittest.TestCase):
         self.assertEqual(out_co, ref_sub[0])
         self.assertGreater(c_sub['pm_cp_dead'], 0)
         self.assertGreater(c_co['nodes_total'], c_sub['nodes_total'])
+        # Item 9: replay enum_q's cube-pair decisions in exact rational arithmetic (replay_c.py)
+        import json
+        replay_py = os.path.join(ROOT, 'analysis', 'cube-pair', 'replay_c.py')
+        with tempfile.NamedTemporaryFile(dir=self.tmp.name, prefix='cp_trace_', delete=False) as tf:
+            trace_path = tf.name
+        try:
+            self.run_q('plain', 'B1', sub_args, ENUM_Q_CUBE_PAIR='2',
+                       ENUM_Q_CUBE_PAIR_TRACE=trace_path, **{SWITCH: '1'})
+            rr = subprocess.run([sys.executable, replay_py, trace_path],
+                                capture_output=True, text=True, timeout=60)
+            self.assertEqual(rr.returncode, 0, rr.stdout + rr.stderr)
+            summary = json.loads(rr.stdout.strip().splitlines()[-1])
+            self.assertGreater(summary['lines'], 0, summary)
+            self.assertGreater(summary['bit_kills'], 0, summary)
+            self.assertEqual(summary['wrong_prunes'], 0, summary)
+            self.assertEqual(summary['a_mismatch'], 0, summary)
+        finally:
+            if os.path.exists(trace_path):
+                os.unlink(trace_path)
         # Moment search replay (L=7 or forced weigh-in on B1 8 3)
         ref_am = self.run_q('plain', 'B1', '8 3 27 2', ENUM_Q_WEIGHIN='1')
         out_am, _, c_am = self.run_q('plain', 'B1', '8 3 27 2', ENUM_Q_WEIGHIN='1', **{SWITCH: '1'})
@@ -371,6 +390,26 @@ class ExactOracleAndMutants(unittest.TestCase):
             'piv_t hm = piv_add(pm_am_base_[si][K], piv_sub(se, so));',
             'piv_t hm = piv_add(pm_am_base_[si][K], piv_add(se, so));',
         ),
+        'ep flip parity p=1/2': (
+            'int p = (m128 & 1) ? 1 : 2;                             // B1 parity theorem: P(-1) = Q(0) (mod 2), P(-1) != 0',
+            'int p = (m128 & 1) ? 2 : 1;                             // MUTANT: flipped parity p=1/2',
+        ),
+        'ep flip coord sign': (
+            'double sgn = ((u - 1 - i) & 1) ? 2.0 : -2.0;',
+            'double sgn = ((u - 1 - i) & 1) ? -2.0 : 2.0;',
+        ),
+        'parent window flip parity dir': (
+            'piv_t e_iv = (n & 1) ? piv_div_pos(piv_sub(piv_mk(clo, chi), cb), sl)\n                         : piv_div_pos(piv_sub(cb, piv_mk(clo, chi)), sl);',
+            'piv_t e_iv = (n & 1) ? piv_div_pos(piv_sub(cb, piv_mk(clo, chi)), sl)\n                         : piv_div_pos(piv_sub(piv_mk(clo, chi), cb), sl);',
+        ),
+        'parent window intersect instead of hull': (
+            '    if(lo_a < hull_lo) hull_lo = lo_a;\n    if(hi_a > hull_hi) hull_hi = hi_a;',
+            '    if(lo_a > hull_lo) hull_lo = lo_a;\n    if(hi_a < hull_hi) hull_hi = hi_a;',
+        ),
+        'det aug drop factor 4': (
+            'return pm_norm_lt(lhs, (ia && dl) ? pm_NN2_4_lo_ : pm_NN2_lo_);',
+            'return pm_norm_lt(lhs, pm_NN2_lo_);',
+        ),
     }
 
     @classmethod
@@ -551,14 +590,18 @@ class ExactOracleAndMutants(unittest.TestCase):
                 int(sl['l2_loss']) != 0 or int(sl['l2_hasU']) != 0 or int(sl['l2_b1']) != 0 or
                 int(sl['l2_tp_g']) != 0 or int(sl['l2_bk_g']) != 0):
             return f'STALE_LOSS leak: {sl}'
-        # 10. H2: real planted Pisot units must pass all production checks (zero false kills, non-vacuous calls)
-        for tag, need_b1, need_cp in (
-            ('PLANTED_B1_F0_T13', True, True),
-            ('PLANTED_B1_F1_T13', True, True),
-            ('PLANTED_B1_F0_T6', True, False),
-            ('PLANTED_A1_T6_K1', False, False),
+        # 10. H1/H2: real planted Pisot units must pass all production checks (zero false kills, non-vacuous calls)
+        for tag, need_b1, need_cp, need_ep_in in (
+            ('PLANTED_B1_F0_T13', True, True, False),
+            ('PLANTED_B1_F1_T13', True, True, False),
+            ('PLANTED_B1_F0_T6', True, False, False),
+            ('PLANTED_A1_T6_K1', False, False, False),
+            ('PLANTED_B1_F1_T15', True, True, True),
+            ('PLANTED_B1_F0_T13_Z29', True, True, False),
         ):
             pl = d[tag]
+            if int(pl['f_ok']) != 1:
+                return f'{tag} f_ok={pl["f_ok"]}'
             for k in ('prep', 'force', 'ed', 'cp', 'dir', 'ep', 'am', 'en', 'tz'):
                 if int(pl[k]) != 0:
                     return f'{tag} {k}={pl[k]}'
@@ -568,6 +611,10 @@ class ExactOracleAndMutants(unittest.TestCase):
                 return f'{tag} vacuous B1 checks: {pl}'
             if need_cp and int(pl['cpc']) <= 0:
                 return f'{tag} vacuous cp checks: {pl}'
+            if need_ep_in and int(pl['ep_in']) <= 0:
+                return f'{tag} vacuous ep_in checks: {pl}'
+            if tag == 'PLANTED_B1_F0_T13_Z29' and int(pl['f']) != 0:
+                return f'{tag} expected f=0, got {pl["f"]}'
             if int(pl['amv']) <= 0:
                 return f'{tag} vacuous am checks: {pl}'
         # 11. H2 & M2: production pm_am_m_bounds (asymmetric se-so) and pm_am_dfs ([m==1]/L shift & 2^50 guard)
@@ -580,6 +627,55 @@ class ExactOracleAndMutants(unittest.TestCase):
         ad = d['AM_DFS']
         if int(ad['shift']) != 1 or int(ad['out']) != 1 or int(ad['straddle']) != 1:
             return f'AM_DFS failed: {ad}'
+        # 12. M3: pm_int_box edge cases
+        ib = d.get('INT_BOX')
+        if ib is None:
+            return 'missing INT_BOX'
+        if any(int(ib[k]) != 1 for k in ('interior', 'exact', 'clamp', 'neg')):
+            return f'INT_BOX nonempty case wrong: {ib}'
+        if int(ib['empty']) != 0:
+            return f'INT_BOX empty case wrong: {ib}'
+        if any(int(ib[k]) != -1 for k in ('nan', 'inf', 'ovf')):
+            return f'INT_BOX invalid case wrong: {ib}'
+        # 13. M3: endpoint-first parity & sign
+        ep = d.get('EP_PARITY_SIGN')
+        if ep is None:
+            return 'missing EP_PARITY_SIGN'
+        if int(ep['even_p']) != 2 or int(ep['odd_p']) != 1 or int(ep['even_dead']) != 1:
+            return f'EP_PARITY_SIGN wrong: {ep}'
+        # 14. M3: parent window parity direction & residual endpoints
+        wd = d.get('WINDOW_DIR')
+        if wd is None:
+            return 'missing WINDOW_DIR'
+        if not (int(wd['odd_lo']) <= int(wd['odd_hi']) and int(wd['even_lo']) <= int(wd['even_hi'])):
+            return f'WINDOW_DIR inverted: {wd}'
+        if int(wd['res_lo_dead']) != 1 or int(wd['res_hi_dead']) != 1:
+            return f'WINDOW_DIR residual endpoints not killed: {wd}'
+        # 15. M3: A1B0 hull covers union of A1 and B0 windows
+        ah = d.get('A1B0_HULL')
+        if ah is None:
+            return 'missing A1B0_HULL'
+        if not (int(ah['hull_lo']) <= min(int(ah['a1_lo']), int(ah['b0_lo'])) and
+                int(ah['hull_hi']) >= max(int(ah['a1_hi']), int(ah['b0_hi']))):
+            return f'A1B0_HULL does not cover union: {ah}'
+        # 16. M3: det aug factor 4 for (ia=1, dl=1) vs (ia=0, dl=1)
+        da = d.get('DET_AUG_4')
+        if da is None:
+            return 'missing DET_AUG_4'
+        if int(da['ia1_dl1']) != 1 or int(da['ia0_dl1']) != 0:
+            return f'DET_AUG_4 wrong: {da}'
+        # 17. M3: N1 refuse (return 0)
+        n1 = d.get('N1_REFUSE')
+        if n1 is None:
+            return 'missing N1_REFUSE'
+        if int(n1['ret']) != 0:
+            return f'N1_REFUSE wrong: {n1}'
+        # 18. M3: M2 counters incremented
+        m2 = d.get('M2_COUNTERS')
+        if m2 is None:
+            return 'missing M2_COUNTERS'
+        if int(m2['unset_d']) <= 0 or int(m2['guard_d']) <= 0:
+            return f'M2_COUNTERS wrong: {m2}'
         return None
 
     def test_exact_oracles_pass(self):
