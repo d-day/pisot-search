@@ -20,6 +20,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 
@@ -419,7 +420,11 @@ int main(int argc, char **argv) {
       a6_iv_t r = a6_iv_i128((__int128)u);
       printf("%d %.21La %.21La\n", a6_iv_ok(r), r.lo, r.hi);
     }
+#ifdef A6C_PROF
     printf("%lld\n", a6c_calls_i128);
+#else
+    printf("noprof\n");
+#endif
     return 0;
   }
   if (strcmp(cmd, "iv_misc") == 0) {
@@ -661,11 +666,18 @@ class TestA6CertArith(unittest.TestCase):
   def setUpClass(cls):
     cls._tmp = tempfile.TemporaryDirectory()
     cls.tmpdir = Path(cls._tmp.name)
-    cls.exes = [
-        ("default", _build(cls.tmpdir, "def", ["-O2"])),
-        ("fp-contract=fast", _build(cls.tmpdir, "fast", ["-O2", "-ffp-contract=fast"])),
-        ("o3-mfma-fast", _build(cls.tmpdir, "fma", ["-O3", "-mfma", "-ffp-contract=fast"])),
+    # Compile the builds side by side to keep the file under ten seconds.
+    (cls.tmpdir / "harness.c").write_text(HARNESS_C, encoding="utf-8")
+    builds = [
+        ("default", "def", ["-O2"]),
+        ("fp-contract=fast", "fast", ["-O2", "-ffp-contract=fast"]),
+        ("o3-mfma-fast", "fma", ["-O3", "-mfma", "-ffp-contract=fast"]),
+        ("prof", "prof", ["-O2", "-DA6C_PROF"]),
     ]
+    with ThreadPoolExecutor(len(builds)) as pool:
+      exes = list(pool.map(lambda b: _build(cls.tmpdir, b[1], b[2]), builds))
+    cls.exes = [(label, exe) for (label, _, _), exe in zip(builds[:3], exes)]
+    cls.prof_exe = exes[3]
 
   @classmethod
   def tearDownClass(cls):
@@ -948,10 +960,11 @@ class TestA6CertArith(unittest.TestCase):
     for v in values:
       u = v % (1 << 128)
       args += [f"{u >> 64:x}", f"{u & ((1 << 64) - 1):x}"]
-    for label, exe in self.exes:
+    for label, exe in [*self.exes, ("prof", self.prof_exe)]:
       with self.subTest(build=label):
         lines = self._run(exe, "i128", *args).split("\n")
-        self.assertEqual(lines[len(values)].strip(), str(len(values)))
+        # The call counter exists only in the A6C_PROF build.
+        self.assertEqual(lines[len(values)].strip(), str(len(values)) if label == "prof" else "noprof")
         for v, line in zip(values, lines):
           ok, lo_s, hi_s = line.split()
           self.assertEqual(ok, "1", v)
@@ -964,6 +977,29 @@ class TestA6CertArith(unittest.TestCase):
             # One widening: one long double step each side of the nearest value. A step is
             # 2^(bits-64), doubled above when |v| rounds up to the next power of two.
             self.assertLessEqual(hi - lo, 3 << (abs(v).bit_length() - 64))
+
+  def test_i128_random_bit_lengths(self):
+    rng = random.Random(1083)
+    values = []
+    for bits in range(1, 128):
+      for _ in range(4):
+        m = (1 << (bits - 1)) | rng.getrandbits(bits - 1) if bits > 1 else 1
+        values += [m, -m]
+    args = []
+    for v in values:
+      u = v % (1 << 128)
+      args += [f"{u >> 64:x}", f"{u & ((1 << 64) - 1):x}"]
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        lines = self._run(exe, "i128", *args).split("\n")
+        for v, line in zip(values, lines):
+          ok, lo_s, hi_s = line.split()
+          self.assertEqual(ok, "1", v)
+          lo, hi = _frac_from_hex_ld(lo_s), _frac_from_hex_ld(hi_s)
+          self.assertLessEqual(lo, v)
+          self.assertGreaterEqual(hi, v)
+          if abs(v) < (1 << 64):
+            self.assertEqual((lo, hi), (v, v))
 
   def test_ws1_newton_hi(self):
     cases = [

@@ -542,13 +542,20 @@ static inline a6_iv_t a6_iv_sqrt(a6_iv_t a) {
 
 /*
  * Enclosure of a signed __int128 (INT128_MIN-safe). x87 long double has a 64-bit significand
- * (checked at compile time by A6_CERT_FP_OK), so a magnitude below 2^64 is an exact point.
+ * (checked at compile time by A6_CERT_FP_OK), and the x87 precision control that keeps all 64
+ * bits in use is checked at run time at start-up (a6_cert_fe64_ok -> a6_cert_fpenv_ok, PC=11).
+ * Under both checks a magnitude below 2^64 is an exact point: it is built as hi32 * 2^32 + lo32,
+ * where both terms and their sum are exact, with no unsigned-to-long-double conversion of 64 bits.
  * Larger magnitudes are hi * 2^64 + lo: both terms are exact and the sum is widened once.
  * No intermediate interval is multiplied, so an exact zero is never widened to a subnormal.
  */
+#ifdef A6C_PROF
 static long long a6c_calls_i128 = 0; /* diagnostic only */
+#endif
 static inline a6_iv_t a6_iv_i128(__int128 v) {
+#ifdef A6C_PROF
   a6c_calls_i128++;
+#endif
 #if !A6_CERT_FP_OK
   (void)v;
   return a6_iv_bad();
@@ -563,7 +570,9 @@ static inline a6_iv_t a6_iv_i128(__int128 v) {
   }
   uint64_t hi = (uint64_t)(u >> 64);
   uint64_t lo = (uint64_t)u;
-  a6_iv_t acc = a6_iv_pt((long double)lo);
+  long double lo_hi32 = (long double)(int64_t)(lo >> 32);
+  long double lo_lo32 = (long double)(int64_t)(lo & 0xffffffffu);
+  a6_iv_t acc = a6_iv_pt(lo_hi32 * 0x1p32L + lo_lo32);
   if (hi != 0)
     acc = a6_iv_add(a6_iv_pt((long double)hi * 0x1p64L), acc);
   return neg ? a6_iv_neg(acc) : acc;
@@ -9722,7 +9731,10 @@ int main(int argc,char**argv){
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
-  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld a6c_e4_prunes=%lld a6c_e4_extra_dead=%lld a6c_e4_guard=%lld a6c_e5_cuts=%lld a6c_e5_guard=%lld a6c_slice_guard=%lld a6c_m1_prunes=%lld a6c_m1_guard=%lld a6c_m1_budget_hits=%lld a6c_m1_iv_fallback=%lld a6c_m1_psd_calls=%lld a6c_m1_psd_cuts=%lld a6c_m1_exact_steps=%lld a6c_calls_i128=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch,a6c_e4_prunes,a6c_e4_extra_dead,a6c_e4_guard,a6c_e5_cuts,a6c_e5_guard,a6c_slice_guard,a6c_m1_prunes,a6c_m1_guard,a6c_m1_budget_hits,a6c_m1_iv_fallback,a6c_m1_psd_calls,a6c_m1_psd_cuts,a6c_m1_exact_steps,a6c_calls_i128);
+  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld a6c_e4_prunes=%lld a6c_e4_extra_dead=%lld a6c_e4_guard=%lld a6c_e5_cuts=%lld a6c_e5_guard=%lld a6c_slice_guard=%lld a6c_m1_prunes=%lld a6c_m1_guard=%lld a6c_m1_budget_hits=%lld a6c_m1_iv_fallback=%lld a6c_m1_psd_calls=%lld a6c_m1_psd_cuts=%lld a6c_m1_exact_steps=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch,a6c_e4_prunes,a6c_e4_extra_dead,a6c_e4_guard,a6c_e5_cuts,a6c_e5_guard,a6c_slice_guard,a6c_m1_prunes,a6c_m1_guard,a6c_m1_budget_hits,a6c_m1_iv_fallback,a6c_m1_psd_calls,a6c_m1_psd_cuts,a6c_m1_exact_steps);
+#ifdef A6C_PROF
+  if(a6c_on) fprintf(stderr," a6c_calls_i128=%lld",a6c_calls_i128);
+#endif
   if(a6c_on){ a6c_t_print_stats(); a6c_l_print_stats(); a6c_b_print_stats(); }
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
