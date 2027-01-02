@@ -129,13 +129,14 @@ def test_heartbeat_js():
     if not shutil.which('node'):
         print('[skip] node missing; heartbeat JS not run')
         return
-    tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', HTML, re.S | re.M)
-    beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', HTML, re.S | re.M)
+    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js'), encoding='utf-8').read()
+    tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', shipped, re.S | re.M)
+    beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', shipped, re.S | re.M)
     assert tick and beat, 'heartbeat functions not found in dashboard.html'
     assert 'beatHeartbeat([...svcs, orch].filter(Boolean))' in HTML, 'renderAll must pass the orchestrator to the heartbeat'
     assert "withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH)))" in HTML, 'render must lay the relay pulse over the orchestrator file'
     assert 'local, orch]));' in HTML, 'the relay address may come from the orchestrator file'
-    live = ''.join(re.search(r'^function %s\(.*?^\}\n' % name, HTML, re.S | re.M).group(0)
+    live = ''.join(re.search(r'^function %s\(.*?^\}\n' % name, shipped, re.S | re.M).group(0)
                    for name in ('liveSecFor', 'feedMs', 'liveUntilMs', 'isLive', 'withPulse', 'beatPhase', 'dotAttrs'))
     js = JS_TEST.replace('__BEAT__', tick.group(0) + beat.group(0))
     js = js.replace('__LIVE__', live)
