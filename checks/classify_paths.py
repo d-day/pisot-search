@@ -136,6 +136,9 @@ PAGES_TESTS = ('analysis/test_dashboard_', 'analysis/test_exclusion_library.py',
 
 
 def is_pages_path(path):
+    # A dashboard module's unit test (docs/dashboard/x.test.js) is run by the pages tier's test_dashboard_*_unit.py.
+    if path.startswith('docs/dashboard/') and path.endswith('.test.js'):
+        return True
     return path in PAGES_FILES or (path.startswith(PAGES_TESTS) and path.endswith('.py'))
 
 
