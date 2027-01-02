@@ -18,6 +18,7 @@ Traps in git workflows, file edits, and agent tools.
 - **`git reset --soft HEAD~1` keeps everything staged:** the next commit includes all previously staged files.\
   Fix: follow with `git reset` or check `git status` before committing.
 - **PR creation:** use `gh` (authenticated); browser automation fails on GitHub's PR form with `Cannot access a chrome-extension:// URL of different extension`.
+- **A failed test shard has no traceback in the check log tail:** the parallel runner prints each shard as it finishes, and the log viewer can truncate the earlier shards. Download the full log for that Actions job through the authenticated Actions API and search it for `FAIL:` and `ERROR:`.
 - **Interrupted state-changing call:** a cancelled or rejected tool call may have run partly or fully.\
   Fix: inspect actual state (processes, instances, files) before retrying or reporting.
 - **Shell `cd` does not persist:** Bash calls reset working directory when leaving project dirs.\

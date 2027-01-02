@@ -981,8 +981,8 @@ class Loop:
             outcome = None if job['proof'] else self.attempt_outcome(job, rc)
             if rc == 0 and not asked:
                 self.update_never_ran(job)      # before the copy, so the line is in the result copy
-            self.note_data(job, 'ended', outcome)
             self.copy_results(job)              # before the job is marked done: then its results are there
+            self.note_data(job, 'ended', outcome)
         self.job = None
         if self.stop is not None:
             if job is not None and rc == 0:     # it was finished before the stop: say so now

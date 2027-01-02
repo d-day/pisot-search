@@ -1204,8 +1204,13 @@ class Nodes(unittest.TestCase):
         # Its results were there before it was marked done, without code and checkpoints. The
         # node's journal and settings come with them.
         self.assertEqual(sorted(os.listdir(self.results('crt'))),
-                         ['job_done', 'journal_excerpt.log', 'node_settings.txt', 'program.json', 'program.log',
-                          'report.md', 'run.json', 'worker_out.txt'])
+                         ['attempts', 'job_done', 'journal_excerpt.log', 'node_settings.txt', 'program.json',
+                          'program.log', 'report.md', 'run.json', 'worker_out.txt'])
+        attempt = self.store.get('crt')['started_ts']
+        with open(os.path.join(self.results('crt'), 'attempts', f'{attempt}.json')) as f:
+            outcome = json.load(f)
+        self.assertEqual((outcome['started_ts'], outcome['status'], outcome['exit_code']), (attempt, 'finished', 0))
+        self.assertEqual(outcome['checkpoint_dir'], 'ckpt')
         seen = self.seen('n1', 'rck')
         self.assertEqual(seen['argv'][-4:], ['--dir', os.path.join(self.t, 'data/n1/recheck_inputs/t14/out/root'),
                                              '--workers', '1'])         # back to the node's own number
@@ -2533,10 +2538,18 @@ class DataNotes(unittest.TestCase):
         x = self.loop(self.Store([job('a')]))
         x.refresh()
         calls = []
-        x.copy_results = lambda j: calls.append('copy')
+        x.job = x.jobs['a']
+        folder = x.run_dir(x.job)
+        os.makedirs(folder)
+
+        def copy_results(j):
+            with open(os.path.join(folder, 'attempts', f'{j["started_ts"]}.json')) as f:
+                self.assertEqual(json.load(f)['status'], 'finished')
+            calls.append('copy')
+
+        x.copy_results = copy_results
         real = x.store.record_data
         x.store.record_data = lambda *a: calls.append(a[2]['state']) or real(*a)
-        x.job = x.jobs['a']
         x.child = None
         x.stop = None
         x.look_at_disk = lambda force=False: None
@@ -2544,6 +2557,7 @@ class DataNotes(unittest.TestCase):
         x.mark_done = lambda j: None
         x.ended(0)
         self.assertEqual(calls[:2], ['copy', 'ended'])                # after the results are copied
+        self.assertEqual(x.store.notes[-1][2]['outcome']['status'], 'finished')
 
     def test_a_follow_up_is_taken_by_the_node_the_note_names_even_when_its_own_lists_forgot(self):
         follow = job('b', same_node_as='a')
