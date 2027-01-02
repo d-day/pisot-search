@@ -119,7 +119,7 @@ python3 analysis/job_start_latency.py report latency.json --svg docs/assets/job_
 - **Breakdown:** `already on`: `100/105` ≤`60 s` (max `5.1 min`). `powered off`: `11 s` median once on (90% `28 s`, max `86 s`); `61 s` before (90% `5.7 min`, max `14 min`). `behind another job`: >`60 s` on prior jobs; none ≤`60 s`.
 - **Old (`51` jobs, `2026-12-23`–`2026-12-26`):** `already on` `2.9 min` (17), `powered off` `3.5 min` (33); `11` transition excluded.
 - **Grace/cost:** `PISOT_IDLE_GRACE_SEC`=`45 s` (was `5 min` until `2026-12-29`). Poll: `9` objects, `0.63 s` with pinned `boto3` (~`6,500` req/h, <1¢); without `boto3`, spawns `aws`.
-- **No sign after `2 min`:** `job.py show <id>` (`status.waiting` names blockers).
+- **No sign after `2 min`:** `job.py show <id>` shows the eligible waiting nodes or the current attempt's refusals under `status.blocked`.
 
 ## What `job.py show` and `job.py list` say about timing and code
 
@@ -206,6 +206,8 @@ Tests default `$2` (`0` defers to node cap); proof defaults `0`.
 
 - **Measured:** node time × `$/hr` × `1.35` margin (3 nodes = ≤`3×`). Unpriced (`local-pc`) unlimited.
 - **Limit/reset:** saves place, leaves alone (`list` explains). Survives restart; reset by `start <id>` after stop or `--retry`.
+- **Attempt record:** `job.py show` includes the exit, progress, guarded spend and ordinary estimated spend when known. Run-folder copies include `attempts/<started_ts>.json`; a listed checkpoint directory stays on its node.
+- **Comparisons:** when a compatible `--same-node-as` run folder is available, the report uses it as the baseline and shows wall time and total core time for matched completed cells.
 
 ## Wake nodes
 
@@ -226,6 +228,7 @@ Nothing starts a node for a waiting job by itself: `wake auto` in the fleet tabl
 - **`start` refuses:** without `--wake`, a job that no node on now may take is refused, and nothing is added or changed. Add `--wake auto`, or `--queue-only` to leave it waiting on purpose.
 - **On now:** a report under `15 min` old with a job, or an idle node that stays up. An idle node that powers off counts only until its `grace_until`, or `grace_sec` + `30 s` after its report.
 - **`wait` gives up:** after `5 min` with no such node on, `job.py wait` stops with exit `1`. The job stays on.
+- **No placement:** a requested wake or preview exits `2` when it has neither an eligible running node nor a pick. A fresh retry ignores give-up reports from earlier attempts. An intentional `--queue-only` start stays queued.
 - **Why:** `intr-g-4` (`2026-12-30`) was started without `--wake` 3.5 min after `gcs-cent1` powered off. The fresh report made `start` list it, and nothing ran for 2 h.
 
 ### `--wake auto`: the system picks the node
@@ -264,9 +267,17 @@ aws s3 sync s3://<bucket>/queue/test-runs/roots-1/out ./roots-1
 - **Code/args:** `runs/<id>` (no merge/force-push); first start pins `program.json` (example: `rust/certsearch/suite.py`). `.py`/`.sh` under `--workdir`. Placeholders `{out}`, `{workers}`, `{pylib}`, `{code}`, `{bundle}`, `{run_dir}`, `{run_id}`, `{data}` → `PISOT_OUT`, `PISOT_WORKERS`, `PISOT_PYLIB`, `PISOT_CODE`, `PISOT_BUNDLE`, `PISOT_RUN_DIR`, `PISOT_RUN_ID`, `PISOT_DATA`.
 - **`--cell-feed yes|no` (`CELL-VISIBLE`):** `yes` checks `stages.json` + `split_`; `no` needs `--cell-feed-reason` (20–160 chars, warns if cell-like). Checked at start.
 - **`--pip`/output:** pinned `name==version` (no transitive deps; default has `mpmath`, `sympy`). `{out}` syncs every `5 min` + end to `<bucket>/queue/test-runs/<id>/out/` (`program.log`, `program.json`); stops >`100,000` files; write atomically; never deletes S3.
-- **Stop/resume/exits:** `stop`: `SIGTERM`, `3 min`, kill, copy; `start` sets `PISOT_RESUME=1`; `release` resumes elsewhere; reclaim `30 s` (+ systemd `75 s`). Process group killed (not `kill -9`). Exits: `0` done; `3`/`4` → `GIVEN UP` (`--retry` resumes); others retry `3×`; missing refused.
+- **Stop/resume/exits:** `stop`: `SIGTERM`, `3 min`, kill, copy; `start` sets `PISOT_RESUME=1`; `release` resumes elsewhere; reclaim `30 s` (+ systemd `75 s`). Exits `0` for done, `3` for a failed check, `4` for an incomplete result and `64` for invalid inputs. The last three require a new attempt or `--retry`. Other failures get up to three attempts.
 - **Trust/budget:** node user (AWS role on AWS; `--s3-read` Oracle/Google; `PISOT_TEST_PROGRAM_AWS_KEY` removed `#818`). Repo pushers only (bundles widen). Always test; busy `test:<id>`; cap gives ≤`5 min` upload.
 - **`DashboardFeed` (`cluster/job_helpers.py`):** used by `analysis/cube-pair/replay_job.py` above `{out}`: `run.json` (`"work": "program"`, `cells`), `ckpt/split_<case>_<t>_<delta>_<L>.json`, `results.jsonl`, `stages.json` (`running`/`passed`/`FAILED`/`INCOMPLETE`/`stopped`). No double-counting; failed cell needs `"ok": false` + `failed_cells` (red). Restarts keep finished rows, append 1 row on rerun. `sampled=True` tags `"sampled": true` (dots, `CELL-VISIBLE-KIND`).
+
+Program jobs run from a Git export. Put a manifest next to the entry point to declare files it needs, for example `gen/drive.py.inputs.json`. Each key is a path from the repository root. Values are a lowercase SHA-256 digest or an empty string for a presence check.
+
+```json
+{"analysis/t14/data/windows.json": ""}
+```
+
+`job.py start --pick-only` checks these files in the export when the pinned commit is in the local clone. The worker repeats the manifest check before executing the program. Fetch the program commit locally to run the preflight before requesting a wake.
 
 ## Bundles and Lean projects
 

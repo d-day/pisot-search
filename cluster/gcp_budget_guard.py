@@ -54,9 +54,12 @@ CONSERVATIVE_HOURLY_USD = {
 }
 
 
+PRICE_MARGIN = 1.35
+
+
 def conservative_rate(machine_type, override_hourly=0.0):
     if override_hourly > 0:
-        return override_hourly * 1.35
+        return override_hourly * PRICE_MARGIN
     if machine_type in CONSERVATIVE_HOURLY_USD:
         return CONSERVATIVE_HOURLY_USD[machine_type]
     # Fallback: parse trailing vCPU count and assume $0.015/vCPU-hr conservative Spot rate

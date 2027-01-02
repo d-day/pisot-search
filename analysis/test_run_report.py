@@ -200,6 +200,31 @@ def _baseline(row, history):
     return same[-1] if same else None
 
 
+def _cell_times(row, base):
+    """Show time to finish for completed cells, using the paired run when available."""
+    current = row.get('cell_finish_sec') or {}
+    earlier = (base or {}).get('cell_finish_sec') or {}
+    cells = sorted(set(row['per_cell']) & base['per_cell'].keys()) if base else sorted(current)
+    if not cells:
+        return []
+    lines = ['', '### Completed cell timings', '',
+             'Wall time since each run first started, including pauses. The cells can run concurrently.', '']
+    if base:
+        lines += ['| Cell | Baseline | Candidate |', '|---|---:|---:|']
+        for cell in cells[:12]:
+            old = _dur(earlier[cell]) + ' wall' if cell in earlier else 'wall unavailable'
+            new = _dur(current[cell]) + ' wall' if cell in current else 'wall unavailable'
+            lines.append(f"| {cell} | {old}, {_num(base['per_cell'][cell][1], 1)} core-s "
+                         f"| {new}, {_num(row['per_cell'][cell][1], 1)} core-s |")
+    else:
+        lines += ['| Cell | Wall time | Core-s |', '|---|---:|---:|']
+        for cell in cells[:12]:
+            lines.append(f"| {cell} | {_dur(current[cell])} | {_num(row['per_cell'][cell][1], 1)} |")
+    if len(cells) > 12:
+        lines += ['', f'{len(cells) - 12} more cells in the saved run data.']
+    return lines
+
+
 def _report_foreign(run_dir, run):
     """A watch-only run (cluster/node/foreign_watch.py): what was watched and what the kernel counted. It has
     no cells and no answers, and it proves nothing about the program; it says only what was seen."""
@@ -235,7 +260,7 @@ def _report_foreign(run_dir, run):
     return '\n'.join(out)
 
 
-def report(run_dir, cost_now=None, history=bh.HISTORY):
+def report(run_dir, cost_now=None, history=bh.HISTORY, baseline_run=None):
     run = _json(os.path.join(run_dir, 'run.json')) or {}
     if run.get('work') == 'foreign':
         return _report_foreign(run_dir, run)
@@ -309,7 +334,16 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
             out += ['', f"Bouncer counted {b['cells']} of {row['cells_done']} completed cells.  ",
                     f"{b['proposed']:,} proposals, {b['confirmed']:,} confirmed, {b['refused']:,} refused."]
         out += _e1_section(run_dir)
-    base = _baseline(row, history)
+    base = _baseline(row, history) if baseline_run is None else None
+    if baseline_run is not None:
+        try:
+            paired = bh.summarize(baseline_run)
+            if not paired.get('work') and not row.get('work') and paired['t'] == row['t']:
+                base = paired
+        except (OSError, ValueError, KeyError):
+            pass
+        if base is None:
+            out += ['', 'Paired run timings are unavailable in the local run folder.']
     if base:
         n, nodes, secs = bh.compare(base, row)
         out += ['', f"Against {base['run']} ({base['date']}, code {base.get('searcher') or base.get('code')}"
@@ -319,6 +353,8 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         out.append(f'* Seconds, all cores: {_num(secs[0], 1)} then, {_num(secs[1], 1)} now ({_change(*secs, 'more', 'less')}).')
         if base.get('cpu') != row.get('cpu'):
             out.append('* Different processors, so compare the seconds with care.')
+    if not (survivors or certs or recheck):
+        out += _cell_times(row, base)
     cost0 = _json(os.path.join(run_dir, 'cost_start.json')) or {}
     cost1 = _json(cost_now) if cost_now else None
     if cost1 and 'cum_usd' in cost1 and 'cum_usd' in cost0:
@@ -336,8 +372,13 @@ def main(argv=None):
     ap.add_argument('--run-dir', required=True)
     ap.add_argument('--cost-now', help="the node's cost_state.json")
     ap.add_argument('--history', default=bh.HISTORY)
+    ap.add_argument('--baseline-run', help='directory of the paired baseline run')
     a = ap.parse_args(argv)
-    text, _ = report(a.run_dir, a.cost_now, a.history)
+    baseline = a.baseline_run
+    paired = os.environ.get('PISOT_JOB_SAME_NODE_AS', '')
+    if baseline is None and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', paired):
+        baseline = os.path.join(os.path.dirname(os.path.abspath(a.run_dir)), paired)
+    text, _ = report(a.run_dir, a.cost_now, a.history, baseline)
     sys.stdout.write(text)
     return 0
 

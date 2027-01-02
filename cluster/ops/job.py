@@ -37,6 +37,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -94,7 +95,13 @@ def awake_for(job_nodes, reports, now):
     return sorted(n for n, r in (reports or {}).items() if (not job_nodes or n in job_nodes) and awake(r, now))
 
 
-def require_wake_choice(store, a, job_nodes, now, written):
+def able_reports(job, reports, scope):
+    """Reports from nodes eligible for this attempt, including nodes that are asleep."""
+    return {n: r for n, r in reports.items()
+            if not J.node_scope_reason(job, n, *scope) and not J.reported_refusal(job, r)}
+
+
+def require_wake_choice(store, a, job, now, written):
     """A job that no node on now may take waits until someone starts one; nothing does that by itself
     (`wake auto` in the fleet table only means a node may be started). So `start` without --wake refuses such a
     job unless --queue-only says the wait is meant. A job list that cannot be read is not a reason to refuse."""
@@ -102,11 +109,13 @@ def require_wake_choice(store, a, job_nodes, now, written):
         return
     try:
         reports = store.nodes()
+        eligible = able_reports(job, reports, J.job_scope(store, job, reports))
     except J.S3Transient:
         print('note: node reports cannot be read just now, so whether a node is on to take it is not checked')
         return
-    if awake_for(job_nodes, reports, now):
+    if awake_for((), eligible, now):
         return
+    job_nodes = job['nodes']
     who = ', '.join(sorted(job_nodes)) if job_nodes else 'any node'
     sys.exit(f'error: no node that may take {a.id} is on ({who}: off, powering off or silent by its last report), '
              'and nothing starts one by itself. Add --wake auto to let the system start one (it shows the cost '
@@ -395,7 +404,7 @@ def expand_preset(a, want, repo_root=REPO):
 
 
 def preflight_program(want, repo=REPO, say=print):
-    """Validate --program against local git when --code is present locally."""
+    """Check the program and its declared inputs in the same export the worker uses."""
     if not want.get('program') or not want.get('code'):
         return
     git = shutil.which('git')
@@ -416,6 +425,27 @@ def preflight_program(want, repo=REPO, say=print):
                          capture_output=True, text=True, check=False)
     if chk.returncode != 0:
         raise J.BadJob(f'local preflight: commit {sha[:12]} has no {prog_rel}')
+    manifest = prog_rel + '.inputs.json'
+    try:
+        declared = subprocess.run([git, '-C', repo, 'show', f'{sha}:{manifest}'], capture_output=True,
+                                  timeout=30, check=False)
+        inputs = program_job.read_inputs(declared.stdout) if declared.returncode == 0 else {}
+        for name in inputs:
+            if not commit_has(repo, sha, name):
+                raise program_job.Refused(f'commit {sha[:12]} has no declared program input {name}')
+        paths = {prog_rel, *inputs}
+        if declared.returncode == 0:
+            paths.add(manifest)
+        with tempfile.TemporaryDirectory(prefix='pisot-program-') as dest:
+            program_job.export_files(repo, sha, dest, sorted(paths))
+            # Existing programs can name a symlink whose target is in the full export.
+            if not os.path.lexists(os.path.join(dest, prog_rel)):
+                raise program_job.Refused(f'program export has no file {prog_rel}')
+            if declared.returncode == 0:
+                program_job.check_inputs(dest, {manifest: '', **inputs})
+                say(f'program export preflight: checked {len(inputs)} declared input(s)')
+    except (program_job.Failed, program_job.Refused, OSError, subprocess.TimeoutExpired) as e:
+        raise J.BadJob(f'local preflight: {e}') from e
 
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -634,7 +664,7 @@ def start(store, a, now):
         if dry:
             print(f'{a.id}: dry run, nothing written; it would be added as a {kind} job' + pinned_note(job))
         else:
-            require_wake_choice(store, a, job['nodes'], now, 'added')
+            require_wake_choice(store, a, job, now, 'added')
             if job['bundle']:
                 upload_bundle(store, job, a.bundle)
             if not store.add(job):
@@ -660,13 +690,14 @@ def start(store, a, now):
         def edit(j):
             if j['state'] == 'done':
                 return None
-            again = {} if j['state'] == 'on' and not a.retry else {'state': 'on', 'started_ts': now}
+            again = ({} if j['state'] == 'on' and not a.retry
+                     else {'state': 'on', 'started_ts': max(now, j['started_ts'] + 1)})
             return dict(j, **extra, **again)
         if dry:
             job = edit(old)
             print(f'{a.id}: dry run, nothing written; it would be {job["state"]}, priority {job["priority"]}')
         else:
-            require_wake_choice(store, a, old['nodes'], now, 'changed')
+            require_wake_choice(store, a, edit(old) or old, now, 'changed')
             job = store.change(a.id, edit)
             print(f'{a.id}: {job["state"]}, priority {job["priority"]}')
     if job['budget_usd'] and job['state'] == 'on':
@@ -687,15 +718,17 @@ def start(store, a, now):
     reports = None
     try:
         reports = store.nodes()
+        scope = J.job_scope(store, job, reports)
     except J.S3Transient:
         return job, None
     short_nodes = {n for n, _, _ in J.disk_fit(job, reports, now, FRESH_SEC)[0]}
     mem_short, mem_unknown = J.memory_fit(job, reports, now, FRESH_SEC)
     short_nodes |= {n for n, _, _ in mem_short} | set(mem_unknown)
-    up = [n for n in awake_for(job['nodes'], reports, now) if n not in short_nodes]
-    print(f'nodes that can take it: {", ".join(sorted(up))}' if up else
-          'no node that can take it is on now; add --wake auto and the system picks and '
-          'starts one (job.py wake ' + job['id'] + ' --wake auto does the same for this job)')
+    up = [n for n in awake_for((), able_reports(job, reports, scope), now) if n not in short_nodes]
+    if up:
+        print(f'nodes that can take it: {", ".join(sorted(up))}')
+    elif not a.wake:
+        print(f'no node that can take it is on now; check placement with job.py wake {job["id"]} --wake auto --dry-run')
     for line in disk_notes(job, reports, now) + memory_notes(job, reports, now):
         print(line)
     if a.pick_only:
@@ -767,6 +800,7 @@ def wake_for(store, a, job=None, reports=None, prefetch=None):
         sys.exit(f'error: {a.id} is not a job that is on, so no node would take it')
     J.require_description(job)      # every node would refuse it: do not start a paid machine for that
     wake.run(job, store, a.wake, dry_run=a.dry_run, yes=a.yes, reports=reports, prefetch=prefetch,
+             require_placement=not getattr(a, 'queue_only', False),
              prefer=a.prefer)
 
 
@@ -1306,23 +1340,16 @@ def show_results(store, job):
     return not missing and all(v is True or (v is None and not check) for v in verdicts.values())
 
 
-def who_gave_up(store, job, nodes, now):
+def who_gave_up(store, job, nodes, now, scope=None):
     """({node: why}, over). The nodes that will not try the job again, also those that have
     powered off since, and whether that is every node that could take it."""
-    jid = job['id']
-    may = {n: r for n, r in nodes.items() if not job['nodes'] or n in job['nodes']}
-    gave_up = {}
-    for n, r in may.items():
-        why = (r.get('given_up') or {}).get(jid) or (r.get('refused') or {}).get(jid)
-        if why and r.get('ts', 0) >= job['started_ts']:     # an older report is about an earlier start
-            gave_up[n] = why
-    if not gave_up:
-        return gave_up, False
-    if not job['shared']:       # only its owner can go on with it
-        owner = store.owner(jid)
-        if owner:
-            return gave_up, owner in gave_up
-    return gave_up, all(n in gave_up for n, r in may.items() if now - r.get('ts', 0) < FRESH_SEC)
+    owner, affinity = J.job_scope(store, job, nodes) if scope is None else scope
+    may = {n: r for n, r in nodes.items() if not J.node_scope_reason(job, n, owner, affinity)}
+    gave_up = {n: why for n, r in may.items() if (why := J.reported_refusal(job, r))}
+    restricted = {owner} if owner else set(job['nodes'] or affinity or ())
+    if not restricted:
+        restricted = {n for n, r in may.items() if now - r.get('ts', 0) < FRESH_SEC}
+    return gave_up, bool(restricted) and restricted <= gave_up.keys()
 
 
 def wait(store, a, sleep=time.sleep, clock=time.time):
@@ -1332,6 +1359,7 @@ def wait(store, a, sleep=time.sleep, clock=time.time):
         stranded = False
         try:
             job, nodes = store.get(a.id), store.nodes()
+            scope = J.job_scope(store, job, nodes) if job else (None, None)
         except J.S3Transient as e:
             job = nodes = None
             line = f'the job list cannot be read just now ({e})'
@@ -1341,19 +1369,20 @@ def wait(store, a, sleep=time.sleep, clock=time.time):
             nodes, line = None, 'the job cannot be read just now'      # one failed read is not an answer
         if nodes is not None:
             seen, now = True, clock()
+            eligible = able_reports(job, nodes, scope)
             fresh = {n: r for n, r in nodes.items() if now - r.get('ts', 0) < FRESH_SEC
-                     and (not job['nodes'] or n in job['nodes'])}
-            gave_up, nobody_left = who_gave_up(store, job, nodes, now)
+                     and not J.node_scope_reason(job, n, *scope)}
+            gave_up, nobody_left = who_gave_up(store, job, nodes, now, scope=scope)
             on = []
             short = []
             for n, r in sorted(fresh.items()):
-                if r.get('job') == a.id:
+                if J.reported_running(job, r):
                     p = r.get('progress')
                     on.append(n + (f' {p[0]}/{p[1]}' if p and p[1] else ''))
                 elif (r.get('skipped_disk') or {}).get(a.id):
                     short.append(f'{n}: {r["skipped_disk"][a.id]}')
             idle_msg = 'no node is working on it' + (f' (too little disk on {"; ".join(short)})' if short else '')
-            nobody_on = job['state'] == 'on' and not on and not awake_for(job['nodes'], nodes, now)
+            nobody_on = job['state'] == 'on' and not on and not nobody_left and not awake_for((), eligible, now)
             nobody_since = (nobody_since or now) if nobody_on else None
             if nobody_on:
                 idle_msg = ('no node that may take it is on, and nothing starts one by itself '
@@ -1391,7 +1420,7 @@ def iso_utc(ts):
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))
 
 
-def status_notes(job, jobs, reports, data, now):
+def status_notes(job, jobs, reports, data, now, scope=(None, None)):
     """For `job.py show`: where the job has run and since when (the node's own note, not the job's creation
     time), what a node reports about it now, and for a waiting job what each node it may use is busy with
     and which waiting jobs come before it. The queue part is a guide: the nodes decide.
@@ -1401,24 +1430,34 @@ def status_notes(job, jobs, reports, data, now):
     for node, r in sorted(data.items()):
         row = {'first_started': iso_utc(r['first_ts']) if r.get('first_ts') else None,
                'last_noted': iso_utc(r['last_ts']) if r.get('last_ts') else None, 'state': r.get('state')}
+        if r.get('outcome'):
+            row['outcome'] = r['outcome']
         ran[node] = {k: v for k, v in row.items() if v}
     if ran:
         out['ran_on'] = ran
     fresh = {n: r for n, r in reports.items() if now - r.get('ts', 0) < FRESH_SEC}
     working = {n: {k: r[k] for k in ('progress', 'snapshots', 'code') if r.get(k) is not None}
-               for n, r in sorted(fresh.items()) if r.get('job') == job['id']}
+               for n, r in sorted(fresh.items()) if J.reported_running(job, r)}
+    refusals = {n: why for n, r in sorted(reports.items())
+                if not J.node_scope_reason(job, n, *scope) and (why := J.reported_refusal(job, r))}
+    if refusals:
+        out['given_up'] = refusals
     if working:
         out['running_on'] = working
     elif job['state'] == 'on':
-        nodes = job['nodes'] or sorted(fresh)
+        nodes = able_reports(job, fresh, scope)
         taken = {r.get('job') for r in fresh.values()}
         ahead = sorted((j for j in jobs.values()
                         if j['id'] != job['id'] and j['state'] == 'on' and J.order(j) < J.order(job)
                         and j['id'] not in taken
                         and (not j['nodes'] or not job['nodes'] or set(j['nodes']) & set(job['nodes']))),
                        key=J.order)
-        out['waiting'] = {'nodes': {n: fresh[n].get('job') or fresh[n].get('state', '?') for n in nodes if n in fresh},
-                          'waiting_jobs_ahead': [j['id'] for j in ahead]}
+        _, terminal = who_gave_up(None, job, reports, now, scope)
+        if terminal:
+            out['blocked'] = {n: J.refusal_status(why) for n, why in refusals.items()}
+        else:
+            out['waiting'] = {'nodes': {n: fresh[n].get('job') or fresh[n].get('state', '?') for n in nodes},
+                              'waiting_jobs_ahead': [j['id'] for j in ahead]}
     return out
 
 
@@ -1438,9 +1477,8 @@ def listing(jobs, bad, nodes, now, everything=False):
         for j in (j for j in rows if j['state'] == state):
             t = J.work_of(j) if j['t_min'] is None else \
                 f't={j["t_min"]}' + (f'-{j["t_max"]}' if j['t_max'] != j['t_min'] else '')
-            on = sorted(n for n, r in nodes.items()
-                        if r.get('job') == j['id'] and now - r.get('ts', 0) < FRESH_SEC)
-            gave_up = sorted(n for n, r in nodes.items() if j['id'] in (r.get('given_up') or {}))
+            on = sorted(n for n, r in nodes.items() if J.reported_running(j, r) and now - r.get('ts', 0) < FRESH_SEC)
+            gave_up = sorted(n for n, r in nodes.items() if J.reported_refusal(j, r))
             out.append(f'{state:<8} {"PROOF" if j["proof"] else "test":<6} {j["id"]:<28} {t:<9} '
                        f'priority {j["priority"]:<4}'
                        + (f' {len(j["cells"])} cell(s) only' if j['cells'] else '')
@@ -1825,7 +1863,7 @@ def format_jobs_summary(doc, meta, everything=False):
         t_min, t_max = j.get('t_min'), j.get('t_max')
         what = (f"t={t_min}" if t_min == t_max else f"t={t_min}-{t_max}") if t_min is not None else (j.get('work') or '-')
         active = j.get('active_nodes') or []
-        where = f"on {','.join(active)}" if active else 'waiting'
+        where = f"on {','.join(active)}" if active else ('waiting' if st == 'on' else st)
         extra = []
         if j.get('nodes'):
             extra.append(f"only for {','.join(j['nodes'])}")
@@ -1833,6 +1871,8 @@ def format_jobs_summary(doc, meta, everything=False):
             extra.append(f"same node as {j['same_node_as']}")
         if j.get('given_up_nodes'):
             extra.append(f"GIVEN UP by {','.join(j['given_up_nodes'])}")
+        if j.get('refusal_status'):
+            extra.append(', '.join(f'{n}: {status}' for n, status in j['refusal_status'].items()))
         if j.get('budget_usd'):
             extra.append(f"at most ${j['budget_usd']:.2f}")
         if j.get('disk_gb'):
@@ -2036,7 +2076,9 @@ def main(argv=None):
                 extra['results'] = J.results_of(store.uri, a.id)
             try:
                 good, _bad = store.jobs()
-                extra['status'] = status_notes(job, good, store.nodes(), store.data_of(a.id), now)
+                reports = store.nodes()
+                scope = J.job_scope(store, job, reports)
+                extra['status'] = status_notes(job, good, reports, store.data_of(a.id), now, scope)
             except (J.S3Transient, AttributeError) as e:        # the rest of `show` does not need them
                 extra['status'] = {'not_read': str(e)[:200]}
             print(json.dumps(dict(job, owner=None if job['shared'] else store.owner(a.id), **extra), indent=2))
@@ -2052,6 +2094,9 @@ def main(argv=None):
             store.release(a.id)
             print(f'{a.id}: any node may take it now, starting from zero')
             tell('release', a.id, what_it_runs(job))
+    except wake.NoPlacement as e:
+        print(f'placement unavailable: {e}', file=sys.stderr)
+        return 2
     except (J.BadJob, run_about.BadAbout, J.S3Transient, RuntimeError) as e:
         sys.exit(f'error: {e}')
     return 0

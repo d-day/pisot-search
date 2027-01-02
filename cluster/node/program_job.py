@@ -60,6 +60,7 @@ import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from jobs import PATH_RE  # noqa: E402
 import run_about  # noqa: E402  (cluster/run_about.py: the plain-English description of a run)
 
 COMMIT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}')
@@ -73,6 +74,7 @@ SECRET_NAMES = ('PISOT_PULSE_TOKEN', 'PISOT_NTFY_TOPIC', 'PISOT_BARK_KEY', 'PISO
 # Oracle, Google and notice secrets stay out in every case.
 AWS_KEY_NAMES = ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_DEFAULT_REGION')
 EXIT_UNFINISHED = 78   # the program ran to its end but did not pass; the job loop does not retry it
+EXIT_USAGE = 64        # a driver can report invalid or missing inputs without a retry
 # Exit statuses of a program that ran to its end without a pass, as the checkers of this
 # repository use them (rust/certsearch/suite.py, claims.py). Running it again changes nothing.
 UNFINISHED_RC = {3: 'a check failed', 4: 'the result is incomplete'}
@@ -119,6 +121,49 @@ def resolve(src, ref, pinned):
     return p.stdout.strip()
 
 
+def export_files(src, sha, dest, paths=()):
+    """Export the full commit, or the files needed for a launcher preflight."""
+    arch = subprocess.Popen(['git', '-C', src, '--literal-pathspecs', 'archive', sha, '--', *paths], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    try:
+        tar = subprocess.run(['tar', '-x', '-C', dest], stdin=arch.stdout, capture_output=True, check=False,
+                             timeout=120)
+        if tar.returncode != 0 or arch.wait(timeout=10) != 0:
+            raise Failed(f'could not export files from {sha[:12]}')
+    finally:
+        arch.stdout.close()
+        if arch.poll() is None:
+            arch.kill()
+            arch.wait()
+
+
+def read_inputs(text):
+    """A driver may declare exported files and their optional SHA-256 digests."""
+    try:
+        inputs = json.loads(text)
+    except ValueError:
+        raise Refused('program input manifest is not valid JSON') from None
+    if (not isinstance(inputs, dict) or len(inputs) > 32
+            or any(not PATH_RE.fullmatch(path) or not isinstance(digest, str)
+                   or (digest and not BUNDLE_RE.fullmatch(digest)) for path, digest in inputs.items())):
+        raise Refused('program input manifest must map up to 32 source paths to SHA-256 digests or empty strings')
+    return inputs
+
+
+def check_inputs(code, paths):
+    for path, digest in paths.items():
+        source = os.path.join(code, path)
+        if not inside(code, source) or not os.path.isfile(source):
+            raise Refused(f'program export has no file {path}')
+        if digest:
+            with open(source, 'rb') as f:
+                value = hashlib.sha256()
+                for block in iter(lambda: f.read(1024 * 1024), b''):
+                    value.update(block)
+            if value.hexdigest() != digest:
+                raise Refused(f'program input {path} does not match its SHA-256')
+
+
 def check_out(src, sha, dest):
     """The commit's files in dest, once per sha."""
     mark = os.path.join(dest, '.pisot_sha')
@@ -130,11 +175,7 @@ def check_out(src, sha, dest):
         pass
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
-    arch = subprocess.Popen(['git', '-C', src, 'archive', sha], stdout=subprocess.PIPE)
-    tar = subprocess.run(['tar', '-x', '-C', dest], stdin=arch.stdout, capture_output=True, check=False)
-    arch.stdout.close()
-    if arch.wait() != 0 or tar.returncode != 0:
-        raise Failed(f'could not check out {sha}: {tar.stderr.decode(errors="replace")[:300]}')
+    export_files(src, sha, dest)
     with open(mark, 'w') as f:
         f.write(sha + '\n')
 
@@ -487,6 +528,12 @@ class Run:
                 raise Refused(f'commit {sha[:12]} has no folder {workdir!r}')
             if not (os.path.isfile(exe) and inside(code, exe)):
                 raise Refused(f'commit {sha[:12]} has no {os.path.join(workdir, program[0])}')
+            manifest = exe + '.inputs.json'
+            if os.path.lexists(manifest):
+                if not inside(code, manifest) or not os.path.isfile(manifest):
+                    raise Refused('program input manifest must be a file in the export')
+                with open(manifest, 'rb') as f:
+                    check_inputs(code, read_inputs(f.read()))
             bundle = ''
             if self.env.get('PISOT_TEST_BUNDLE_SHA'):
                 bundle = fetch_bundle(a.aws, self.env.get('PISOT_TEST_BUNDLE', ''),
@@ -569,6 +616,9 @@ class Run:
         if rc == 0:
             log('the program finished')
             return 0
+        if rc == EXIT_USAGE:
+            log('refused: the program reported invalid inputs (exit 64, see program.log)')
+            return 2
         if rc in UNFINISHED_RC:
             log(f'the program ended with status {rc} ({UNFINISHED_RC[rc]}); the output is kept and uploaded, '
                 f'and the job is not tried again by itself')

@@ -1685,6 +1685,7 @@ class Watchdog:
 
     def jobs_status(self, good, bad, reports, now=None, done_limit=None):
         """Build strict-allowlist secret-free v1 status_jobs.json."""
+        from jobs import reported_refusal, reported_running, refusal_status
         now_i = int(time.time() if now is None else now)
         limit = self.jobs_done_limit if done_limit is None else max(0, int(done_limit))
         J = self.jobs_mod
@@ -1712,13 +1713,11 @@ class Watchdog:
             work = J.work_of(job) if (J is not None and hasattr(J, 'work_of')) else str(job.get('work') or 'search')
             active_nodes = sorted(
                 n for n, rep in reports.items()
-                if isinstance(rep, dict) and rep.get('job') == jid
+                if isinstance(rep, dict) and reported_running(job, rep)
                 and (now_i - float(rep.get('ts') or 0)) < REPORT_SILENT_SEC
             )
-            given_up_nodes = sorted(
-                n for n, rep in reports.items()
-                if isinstance(rep, dict) and jid in (rep.get('given_up') or {})
-            )
+            refusals = {n: refusal_status(why) for n, rep in sorted(reports.items())
+                        if isinstance(rep, dict) and (why := reported_refusal(job, rep))}
             grew_gb, grew_node = (None, None)
             if J is not None and hasattr(J, 'disk_growth'):
                 dg = J.disk_growth(jid, reports)
@@ -1739,7 +1738,8 @@ class Watchdog:
                 'shared': bool(job.get('shared')),
                 'nodes': list(job.get('nodes') or []),
                 'active_nodes': active_nodes,
-                'given_up_nodes': given_up_nodes,
+                'given_up_nodes': sorted(refusals),
+                'refusal_status': refusals,
                 'same_node_as': job.get('same_node_as') or None,
                 'kind': str(job.get('kind') or ''),
                 'by': str(job.get('by') or ''),
@@ -1776,6 +1776,7 @@ class Watchdog:
         jobs = self.last_good_jobs
         if not self.alert_unstaffed_sec or self.jobs_source != 'ok' or jobs is None:
             return
+        from jobs import S3Transient, job_scope, node_scope_reason, reported_refusal, reported_running, refusal_status
         now_i = int(time.time() if now is None else now)
         reports = self.last_reports if isinstance(self.last_reports, dict) else {}
         asleep, starting = set(), set()
@@ -1794,13 +1795,26 @@ class Watchdog:
             del self.unstaffed[jid]
             self.alerted.discard(('unstaffed', jid))
         for jid, job in sorted(on.items()):
-            rec = self.unstaffed.setdefault(jid, {'seen': False, 'empty_since': None})
-            if any(rep.get('job') == jid for rep in fresh.values()):
+            attempt = job.get('started_ts')
+            rec = self.unstaffed.setdefault(jid, {})
+            if 'seen' not in rec or rec.get('attempt') != attempt:
+                rec.update(attempt=attempt, seen=False, empty_since=None)
+                self.alerted.discard(('unstaffed', jid))
+            if any(reported_running(job, rep) for rep in fresh.values()):
                 rec.update(seen=True, empty_since=None)
                 self.alerted.discard(('unstaffed', jid))
                 continue
-            able = awake & set(job['nodes']) if job.get('nodes') else awake
-            if able or not rec['seen']:
+            refusals = {n: why for n, rep in reports.items() if (why := reported_refusal(job, rep))}
+            if not rec['seen'] and not refusals:
+                continue
+            try:
+                scope = job_scope(self.job_store, job, reports)
+            except S3Transient:
+                # Older watchdog roles may not be able to read claims or data notes.
+                # Still alert on an unstaffed job. The suggested preview is read-only.
+                scope = None, None
+            able = {n for n in awake if n not in refusals and not node_scope_reason(job, n, *scope)}
+            if able:
                 rec['empty_since'] = None
                 self.alerted.discard(('unstaffed', jid))
                 continue
@@ -1808,10 +1822,19 @@ class Watchdog:
                 rec['empty_since'] = now_i
             waited = now_i - rec['empty_since']
             if waited >= self.alert_unstaffed_sec:
+                blocked = {n: refusal_status(why) for n, why in refusals.items()
+                           if not node_scope_reason(job, n, *scope)}
+                if blocked:
+                    detail = ', '.join(f'{n}: {reason}' for n, reason in sorted(blocked.items()))
+                    self.notify('Orchestrator: job needs attention',
+                                f'{jid} is unstaffed. {detail}. '
+                                f'Inspect the attempt: cluster/ops/job.py show {jid}.',
+                                key=('unstaffed', jid))
+                    continue
                 self.notify('Orchestrator: job has no node awake',
                             f'{jid} is on, but no node has been awake to work on it for {waited // 60} min. '
                             f'Cells held by a node that crashed stay locked for up to 30 min. '
-                            f'Wake one: cluster/ops/job.py wake {jid} --wake auto (asks about the cost first).',
+                            f'Check placement: cluster/ops/job.py wake {jid} --wake auto --dry-run.',
                             key=('unstaffed', jid))
 
     def publish_extras(self, rows, include_jobs=False):

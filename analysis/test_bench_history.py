@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_history as bh  # noqa: E402
+import test_run_report as rr  # noqa: E402
 
 
 def attempt(L, nodes, sec, outcome='done', at=1):
@@ -48,6 +49,16 @@ class BenchHistory(unittest.TestCase):
         self.assertEqual(a['unfinished'], {'B8 d1 L3': [500, 65, 2, 4, 60]})
         self.assertEqual(bh.compare(a, b), (1, [1000, 10], [10, 1]))
         self.assertNotIn('secret-host', json.dumps(a))
+
+    def test_paired_report_times_only_the_cells_both_runs_finished(self):
+        first = dict(attempt(2, 0, 0, at=3), event='task_finish')
+        second = dict(attempt(3, 0, 0, at=8), event='task_finish')
+        old = self.run_dir('old', [attempt(2, 100, 4), first, second], [2, 3])
+        new = self.run_dir('new', [attempt(2, 101, 35), dict(first, ts_wall=second['ts_wall'])], [2])
+        report, _ = rr.report(new, baseline_run=old)
+        self.assertIn('on the 1 cells both finished', report)
+        self.assertIn('| B8 d1 L2 | 3 s wall, 4.0 core-s | 8 s wall, 35.0 core-s |', report)
+        self.assertNotIn('| B8 d1 L3 |', report)
 
     def test_add_once(self):
         d, h = self.run_dir('one', [attempt(2, 1, 1)], [2]), os.path.join(self.tmp, 'h.jsonl')

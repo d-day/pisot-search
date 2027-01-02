@@ -206,6 +206,61 @@ def work_of(job):
     return 'program' if job['program'] else 'search'
 
 
+def report_for_attempt(job, report, attempt=None):
+    """Use the reported attempt when available, with a time check for older nodes."""
+    started = job.get('started_ts', 0)
+    if attempt is not None:
+        return attempt == started
+    return report.get('ts', started) >= started
+
+
+def reported_running(job, report):
+    return report.get('job') == job['id'] and report_for_attempt(job, report, report.get('job_started_ts'))
+
+
+def reported_refusal(job, report):
+    """The reason this node won't run this attempt, if one is recorded."""
+    jid = job['id']
+    why = (report.get('given_up') or {}).get(jid)
+    attempt = (report.get('given_up_attempts') or {}).get(jid)
+    if why and report_for_attempt(job, report, attempt):
+        return why
+    if report_for_attempt(job, report):
+        return (report.get('refused') or {}).get(jid)
+    return None
+
+
+def job_scope(store, job, reports):
+    """Read the owner and same-node restriction for a placement decision."""
+    owner_of = getattr(store, 'owner', None)
+    nodes_of = getattr(store, 'job_nodes', None)
+    owner = owner_of(job['id']) if job.get('shared') is False and owner_of else None
+    ref = job.get('same_node_as')
+    affinity = nodes_of(ref, reports=reports) if ref and nodes_of else ([] if ref else None)
+    return owner, affinity
+
+
+def node_scope_reason(job, node, owner, affinity):
+    if job.get('nodes') and node not in job['nodes']:
+        return 'the job is limited to other nodes'
+    if owner and node != owner:
+        return f'owned by {owner} (its local files are there)'
+    if affinity is not None and node not in affinity:
+        ref = job['same_node_as']
+        return (f'needs the node that ran {ref} ({", ".join(affinity)})' if affinity
+                else f'waiting for {ref} to run on a node first')
+    return None
+
+
+def refusal_status(reason):
+    """Public category for a refusal. Never put raw node errors in public feeds or alerts."""
+    if reason.startswith('its budget of '):
+        return 'budget exhausted'
+    if reason.startswith(('its settings were refused', 'unknown field')):
+        return 'settings refused'
+    return 'failed'
+
+
 def check(raw):
     """The job with defaults filled in, or BadJob. Both the command that writes a
     job and the node that reads it call this, so a hand-edited or damaged object
@@ -693,6 +748,8 @@ def job_env(env, node, jobs_uri, job):
                PISOT_TEST_KIND=job['kind'], PISOT_TEST_BY=job['by'],
                PISOT_TEST_SEARCHER=job['searcher'], PISOT_TEST_VERIFIER=job['verifier'],
                PISOT_TEST_CELLS=','.join(job['cells']))
+    if job['same_node_as']:
+        out['PISOT_JOB_SAME_NODE_AS'] = job['same_node_as']
     if job['about']:
         out[run_about.ENV] = run_about.encode(job['about'])
     out.update(job['enum_q'])
@@ -958,7 +1015,7 @@ class JobStore:
 
     # Where a job's data lives: one small record per job and node, written by the node when it starts and
     # when it stops working on the job, and kept for good. The node reports keep only the last jobs.
-    DATA_FIELDS = ('dir', 'gb', 'first_ts', 'last_ts', 'state', 'exists')
+    DATA_FIELDS = ('dir', 'gb', 'first_ts', 'last_ts', 'state', 'exists', 'outcome')
 
     def record_data(self, job_id, node, info):
         """Note that `node` holds data for `job_id`. info: the DATA_FIELDS that are known."""

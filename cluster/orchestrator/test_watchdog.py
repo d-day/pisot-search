@@ -1330,7 +1330,8 @@ class JobsStatusTest(unittest.TestCase):
         bad = [{'id': 'bad-1', 'error': 'raw secret'}]
         reports = {
             'aws-east2': {'job': 'bench-1', 'ts': 1050, 'given_up': {}},
-            'oci-s3-ad1': {'job': 'other', 'ts': 100, 'given_up': {'bench-1': 'raw secret error'}},
+            'oci-s3-ad1': {'job': 'other', 'ts': 1050, 'given_up': {'bench-1': 'raw secret error'}},
+            'stale': {'job': 'bench-1', 'ts': 1004, 'given_up': {'bench-1': 'old attempt'}},
         }
         doc = w.jobs_status(good, bad, reports, now=1100)
         self.assertEqual(doc['counts'], {'on': 1, 'stopped': 0, 'done': 3, 'refused': 1})
@@ -1340,6 +1341,7 @@ class JobsStatusTest(unittest.TestCase):
         self.assertEqual(j0['cells_count'], 2)
         self.assertEqual(j0['active_nodes'], ['aws-east2'])
         self.assertEqual(j0['given_up_nodes'], ['oci-s3-ad1'])
+        self.assertEqual(j0['refusal_status'], {'oci-s3-ad1': 'failed'})
         self.assertEqual(j0['about'], {'what': 'speed test', 'learn': 'throughput', 'series': 'bench'})
         for forbidden in ('queue', 'program', 'note', 'settings', 'cells'):
             self.assertNotIn(forbidden, j0)
@@ -1516,6 +1518,22 @@ class UnstaffedJobTest(unittest.TestCase):
         other = {'n2': {'job': None, 'ts': 5000}}                                   # awake, but not allowed to take it
         self.feed(w, 5000, jobs=jobs, reports=other)
         self.feed(w, 5100, jobs=jobs, reports=dict(other, n2={'job': None, 'ts': 5100}))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_budget_stop_alert_identifies_the_blocker_and_clears_on_retry(self):
+        w = self.make(ORCH_ALERT_UNSTAFFED_MIN='1')
+        jobs = {'a': {'id': 'a', 'state': 'on', 'nodes': ['n1'], 'started_ts': 1000}}
+        reports = {'n1': {'job': None, 'ts': 1070, 'given_up_attempts': {'a': 1000},
+                          'given_up': {'a': 'its budget of $0.7 is spent on this node'}}}
+        self.feed(w, 1070, jobs=jobs, reports=reports)
+        self.feed(w, 1130, jobs=jobs, reports=reports)
+        self.assertEqual(len(self.sent), 1)
+        title, body, _ = self.sent[0]
+        self.assertIn('needs attention', title)
+        self.assertIn('n1: budget exhausted', body)
+        self.assertIn('job.py show a', body)
+        self.assertNotIn('job.py wake', body)
+        self.feed(w, 1140, jobs={'a': dict(jobs['a'], started_ts=1140)}, reports=reports)
         self.assertEqual(len(self.sent), 1)
 
     def test_the_alert_clears_when_the_job_ends_or_a_node_takes_it_again(self):

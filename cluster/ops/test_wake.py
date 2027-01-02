@@ -1,5 +1,6 @@
 """Tests for cluster/ops/wake.py with fakes: no cloud, no S3, no machine is started."""
 import contextlib
+import io
 import json
 import os
 import sys
@@ -799,7 +800,7 @@ class Rules(unittest.TestCase):
 class PickOnly(unittest.TestCase):
     """job.py start --pick-only: say which node the system would pick, without queueing the job."""
 
-    def run_main(self, extra):
+    def run_main(self, extra, configured=('a',)):
         import contextlib
         import io
         import job
@@ -844,7 +845,7 @@ class PickOnly(unittest.TestCase):
         with mock.patch.object(job.J, 'JobStore', FakeStore), \
                 mock.patch.object(job, 'tell', lambda *a, **k: self.told.append(a)), \
                 mock.patch.object(wake, 'start_node', lambda name, ops=None: started.append(name) or True), \
-                mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(['a'], ops, read)):
+                mock.patch.object(wake, 'Prefetch', lambda: real_prefetch(configured, ops, read)):
             with contextlib.redirect_stdout(out):
                 code = job.main(argv)
         return code, out.getvalue(), added, started
@@ -865,7 +866,15 @@ class PickOnly(unittest.TestCase):
         self.assertIn('dry run, nothing written', out)
         self.assertIn('placement: no node is up that can take it; picked a', out)
         self.assertIn('dry run: would start a', out)
+        self.assertIn('guarded rate', out)
         self.assertNotIn('wake: job is in the list', out)
+
+    def test_pick_only_reports_no_cluster_configuration_as_unavailable(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, _, added, started = self.run_main(['--pick-only'], configured=())
+        self.assertEqual((code, added, started), (2, [], []))
+        self.assertIn('no cluster files found', err.getvalue())
 
     def test_the_same_job_with_wake_auto_and_yes_does_queue_and_start(self):
         code, out, added, started = self.run_main(['--wake', 'auto', '--yes'])
@@ -1331,6 +1340,15 @@ class StateMachineRegressions(unittest.TestCase):
         rep = dict(GOOD_REPORT, given_up={'cut-1': '3 crashes'})
         self.assertEqual(verdict(node('a', state='stopped', report=rep)), 'skip')
         self.assertEqual(verdict(node('b', state='running', report=rep)), 'skip')
+
+    def test_retry_ignores_previous_give_up_even_if_report_was_uploaded_after_retry(self):
+        job = dict(JOB, started_ts=200, nodes=['a'], shared=False)
+        reason = {'cut-1': 'its budget of $0.7 is spent on this node'}
+        old = dict(GOOD_REPORT, given_up=reason, ts=199)
+        for report in (old, dict(old, ts=201, given_up_attempts={'cut-1': 100})):
+            self.assertEqual(wake.judge(node('a', report=report), job, owner='a')[0], 'start')
+        current = dict(old, ts=201, given_up_attempts={'cut-1': 200})
+        self.assertEqual(wake.judge(node('a', report=current), job, owner='a')[0], 'skip')
 
 
 if __name__ == '__main__':
