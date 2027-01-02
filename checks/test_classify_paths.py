@@ -57,6 +57,9 @@ class Pages(unittest.TestCase):
         for p in sorted(cp.PAGES_FILES):
             self.check(run(p), pages=True)
 
+    def test_dashboard_module_unit_tests_run_only_the_pages_tier(self):
+        self.check(run('docs/dashboard/bootloop.js', 'docs/dashboard/bootloop.test.js'), pages=True)
+
     def test_page_tests_alone_run_only_the_pages_tier(self):
         for p in ('analysis/test_dashboard_beats.py', 'analysis/test_exclusion_library.py', 'analysis/test_watch_speed.py'):
             self.check(run(p), pages=True)
