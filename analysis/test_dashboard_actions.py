@@ -496,6 +496,7 @@ def test_queued_dashboard_decisions():
     Skipped 5/6/8/9 must stay unbuilt: no OPEN tag, no proof strip,
     no burn-down."""
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+    shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'format.js')).read()  # formatters moved out
     # 4: coverage-by-t deleted entirely.
     assert 'covList' not in html and 'Coverage by Half-Degree' not in html
     # 1: shared-ledger totals take max, never sum across feeds.
@@ -531,7 +532,7 @@ def test_queued_dashboard_decisions():
     assert '.heat-legend{display:flex;flex-wrap:wrap;gap:5px 12px' in html  # tight legend all sizes
     for short in ('>E1</span>', '>E2</span>', '>W2</span>', '>excluded</span>'):
         assert short in html, short
-    assert 'function fmtCount(n)' in html
+    assert 'function fmtCount(n)' in shipped
     assert '${fmtCount(undecidedCount)}' in html
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
     # Skipped decisions stay out.
@@ -549,7 +550,7 @@ def test_queued_dashboard_decisions():
     m = re.search(r'const EXPECTED_WITNESS = \{.*?\};', html, re.S)
     assert m; funcs.append(m.group(0))
     for name in ('isExpectedWitness', 'foundState', 'fmtCount'):
-        m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
+        m = re.search(r'function %s\(.*?^\}\n' % name, shipped, re.S | re.M)
         assert m, name; funcs.append(m.group(0))
     script = '\n'.join(funcs) + """
 const assert = require('assert');
