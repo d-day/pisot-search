@@ -80,8 +80,9 @@ def test_wiring():
         html = f.read()
     with open(os.path.join(tr.REPO, 'muse-resume', 'pipeline', 'watch_status.py'), encoding='utf-8') as f:
         src = f.read()
+    shipped = html + open(os.path.join(tr.REPO, 'docs', 'dashboard', 'orchbar.js'), encoding='utf-8').read()  # the disk cell moved out; the page loads both
     assert "'disk': disk_seen['v']" in src, 'the watcher publishes disk use'
-    assert 'orchDiskSpan(d)' in html and 'k.used_gb' in html and 'k.total_gb' in html, 'the page reads the same names'
+    assert 'orchDiskSpan(d)' in shipped and 'k.used_gb' in shipped and 'k.total_gb' in shipped, 'the page reads the same names'
     print('[ok] disk: the watcher and the page agree on the names')
 
 

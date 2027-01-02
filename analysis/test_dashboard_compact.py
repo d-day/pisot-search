@@ -171,7 +171,9 @@ def test_open_node_list_is_as_tall_as_its_rows():
         return
     with open(HTML, encoding='utf-8') as f:
         html = f.read()
-    fn = html[html.index('let nodesSlotH = 0;'):html.index('function renderOrch(')]
+    mod = open(os.path.join(tr.REPO, 'docs', 'dashboard', 'orchbar.js'), encoding='utf-8').read()  # syncNodesSlot moved out; the page loads both
+    assert 'let nodesSlotH = 0;' in html, 'the slot height stays on the page, beside the bar listeners'
+    fn = 'let nodesSlotH = 0;\n' + mod[mod.index('function syncNodesSlot()'):mod.index('function renderOrch(')]
     # A small layout model: the list fills a slot with a fixed height (CSS height:100%), else it is as tall as its rows.
     js = """
 const cls = (...c) => { const s = new Set(c); return { contains: x => s.has(x), toggle: (x, on) => { on ? s.add(x) : s.delete(x); } }; };

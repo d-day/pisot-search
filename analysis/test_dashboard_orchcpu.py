@@ -13,8 +13,9 @@ import subprocess
 import tempfile
 
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
-    HTML = f.read()
+# The CPU history and sparkline moved to docs/dashboard/orchbar.js; the page loads both.
+with open(os.path.join(REPO, 'docs', 'dashboard', 'orchbar.js'), encoding='utf-8') as f:
+    SHIPPED = f.read()
 
 JS_TEST = r"""
 const assert = require('assert');
@@ -141,8 +142,8 @@ def test_orch_cpu_js():
     for decl in (r'^const ORCH_CPU_KEEP_MS = [^\n]*\n', r'^let orchCpuPts = [^\n]*\n',
                  r'^function noteOrchCpu\(.*?^\}\n', r'^const ORCH_BAR_STOPS = [^\n]*\n',
                  r'^function orchBarColour\(.*?^\}\n', r'^function orchSparkSvg\(.*?^\}\n'):
-        m = re.search(decl, HTML, re.S | re.M)
-        assert m, f'{decl} not found in dashboard.html'
+        m = re.search(decl, SHIPPED, re.S | re.M)
+        assert m, f'{decl} not found in the shipped orch bar'
         parts.append(m.group(0))
     js = JS_TEST.replace('__CODE__', ''.join(parts))
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as f:
