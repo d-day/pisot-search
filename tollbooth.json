@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T07:32:32Z",
+ "generated_at": "2027-01-02T07:36:50Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,54 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-spark-extract",
-   "conclusion": "failure",
-   "created": "2027-01-02T05:30:55Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-4, 4)",
-    "turnstile"
-   ],
-   "id": 53254493500,
-   "jobs": 21,
-   "longest_job": 80.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1038,
-   "slowest_checkout": 5.0,
-   "start_spread": 88.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     69.2,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     68.5,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     60.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 38.9,
-    "changes": 3.0,
-    "checks": 6.1,
-    "cluster": 16.9,
-    "enum": 3.4,
-    "fleet": 5.7,
-    "gap": 1.0,
-    "rust": 13.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 94.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/dashboard-spark-extract",
    "conclusion": "success",
@@ -1353,6 +1305,71 @@
     "wait": 3.0
    },
    "wall": 195.0,
+   "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/em-wave2-merged",
+   "conclusion": "success",
+   "created": "2027-01-02T07:33:05Z",
+   "event": "workflow_dispatch",
+   "failed_jobs": [],
+   "id": 53266734364,
+   "jobs": 21,
+   "longest_job": 193.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 1050,
+   "slowest_checkout": 5.0,
+   "start_spread": 202.0,
+   "suites": [
+    [
+     "analysis/test_elbowroom_margins.py",
+     103.7,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     92.2,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     76.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     70.7,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_suite [2/4]",
+     64.1,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     62.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_replay_job.py",
+     60.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 137.1,
+    "changes": 2.5,
+    "checks": 6.2,
+    "cluster": 11.6,
+    "enum": 3.6,
+    "fleet": 13.1,
+    "gap": 2.0,
+    "rust": 26.1,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 208.0,
    "warn_sec": 320.0
   }
  ],
