@@ -872,6 +872,7 @@ typedef struct {
   double logD_hi, logD_hi_A1, logD_hi_B0;
   int hq0, hq4;
   double Q0_hi, Q4_hi;
+  uint8_t toep_tried_mask;
 } a6_cert_cand_t;
 
 /*
@@ -1122,6 +1123,261 @@ static inline int a6_cert_a8_iv_child(
   *nu_lo_out = nlo;
   *nu_hi_out = nhi;
   return 1;
+}
+
+/*
+ * 1. Lemma T-fast: grouped 64-bit long double monic Toeplitz form (1 <= j <= 17).
+ * w[j] MUST be 1.0L, |w[i]| <= 2^40, c_hat[d] = i128_ld(S[d]) / ipowL_ld[d] (rel err <= 4v).
+ * err = a6_ld_up(a6_ld_up((long double)(2*j + 14) * A6_CERT_U64 * A) + 0x1p-1000L).
+ * Returns:
+ *   A6_CERT_DEAD  if q_hi < 0.0L (certified infeasible, E1);
+ *   A6_CERT_ALIVE if q_hi > 0.0L and upward double cast beta_hi_d is finite & <= A6_CERT_MAX_ARG;
+ *   A6_CERT_UND   on any guard, non-finite, A > 2^16000, or q_hi == 0.0L (caller falls back to 448-bit).
+ */
+static inline a6_cert_outcome_t a6_cert_tfast_eval(
+    int j, const long double *w, const long double *c_hat,
+    long double *q_hi_ld_out, double *beta_hi_d_out) {
+  if (j < 1 || j > 17 || !w || !c_hat || !q_hi_ld_out || !beta_hi_d_out)
+    return A6_CERT_UND;
+  if (w[j] != 1.0L) return A6_CERT_UND;
+  for (int i = 0; i <= j; i++) {
+    if (!isfinite(w[i]) || fabsl(w[i]) > 0x1p40L) return A6_CERT_UND;
+    if (!isfinite(c_hat[i])) return A6_CERT_UND;
+  }
+
+  long double q_hat = 0.0L;
+  long double A = 0.0L;
+  for (int d = 0; d <= j; d++) {
+    long double s = 0.0L;
+    long double sa = 0.0L;
+    if (d == 0) {
+      for (int i = 0; i <= j; i++) {
+        long double prod = w[i] * w[i];
+        s += prod;
+        sa += prod;
+      }
+    } else {
+      for (int i = 0; i <= j - d; i++) {
+        long double prod = 2.0L * (w[i] * w[i + d]);
+        s += prod;
+        sa += fabsl(prod);
+      }
+    }
+    q_hat += s * c_hat[d];
+    A += sa * fabsl(c_hat[d]);
+  }
+  if (!isfinite(q_hat) || !isfinite(A) || A < 0.0L || A > 0x1p16000L)
+    return A6_CERT_UND;
+
+  long double err_term = a6_ld_up((long double)(2 * j + 14) * A6_CERT_U64 * A);
+  if (!isfinite(err_term)) return A6_CERT_UND;
+  long double err = a6_ld_up(err_term + 0x1p-1000L);
+  long double q_hi = a6_ld_up(q_hat + err);
+  if (!isfinite(err) || !isfinite(q_hi)) return A6_CERT_UND;
+
+  *q_hi_ld_out = q_hi;
+  if (q_hi < 0.0L) {
+    *beta_hi_d_out = 0.0;
+    return A6_CERT_DEAD;
+  }
+  if (q_hi == 0.0L) {
+    *beta_hi_d_out = 0.0;
+    return A6_CERT_UND;
+  }
+  double bd = (double)q_hi;
+  if (!isfinite(bd)) return A6_CERT_UND;
+  double beta_hi_d = a6_cert_out_up(bd);
+  if (!isfinite(beta_hi_d) || beta_hi_d <= 0.0 || beta_hi_d > A6_CERT_MAX_ARG)
+    return A6_CERT_UND;
+  *beta_hi_d_out = beta_hi_d;
+  return A6_CERT_ALIVE;
+}
+
+/*
+ * 2. E6 O(1) certified quadratic tail penalty (exact X in [-2^52, 2^52]).
+ * Uses x2_hi = a6_cert_up_k(x2, 4), poly_err relative to M_num = |n0|+|n1||X|+|n2|X^2,
+ * signed 2*d1*X + 2*d1_err*|X| + d2_hi*x2_hi, and subnormal-safe a6_cert_pen_div_lo(nl_lo, den_hi).
+ * Returns 1 with *pen_lo_out > 0.0 and *den_hi_out > 0.0 when a positive lower bound holds,
+ * else 0 with *pen_lo_out = 0.0, *den_hi_out = 0.0 (safe no-penalty fallback).
+ */
+static inline int a6_cert_tp_eval(
+    double n0, double n1, double n2,
+    double e0, double e1, double e2,
+    double d0_hi, double d1, double d1_err, double d2_hi,
+    long long X, double *pen_lo_out, double *den_hi_out) {
+  if (!pen_lo_out || !den_hi_out) return 0;
+  *pen_lo_out = 0.0;
+  *den_hi_out = 0.0;
+  const long long Xlim = (1LL << 52);
+  if (X < -Xlim || X > Xlim) return 0;
+  if (!isfinite(n0) || !isfinite(n1) || !isfinite(n2)
+      || !isfinite(e0) || !isfinite(e1) || !isfinite(e2)
+      || !isfinite(d0_hi) || !isfinite(d1) || !isfinite(d1_err) || !isfinite(d2_hi))
+    return 0;
+  if (e0 < 0.0 || e1 < 0.0 || e2 < 0.0 || d0_hi < 0.0 || d1_err < 0.0 || d2_hi < 0.0)
+    return 0;
+
+  double xd = (double)X;
+  double ax = fabs(xd);
+  double x2 = xd * xd;
+  double x2_hi = a6_cert_up_k(x2, 4);
+  if (!isfinite(x2) || !isfinite(x2_hi)) return 0;
+
+  double n_hat = n0 + n1 * xd + n2 * x2;
+  double m_num = a6_cert_add_hi(
+      a6_cert_add_hi(fabs(n0), a6_cert_mul_hi(fabs(n1), ax)),
+      a6_cert_mul_hi(fabs(n2), x2_hi));
+  double e_coef = a6_cert_add_hi(
+      a6_cert_add_hi(e0, a6_cert_mul_hi(e1, ax)),
+      a6_cert_mul_hi(e2, x2_hi));
+  double rnd_err = a6_cert_up_k(8.0 * A6_CERT_U53 * m_num, 8);
+  double poly_err = a6_cert_add_hi(e_coef, rnd_err);
+  double nl_lo = a6_cert_sub_lo(fabs(n_hat), poly_err);
+  if (!isfinite(n_hat) || !isfinite(nl_lo) || nl_lo <= 0.0) return 0;
+
+  double two_d1 = a6_cert_mul_hi(2.0, d1);
+  double two_d1_x = a6_cert_mul_hi(two_d1, xd);
+  double d1_u = a6_cert_mul_hi(a6_cert_mul_hi(2.0, d1_err), ax);
+  double d2_t = a6_cert_mul_hi(d2_hi, x2_hi);
+  double den_hi = a6_cert_add_hi(
+      a6_cert_add_hi(d0_hi, a6_cert_add_hi(two_d1_x, d1_u)),
+      d2_t);
+  if (!isfinite(den_hi) || den_hi <= 0.0) return 0;
+
+  double pen_lo = a6_cert_pen_div_lo(nl_lo, den_hi);
+  if (!isfinite(pen_lo) || pen_lo <= 0.0) return 0;
+
+  *pen_lo_out = pen_lo;
+  *den_hi_out = den_hi;
+  return 1;
+}
+
+/*
+ * 3. E7 / E9 Gershgorin Gram factor Lam_bar (1 <= u <= 4, optional dual).
+ * When have_dual && pen_lo > 0 && den_hi > 0: computes sig_lo = a6_cert_sqrt_lo(den_hi);
+ * if !(sig_lo > 0.0), drops dual (*used_dual_out = 0) and uses max_z row_Q[z].
+ * Otherwise computes diag_star >= den_hi / sig_lo^2 (safe across subnormal/huge sig_lo),
+ * p_z = div_hi(add_hi(p0_hi[z], mul_hi(ax, p1_hi[z])), sig_lo), and reduces EVERY row/star
+ * through a6_cert_fmax_checked with sticky ok (ASTRA §6: NaN can never be dropped!).
+ * Returns 1 with finite 0 < *lam_bar_out <= 0x1p400, 0 on any guard/NaN failure.
+ */
+static inline int a6_cert_gram_lam_bar(
+    int u, const double *row_Q, const double *p0_hi, const double *p1_hi,
+    double ax, int have_dual, double pen_lo, double den_hi,
+    int *used_dual_out, double *lam_bar_out) {
+  if (!used_dual_out || !lam_bar_out) return 0;
+  *used_dual_out = 0;
+  *lam_bar_out = 0.0;
+  if (u < 1 || u > 4 || !row_Q) return 0;
+
+  int use_dual = 0;
+  double sig_lo = 0.0;
+  if (have_dual && p0_hi && p1_hi && isfinite(ax) && ax >= 0.0
+      && isfinite(pen_lo) && pen_lo > 0.0 && isfinite(den_hi) && den_hi > 0.0) {
+    double s = a6_cert_sqrt_lo(den_hi);
+    if (isfinite(s) && s > 0.0) {
+      sig_lo = s;
+      use_dual = 1;
+    }
+  }
+
+  int ok = 1;
+  double lam_bar = 0.0;
+  if (use_dual) {
+    double t1 = a6_cert_div_hi(den_hi, sig_lo);
+    double diag_star = a6_cert_div_hi(t1, sig_lo);
+    double star_sum = diag_star;
+    for (int z = 0; z < u; z++) {
+      double pz = a6_cert_div_hi(
+          a6_cert_add_hi(p0_hi[z], a6_cert_mul_hi(ax, p1_hi[z])), sig_lo);
+      double row_z = a6_cert_add_hi(row_Q[z], pz);
+      lam_bar = a6_cert_fmax_checked(lam_bar, row_z, &ok);
+      star_sum = a6_cert_add_hi(star_sum, pz);
+    }
+    lam_bar = a6_cert_fmax_checked(lam_bar, star_sum, &ok);
+  } else {
+    for (int z = 0; z < u; z++) {
+      lam_bar = a6_cert_fmax_checked(lam_bar, row_Q[z], &ok);
+    }
+  }
+
+  if (!ok || !isfinite(lam_bar) || lam_bar <= 0.0 || lam_bar > 0x1p400) {
+    *used_dual_out = 0;
+    *lam_bar_out = 0.0;
+    return 0;
+  }
+  *used_dual_out = use_dual;
+  *lam_bar_out = lam_bar;
+  return 1;
+}
+
+/*
+ * 4. E9 exact __int128 pole test (m128 * f0num <= p * L^2 => DEAD) + certified epen_lo >= 0.
+ * Computes z_lo = div_lo((double)(p * L^2), a6_iv_to_d_hi(a6_iv_i128(lhs_pole))) and
+ * epen_lo = mul_lo((double)N_atoms, a6_cert_neg_log1m_full_lo(tab, z_lo)).
+ * Returns A6_CERT_DEAD on exact pole violation or z_lo >= 1.0, A6_CERT_ALIVE with *epen_lo_out >= 0,
+ * or A6_CERT_UND on __int128 overflow / guard (caller keeps b0 with safe epen_lo = 0.0).
+ */
+static inline a6_cert_outcome_t a6_cert_ep_pole_epen_lo(
+    const a6_cert_logtab_t *tab, __int128 m128, __int128 f0num, int p, int L_val, int N_atoms,
+    double *epen_lo_out) {
+  if (!tab || !tab->ok || !epen_lo_out) return A6_CERT_UND;
+  *epen_lo_out = 0.0;
+  if (p < 0 || L_val <= 0 || N_atoms < 0) return A6_CERT_UND;
+  if (p == 0 || N_atoms == 0) return A6_CERT_ALIVE;
+  if (f0num <= 0) return A6_CERT_UND;
+
+  __int128 L2 = 0, rhs = 0, lhs_pole = 0;
+  if (__builtin_mul_overflow((__int128)L_val, (__int128)L_val, &L2)) return A6_CERT_UND;
+  if (__builtin_mul_overflow((__int128)p, L2, &rhs)) return A6_CERT_UND;
+  if (m128 <= 0) return A6_CERT_DEAD;
+  if (__builtin_mul_overflow(m128, f0num, &lhs_pole)) return A6_CERT_UND;
+  if (lhs_pole <= rhs) return A6_CERT_DEAD;
+
+  double num_d = (rhs < ((__int128)1 << 53))
+      ? (double)rhs
+      : a6_iv_to_d_lo(a6_iv_i128(rhs));
+  double den_d = a6_iv_to_d_hi(a6_iv_i128(lhs_pole));
+  if (!isfinite(num_d) || num_d <= 0.0 || !isfinite(den_d) || den_d <= 0.0)
+    return A6_CERT_UND;
+
+  double z_lo = a6_cert_div_lo(num_d, den_d);
+  if (!isfinite(z_lo) || z_lo < 0.0) return A6_CERT_UND;
+  if (z_lo >= 1.0) return A6_CERT_DEAD;
+
+  double nlp = a6_cert_neg_log1m_full_lo(tab, z_lo);
+  if (!isfinite(nlp) || nlp < 0.0) return A6_CERT_UND;
+  double epen_lo = a6_cert_mul_lo((double)N_atoms, nlp);
+  if (!isfinite(epen_lo) || epen_lo < 0.0) return A6_CERT_UND;
+
+  *epen_lo_out = epen_lo;
+  return A6_CERT_ALIVE;
+}
+
+/*
+ * 5. M3 outward upper scores for ed_cut_cert (c_cr == 0) and cp_cut_cert (signed c_cr = u - 2*f).
+ * Computes K_hi - T1_lo - l * L1_lo (l >= 0) and optionally -(c_cr) * cross_{lo/hi}
+ * using cross_lo when c_cr > 0 and cross_hi when c_cr < 0. Returns NAN on any non-finite input.
+ */
+static inline double a6_cert_m3_score_hi(
+    double K_hi, double T1_lo, double l, double L1_lo,
+    int c_cr, double cross_lo, double cross_hi) {
+  if (!isfinite(K_hi) || !isfinite(T1_lo) || !isfinite(l) || l < 0.0
+      || !isfinite(L1_lo) || !isfinite(cross_lo) || !isfinite(cross_hi))
+    return NAN;
+  if (c_cr != 0 && cross_lo > cross_hi) return NAN;
+
+  double sc = a6_cert_sub_hi(K_hi, T1_lo);
+  double l_term = a6_cert_mul_lo(l, L1_lo);
+  sc = a6_cert_sub_hi(sc, l_term);
+  if (c_cr > 0) {
+    double cr_term = a6_cert_mul_lo((double)c_cr, cross_lo);
+    sc = a6_cert_sub_hi(sc, cr_term);
+  } else if (c_cr < 0) {
+    double cr_term = a6_cert_mul_hi((double)(-c_cr), cross_hi);
+    sc = a6_cert_add_hi(sc, cr_term);
+  }
+  return isfinite(sc) ? sc : NAN;
 }
 
 #pragma GCC pop_options

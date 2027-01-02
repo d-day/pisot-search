@@ -155,6 +155,41 @@ __attribute__((noinline)) a6_iv_t call_cospi_probe(a6_iv_t pi, long long p, long
   return a6_iv_cospi(pi, p, q);
 }
 
+__attribute__((noinline)) a6_cert_outcome_t call_tfast_probe(
+    int j, const long double *w, const long double *c_hat,
+    long double *q_hi_ld_out, double *beta_hi_d_out) {
+  return a6_cert_tfast_eval(j, w, c_hat, q_hi_ld_out, beta_hi_d_out);
+}
+
+__attribute__((noinline)) int call_tp_probe(
+    double n0, double n1, double n2,
+    double e0, double e1, double e2,
+    double d0_hi, double d1, double d1_err, double d2_hi,
+    long long X, double *pen_lo_out, double *den_hi_out) {
+  return a6_cert_tp_eval(n0, n1, n2, e0, e1, e2, d0_hi, d1, d1_err, d2_hi,
+                         X, pen_lo_out, den_hi_out);
+}
+
+__attribute__((noinline)) int call_gram_probe(
+    int u, const double *row_Q, const double *p0_hi, const double *p1_hi,
+    double ax, int have_dual, double pen_lo, double den_hi,
+    int *used_dual_out, double *lam_bar_out) {
+  return a6_cert_gram_lam_bar(u, row_Q, p0_hi, p1_hi, ax, have_dual,
+                              pen_lo, den_hi, used_dual_out, lam_bar_out);
+}
+
+__attribute__((noinline)) a6_cert_outcome_t call_ep_pole_probe(
+    const a6_cert_logtab_t *tab, __int128 m128, __int128 f0num,
+    int p, int L_val, int N_atoms, double *epen_lo_out) {
+  return a6_cert_ep_pole_epen_lo(tab, m128, f0num, p, L_val, N_atoms, epen_lo_out);
+}
+
+__attribute__((noinline)) double call_m3_score_probe(
+    double K_hi, double T1_lo, double l, double L1_lo,
+    int c_cr, double cross_lo, double cross_hi) {
+  return a6_cert_m3_score_hi(K_hi, T1_lo, l, L1_lo, c_cr, cross_lo, cross_hi);
+}
+
 static void dump_i128(__int128 x) {
   if (x == 0) { putchar('0'); return; }
   char buf[64];
@@ -524,6 +559,69 @@ int main(int argc, char **argv) {
   }
   if (strcmp(cmd, "ctrl") == 0) {
     printf("%.17a\n", control_fma_probe(strtod(argv[2], NULL), strtod(argv[3], NULL), strtod(argv[4], NULL)));
+    return 0;
+  }
+  if (strcmp(cmd, "ws0_tfast") == 0) {
+    int j = atoi(argv[2]);
+    long double w[18] = {0}, c_hat[18] = {0};
+    for (int i = 0; i <= j; i++) w[i] = strtold(argv[3 + i], NULL);
+    for (int i = 0; i <= j; i++) c_hat[i] = strtold(argv[4 + j + i], NULL);
+    long double q_hi = 0.0L;
+    double b_hi = 0.0;
+    a6_cert_outcome_t st = call_tfast_probe(j, w, c_hat, &q_hi, &b_hi);
+    printf("%d %.21La %.17a\n", (int)st, q_hi, b_hi);
+    return 0;
+  }
+  if (strcmp(cmd, "ws0_tp") == 0) {
+    double n0 = strtod(argv[2], NULL), n1 = strtod(argv[3], NULL), n2 = strtod(argv[4], NULL);
+    double e0 = strtod(argv[5], NULL), e1 = strtod(argv[6], NULL), e2 = strtod(argv[7], NULL);
+    double d0 = strtod(argv[8], NULL), d1 = strtod(argv[9], NULL), d1e = strtod(argv[10], NULL);
+    double d2 = strtod(argv[11], NULL);
+    long long X = strtoll(argv[12], NULL, 10);
+    double pen = -1.0, den = -1.0;
+    int ok = call_tp_probe(n0, n1, n2, e0, e1, e2, d0, d1, d1e, d2, X, &pen, &den);
+    printf("%d %.17a %.17a\n", ok, pen, den);
+    return 0;
+  }
+  if (strcmp(cmd, "ws0_gram") == 0) {
+    int u = atoi(argv[2]);
+    int have_dual = atoi(argv[3]);
+    double ax = strtod(argv[4], NULL);
+    double pen_lo = strtod(argv[5], NULL);
+    double den_hi = strtod(argv[6], NULL);
+    double row_Q[4] = {0}, p0_hi[4] = {0}, p1_hi[4] = {0};
+    for (int z = 0; z < u && z < 4 && 7 + z < argc; z++) row_Q[z] = strtod(argv[7 + z], NULL);
+    for (int z = 0; z < u && z < 4 && 7 + u + z < argc; z++) p0_hi[z] = strtod(argv[7 + u + z], NULL);
+    for (int z = 0; z < u && z < 4 && 7 + 2 * u + z < argc; z++) p1_hi[z] = strtod(argv[7 + 2 * u + z], NULL);
+    int used = -1;
+    double lam = -1.0;
+    int ok = call_gram_probe(u, row_Q, p0_hi, p1_hi, ax, have_dual, pen_lo, den_hi, &used, &lam);
+    printf("%d %d %.17a\n", ok, used, lam);
+    return 0;
+  }
+  if (strcmp(cmd, "ws0_ep_pole") == 0) {
+    a6_cert_logtab_t tab;
+    if (!a6_cert_log_init(&tab)) return 3;
+    int sh = atoi(argv[2]);
+    __int128 m128 = (__int128)strtoll(argv[3], NULL, 10) << sh;
+    __int128 f0num = (__int128)strtoll(argv[4], NULL, 10);
+    int p = atoi(argv[5]);
+    int L_val = atoi(argv[6]);
+    int N_atoms = atoi(argv[7]);
+    double epen = -1.0;
+    a6_cert_outcome_t st = call_ep_pole_probe(&tab, m128, f0num, p, L_val, N_atoms, &epen);
+    printf("%d %.17a\n", (int)st, epen);
+    return 0;
+  }
+  if (strcmp(cmd, "ws0_m3_score") == 0) {
+    double K_hi = strtod(argv[2], NULL);
+    double T1_lo = strtod(argv[3], NULL);
+    double l = strtod(argv[4], NULL);
+    double L1_lo = strtod(argv[5], NULL);
+    int c_cr = atoi(argv[6]);
+    double cross_lo = strtod(argv[7], NULL);
+    double cross_hi = strtod(argv[8], NULL);
+    printf("%.17a\n", call_m3_score_probe(K_hi, T1_lo, l, L1_lo, c_cr, cross_lo, cross_hi));
     return 0;
   }
   return 2;
@@ -924,6 +1022,182 @@ class TestA6CertArith(unittest.TestCase):
         self.assertGreaterEqual(g2_hi, decimal.Decimal("-0.4"))
         self.assertLessEqual(float.fromhex(sh[13]), 0.0)
         self.assertGreaterEqual(float.fromhex(sh[14]), 0.0)
+
+  def test_ws0_tfast_eval(self):
+    # Exact Toeplitz quadratic form helper
+    def exact_q(w, c):
+      j = len(w) - 1
+      return sum(w[a] * w[b] * c[abs(a - b)] for a in range(j + 1) for b in range(j + 1))
+
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # Positive case: j=2, w=[0.5, -1.0, 1.0], c=[4.0, 1.0, 0.25]
+        w = [0.5, -1.0, 1.0]
+        c = [4.0, 1.0, 0.25]
+        st_s, q_s, b_s = self._run(
+            exe, "ws0_tfast", "2", *[repr(x) for x in w], *[repr(x) for x in c]).split()
+        self.assertEqual(st_s, "1")  # A6_CERT_ALIVE
+        ex = exact_q([Fraction(x) for x in w], [Fraction(x) for x in c])
+        self.assertGreaterEqual(_frac_from_hex_ld(q_s), ex)
+        self.assertGreaterEqual(Fraction(float.fromhex(b_s)), ex)
+
+        # Clearly negative case -> A6_CERT_DEAD (2)
+        st_d, q_d, b_d = self._run(
+            exe, "ws0_tfast", "1", "-1.0", "1.0", "1.0", "2.0").split()
+        self.assertEqual(st_d, "2")
+        self.assertLess(_frac_from_hex_ld(q_d), 0)
+        self.assertEqual(float.fromhex(b_d), 0.0)
+
+        # Near-zero negative form where q_hat = -2^-63 is swamped by err > 2^-60 -> ALIVE (not DEAD)
+        st_nz, q_nz, _ = self._run(
+            exe, "ws0_tfast", "1", "-1.0", "1.0", "1.0", repr(1.0 + math.ldexp(1.0, -64))).split()
+        self.assertEqual(st_nz, "1")
+        self.assertGreater(_frac_from_hex_ld(q_nz), 0)
+
+        # Non-monic guard -> A6_CERT_UND (0)
+        st_u, _, _ = self._run(exe, "ws0_tfast", "1", "0.5", "0.9", "1.0", "0.0").split()
+        self.assertEqual(st_u, "0")
+
+        # |w[i]| > 2^40 guard -> A6_CERT_UND (0)
+        st_big, _, _ = self._run(exe, "ws0_tfast", "1", repr(math.ldexp(1.0, 41)), "1.0", "1.0", "0.0").split()
+        self.assertEqual(st_big, "0")
+
+  def test_ws0_tp_eval(self):
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # Signed 2*d1*X < 0: d0=100, d1=-1.5, d1_err=0, d2=0.5, X=10 -> D = 100 - 30 + 50 = 120
+        ok_s, pen_s, den_s = self._run(
+            exe, "ws0_tp", "20.0", "1.0", "0.0", "0.0", "0.0", "0.0",
+            "100.0", "-1.5", "0.0", "0.5", "10").split()
+        self.assertEqual(ok_s, "1")
+        pen, den = float.fromhex(pen_s), float.fromhex(den_s)
+        self.assertGreaterEqual(Fraction(den), Fraction(120))
+        self.assertLess(den, 179.0)  # strictly tighter than |2*d1*X| which would be 180
+        self.assertLessEqual(Fraction(pen), Fraction(30 * 30, 120))
+        self.assertGreater(pen, 7.49)
+
+        # Subnormal division: nl_lo = 1.25 * 2^-537, den_hi = 2^-800
+        nl = 1.25 * math.ldexp(1.0, -537)
+        d0 = math.ldexp(1.0, -800)
+        ok_sub, pen_sub_s, den_sub_s = self._run(
+            exe, "ws0_tp", nl.hex(), "0.0", "0.0", "0.0", "0.0", "0.0",
+            d0.hex(), "0.0", "0.0", "0.0", "0").split()
+        self.assertEqual(ok_sub, "1")
+        pen_sub = Fraction(float.fromhex(pen_sub_s))
+        exact_sub = (Fraction(nl) ** 2) / Fraction(d0)
+        self.assertLessEqual(pen_sub, exact_sub)
+        self.assertGreater(float(pen_sub), 0.0)
+
+        # |X| = 2^52 accepted, |X| = 2^52 + 1 rejected
+        ok_lim, _, _ = self._run(
+            exe, "ws0_tp", "1.0", "0.0", "0.0", "0.0", "0.0", "0.0",
+            "1.0", "0.0", "0.0", "0.0", str(1 << 52)).split()
+        self.assertEqual(ok_lim, "1")
+        ok_ov, pen_ov, den_ov = self._run(
+            exe, "ws0_tp", "1.0", "0.0", "0.0", "0.0", "0.0", "0.0",
+            "1.0", "0.0", "0.0", "0.0", str((1 << 52) + 1)).split()
+        self.assertEqual((ok_ov, float.fromhex(pen_ov), float.fromhex(den_ov)), ("0", 0.0, 0.0))
+
+        # Num dominated by error -> fallback (0, 0.0, 0.0)
+        ok_z, pen_z, den_z = self._run(
+            exe, "ws0_tp", "1.0", "0.0", "0.0", "1.5", "0.0", "0.0",
+            "1.0", "0.0", "0.0", "0.0", "0").split()
+        self.assertEqual((ok_z, float.fromhex(pen_z), float.fromhex(den_z)), ("0", 0.0, 0.0))
+
+  def test_ws0_gram_lam_bar(self):
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # Without dual: max row_Q
+        ok_s, used_s, lam_s = self._run(
+            exe, "ws0_gram", "2", "0", "0.0", "0.0", "0.0",
+            "1.5", "2.25", "0.0", "0.0", "0.0", "0.0").split()
+        self.assertEqual((ok_s, used_s), ("1", "0"))
+        self.assertEqual(float.fromhex(lam_s), 2.25)
+
+        # With dual and subnormal-adjacent den_hi = 2^-1000 (tests (den_hi/sig_lo)/sig_lo)
+        d_tiny = math.ldexp(1.0, -1000)
+        ok_d, used_d, lam_d = self._run(
+            exe, "ws0_gram", "2", "1", "1.0", "1.0", d_tiny.hex(),
+            "2.0", "3.0", "0.0", "0.0", "0.0", "0.0").split()
+        self.assertEqual((ok_d, used_d), ("1", "1"))
+        self.assertGreaterEqual(float.fromhex(lam_d), 3.0)
+
+        # Dual dropped when den_hi == 0
+        ok_drop, used_drop, lam_drop = self._run(
+            exe, "ws0_gram", "2", "1", "1.0", "1.0", "0.0",
+            "2.0", "3.5", "1.0", "1.0", "0.0", "0.0").split()
+        self.assertEqual((ok_drop, used_drop), ("1", "0"))
+        self.assertEqual(float.fromhex(lam_drop), 3.5)
+
+        # NaN injection in row_Q MUST return 0 (never dropped by fmax)
+        ok_nr, used_nr, lam_nr = self._run(
+            exe, "ws0_gram", "2", "0", "0.0", "0.0", "0.0",
+            "2.0", "nan", "0.0", "0.0", "0.0", "0.0").split()
+        self.assertEqual((ok_nr, used_nr, float.fromhex(lam_nr)), ("0", "0", 0.0))
+
+        # NaN injection in p0_hi with dual active MUST return 0
+        ok_np, used_np, lam_np = self._run(
+            exe, "ws0_gram", "2", "1", "1.0", "1.0", "4.0",
+            "2.0", "3.0", "0.5", "nan", "0.0", "0.0").split()
+        self.assertEqual((ok_np, used_np, float.fromhex(lam_np)), ("0", "0", 0.0))
+
+        # Out-of-range u=5 -> return 0
+        ok_u5, _, _ = self._run(
+            exe, "ws0_gram", "5", "0", "0.0", "0.0", "0.0").split()
+        self.assertEqual(ok_u5, "0")
+
+  def test_ws0_ep_pole_epen_lo(self):
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # Exact boundary: m=5, f0num=5, p=1, L=5 -> m*f0num == 25 == p*L^2 -> DEAD (2)
+        st_eq, e_eq = self._run(exe, "ws0_ep_pole", "0", "5", "5", "1", "5", "10").split()
+        self.assertEqual((st_eq, float.fromhex(e_eq)), ("2", 0.0))
+
+        # Just above boundary: m=26, f0num=1, p=1, L=5 -> 26 > 25 -> ALIVE (1)
+        st_ab, e_ab = self._run(exe, "ws0_ep_pole", "0", "26", "1", "1", "5", "10").split()
+        self.assertEqual(st_ab, "1")
+        epen = float.fromhex(e_ab)
+        exact = 10.0 * float(-_dec_ln(1.0 - 25.0 / 26.0))
+        self.assertGreaterEqual(epen, 0.0)
+        self.assertLessEqual(epen, exact)
+
+        # m <= 0 with p > 0 -> DEAD (2)
+        st_neg, _ = self._run(exe, "ws0_ep_pole", "0", "0", "5", "1", "5", "10").split()
+        self.assertEqual(st_neg, "2")
+
+        # p == 0 -> ALIVE with 0.0
+        st_p0, e_p0 = self._run(exe, "ws0_ep_pole", "0", "1", "1", "0", "5", "10").split()
+        self.assertEqual((st_p0, float.fromhex(e_p0)), ("1", 0.0))
+
+        # __int128 overflow -> UND (0) with 0.0
+        st_ov, e_ov = self._run(exe, "ws0_ep_pole", "100", "1000000", "1000000000", "1", "5", "10").split()
+        self.assertEqual((st_ov, float.fromhex(e_ov)), ("0", 0.0))
+
+  def test_ws0_m3_score_hi(self):
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        # c_cr == 0: K - T1 - l * L1
+        sc0 = float.fromhex(self._run(exe, "ws0_m3_score", "10.0", "2.0", "0.5", "4.0", "0", "-1.0", "3.0"))
+        self.assertGreaterEqual(Fraction(sc0), Fraction(6))
+        self.assertLess(sc0, 6.0 + 1e-14)
+
+        # c_cr > 0: uses cross_lo (K - T1 - l*L1 - c_cr * cross_lo)
+        sc_pos = float.fromhex(self._run(exe, "ws0_m3_score", "10.0", "2.0", "0.5", "4.0", "3", "-1.0", "5.0"))
+        self.assertGreaterEqual(Fraction(sc_pos), Fraction(6 - 3 * (-1)))
+        self.assertLess(sc_pos, 9.0 + 1e-14)
+
+        # c_cr < 0: uses cross_hi (K - T1 - l*L1 + (-c_cr) * cross_hi)
+        sc_neg = float.fromhex(self._run(exe, "ws0_m3_score", "10.0", "2.0", "0.5", "4.0", "-3", "-1.0", "5.0"))
+        self.assertGreaterEqual(Fraction(sc_neg), Fraction(6 + 3 * 5))
+        self.assertLess(sc_neg, 21.0 + 1e-14)
+
+        # Invalid inputs -> NAN
+        self.assertTrue(math.isnan(float.fromhex(
+            self._run(exe, "ws0_m3_score", "10.0", "2.0", "-0.5", "4.0", "0", "0.0", "0.0"))))
+        self.assertTrue(math.isnan(float.fromhex(
+            self._run(exe, "ws0_m3_score", "10.0", "2.0", "0.5", "4.0", "1", "5.0", "2.0"))))
+        self.assertTrue(math.isnan(float.fromhex(
+            self._run(exe, "ws0_m3_score", "nan", "2.0", "0.5", "4.0", "0", "0.0", "0.0"))))
 
 
 if __name__ == "__main__":
