@@ -31,6 +31,20 @@ python3 cluster/ops/job.py start bench-1                   # resumes
 - **Test default:** proof needs `--proof` and `--queue`. New tests need `--what`, `--learn`, `--series` (`docs/TEST_RUNS.md`); nodes skip missing ones (`list` explains, `wake` refuses). Proof, stopped, finished jobs are exempt.
 - **Immutable:** new id to change settings; only priority, nodes, note, description change.
 
+## Queue jobs ahead
+
+Queue independent jobs before waking a node to avoid an idle shutdown between them.
+Only queue work that has already been approved and can run without checking an earlier result.
+
+For jobs restricted to the same named node, use `--node` on each and `--queue-only` to leave them waiting.
+After both are queued, wake the first job with `job.py wake <first-id> --wake auto --yes`.
+Each test job still needs its own cells or program, description, budget, and other required options.
+
+Nodes choose eligible jobs by highest priority, then oldest creation time, then job ID for jobs created in the same second.
+Equal-priority jobs wait their turn; higher-priority jobs can interrupt a running job.
+Choose IDs that sort in the intended order if jobs could be created in the same second.
+Do not queue a later job to run automatically if a result or stop rule must be checked first.
+
 | Flag | Scope | Effect |
 |---|---|---|
 | `--alone` | search | One node only |
