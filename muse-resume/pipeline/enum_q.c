@@ -64,6 +64,62 @@
 #ifdef __AVX2__
 #include <immintrin.h>
 #endif
+/* === A6C_PROF: diagnostic timers for the certified (a6c) path. Build with -DA6C_PROF. ===
+ * Without the flag every macro below expands to nothing (A6C_TIME to a no-op statement).
+ * a6c_ns_<region> is EXCLUSIVE: time spent in a timed region nested inside it is subtracted, so the
+ * regions never double count. Nesting today: lat_leaf inside lat, a8_dfs inside a8_setup, and m3
+ * inside m3 (a6c_m3_prepare_slice calls a6c_m3_step); every other region is a leaf.
+ * a6c_calls_<region> counts scope entries. Each timer costs two clock reads; part of that cost lands
+ * in the parent region, so very small regions (newton, ck_point) are overstated: compare, do not
+ * read as absolute. This block and the call counters never change a search decision. */
+#ifdef A6C_PROF
+#define A6C_PROF_REGIONS(X) X(ck_range) X(tp_prep) X(tp_early) X(ep_cut) X(newton) X(ck_point) \
+  X(tp_post) X(lat) X(lat_leaf) X(toep) X(e1) X(a8_setup) X(a8_dfs) X(m3)
+#define A6C_PROF_COUNTS(X) X(cands) X(ep_b0_iters) X(tz_pref_builds) X(a8_dfs_nodes) \
+  X(dd_calls) X(nextafterl_calls)
+#define A6C_PROF_DECL_R(r) static long long a6c_ns_##r = 0, a6c_calls_##r = 0;
+#define A6C_PROF_DECL_C(c) static long long a6c_##c = 0;
+A6C_PROF_REGIONS(A6C_PROF_DECL_R)
+A6C_PROF_COUNTS(A6C_PROF_DECL_C)
+static long long a6c_prof_child_ns = 0;   /* time of finished timers nested in the open one */
+typedef struct { long long t0, outer_child_ns, *ns; } a6c_prof_scope_t;
+static inline long long a6c_prof_now(void){
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
+  return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+static inline a6c_prof_scope_t a6c_prof_begin(long long *ns, long long *calls){
+  a6c_prof_scope_t sc = {0, a6c_prof_child_ns, ns};
+  (*calls)++;
+  a6c_prof_child_ns = 0;
+  sc.t0 = a6c_prof_now();
+  return sc;
+}
+static inline void a6c_prof_end(a6c_prof_scope_t *sc){
+  long long el = a6c_prof_now() - sc->t0;
+  *sc->ns += el - a6c_prof_child_ns;
+  a6c_prof_child_ns = sc->outer_child_ns + el;
+}
+#define A6C_TIME(r) a6c_prof_scope_t a6c_prof_sc_ __attribute__((cleanup(a6c_prof_end), unused)) = \
+  a6c_prof_begin(&a6c_ns_##r, &a6c_calls_##r)
+#define A6C_COUNT(c) (a6c_##c++)
+/* Count every directed-rounding step: each double helper (out_up/out_dn/sqrt_lo/hi) makes one
+ * nextafter call and each long double helper (a6_ld_dn/up) one nextafterl call. */
+#define nextafter(x, y) (a6c_dd_calls++, (nextafter)(x, y))
+#define nextafterl(x, y) (a6c_nextafterl_calls++, (nextafterl)(x, y))
+static void a6c_prof_print(void){
+#define A6C_PROF_PRINT_R(r) fprintf(stderr, " a6c_ns_" #r "=%lld a6c_calls_" #r "=%lld", a6c_ns_##r, a6c_calls_##r);
+#define A6C_PROF_PRINT_C(c) fprintf(stderr, " a6c_" #c "=%lld", a6c_##c);
+  A6C_PROF_REGIONS(A6C_PROF_PRINT_R)
+  A6C_PROF_COUNTS(A6C_PROF_PRINT_C)
+  fprintf(stderr, " a6c_lat_leaf_calls=%lld", a6c_calls_lat_leaf);
+}
+#define A6C_PROF_PRINT() a6c_prof_print()
+#else
+#define A6C_TIME(r) ((void)0)
+#define A6C_COUNT(c) ((void)0)
+#define A6C_PROF_PRINT() ((void)0)
+#endif
 /* Inlined verbatim from a6_cert_arith.h so enum_q.c remains single-file self-contained. */
 /*
  * a6_cert_arith.h — Certified arithmetic primitives for elbowroom (A.6) and weigh-in (A.8).
@@ -2408,6 +2464,7 @@ static void a6c_b_print_stats(void){
 
 /* Signed incremental update for m_n = (-1)^n S_n / L^n (INT128_MIN-safe). */
 static void a6c_m3_step(int n){
+  A6C_TIME(m3);
   if(n < 1 || n >= 64) return;
   a6c_m3_valid[n] = 0;
   if(!a6c_m3.ed_ready || a6c_m3.slice_gen != a6c_slice_gen) return;
@@ -2468,6 +2525,7 @@ static void a6c_m3_carry(int n){
 
 /* Certified M3 slice preparation in pure x87 a6_iv_t (never reads ed_bias, ed_z, or cp_mask). */
 static void a6c_m3_prepare_slice(void){
+  A6C_TIME(m3);
   a6c_m3.ed_ready = 0;
   a6c_m3.cp_ready = 0;
   a6c_m3.slice_gen = a6c_slice_gen;
@@ -2600,6 +2658,7 @@ static void a6c_m3_prepare_slice(void){
 
 /* Certified ed_cut using a6_cert_m3_score_hi (preserves ed_mode==1 count-only vs ==2 prune). */
 static inline int a6c_ed_cut(int n){
+  A6C_TIME(m3);
   if(!ed_mode || n < 1 || n >= t) return 0;
   if(!a6c_m3.ed_ready || a6c_m3.slice_gen != a6c_slice_gen ||
      !a6c_m3_valid[n] || !(a6c_T_valid_mask[n] & 2)) return 0;
@@ -2625,6 +2684,7 @@ static inline int a6c_ed_cut(int n){
 
 /* Certified cp_cut using isolated a6c_cp_cert_mask[64] (preserves cp_mode==1 count-only vs ==2 prune). */
 static inline int a6c_cp_cut(int n){
+  A6C_TIME(m3);
   if(!cp_mode || n < 1 || n >= t) return 0;
   int mask_in = a6c_cp_cert_mask[n - 1];
   int mask = mask_in;
@@ -3105,6 +3165,7 @@ static inline int a6c_tz_fill_moment(int d, int kind, __int128 *s_out, long doub
 
 /* E1: Lemma T-fast on local monic w[0..n], then cold 448-bit tz_exact_infeasible fallback. */
 static int a6c_tz_e1_infeasible(int n, const long double *w){
+  A6C_TIME(e1);
   if(!w || n < 1 || n > 17 || n > t || n >= 2 * t || L < 1 || E_[0] != (long long)L) return 0;
   if(vb_ok_[n] && ipowL_[n] > 0 && ipowL_ld_[n] > 0.0L){
     long double c_hat[20];
@@ -3271,6 +3332,7 @@ static int a6c_tz_ensure_pref(int n, int kind){
      && p->n == n){
     return (p->J_pref >= 0);
   }
+  A6C_COUNT(tz_pref_builds);
   p->valid = 0;
   p->slice_gen = a6c_slice_gen;
   p->prefix_gen = a6c_prefix_gen[n];
@@ -3462,6 +3524,7 @@ static int a6c_toep_logD_hi(int n, int ia, int dl, double *logD_hi_out){
 }
 
 static int a6c_toep_mode_prune(int n){
+  A6C_TIME(toep);
   if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen || a6c_cand.cand_gen != a6c_cand_gen){
     a6c_e23_guard++;
     return 0;
@@ -3516,6 +3579,7 @@ static int a6c_toep_mode_prune(int n){
 }
 
 static int a6c_toep_a1b0_alive(int n, int *mask_io, int do_a1, int do_b0){
+  A6C_TIME(toep);
   if(!mask_io || !a6c_slice.valid || a6c_slice.gen != a6c_slice_gen || a6c_cand.cand_gen != a6c_cand_gen){
     a6c_e23_guard++;
     return 0;
@@ -3565,6 +3629,7 @@ static int a6c_toep_a1b0_alive(int n, int *mask_io, int do_a1, int do_b0){
 
 /* Lazy M1 tightening: runs Toeplitz only if M1 survived on energy-only logD and Toeplitz was skipped. */
 static int a6c_toep_tighten_cand(int n, int ia, int dl, double *logD_io){
+  A6C_TIME(toep);
   if(!logD_io || !isfinite(*logD_io)) return 0;
   uint8_t bit = (uint8_t)(1u << ((ia << 1) | dl));
   if((a6c_cand.toep_tried_mask & bit) || !tz_ok_[n]) return 0;
@@ -3954,6 +4019,7 @@ static inline double a6c_logD_with_ext(
 }
 /* Certified E4 point prune (non-masked modes); populates a6c_cand for WS3 M1. */
 static inline int a6c_ck_mode_prune(int n, double Q0_hi, int hq0, double Q4_hi, int hq4){
+  A6C_TIME(ck_point);
   a6c_cand.cand_gen = a6c_cand_gen;
   a6c_cand.have_logD = a6c_cand.have_logD_A1 = a6c_cand.have_logD_B0 = 0;
   a6c_cand.toep_tried_mask = 0;
@@ -4003,6 +4069,7 @@ static inline int a6c_ck_mode_prune(int n, double Q0_hi, int hq0, double Q4_hi, 
 /* Certified E4 masked A1B0 point prune; populates a6c_cand and keeps T_valid_mask complete. */
 static inline int a6c_ck_a1b0_alive(
     int n, double Q0_hi, int hq0, double Q4_hi, int hq4, int *mask_io){
+  A6C_TIME(ck_point);
   a6c_cand.cand_gen = a6c_cand_gen;
   a6c_cand.have_logD = a6c_cand.have_logD_A1 = a6c_cand.have_logD_B0 = 0;
   a6c_cand.toep_tried_mask = 0;
@@ -4097,6 +4164,7 @@ static inline a6_cert_outcome_t a6c_ck_var_range(
 }
 static inline a6_cert_outcome_t a6c_ck_c_interval(
     int n, __int128 sb, long long Emin, long long Emax, long long *e_lo_out, long long *e_hi_out){
+  A6C_TIME(ck_range);
   if(mode == MODE_B0){
     return a6c_ck_var_range(0, n, 0, 0, sb, Emin, Emax, e_lo_out, e_hi_out);
   }
@@ -4121,6 +4189,7 @@ static inline a6_cert_outcome_t a6c_ck_c_interval_a1b0(
     int n, __int128 sb, long long Emin, long long Emax,
     int *mask_io, long long alt_lo[2], long long alt_hi[2],
     long long *e_lo_out, long long *e_hi_out){
+  A6C_TIME(ck_range);
   int cm = *mask_io;
   long long e_lo = Emax + 1, e_hi = Emin - 1;
   int have_und = 0;
@@ -4833,6 +4902,7 @@ static inline int a6c_astra_nu_to_mu(a6_iv_t w_off_iv, double nu_lo, double nu_h
 }
 
 static int a6c_astra_dfs(a6c_astra_ctx_t *ctx, int m, int iv_mode){
+  A6C_COUNT(a8_dfs_nodes);
   if(m > ctx->max_m) return 1;
   if(ctx->budget <= 0){ astra_budget_hits++; a6c_m1_budget_hits++; return 1; }
   ctx->budget--;
@@ -4986,6 +5056,7 @@ static int a6c_astra_dfs(a6c_astra_ctx_t *ctx, int m, int iv_mode){
 static int a6c_astra_branch_feasible(
     int n, int is_A, int delta, double logD_hi,
     double Q0_hi, int hq0, double Q4_hi, int hq4){
+  A6C_TIME(a8_setup);
   int max_m = n - 1;
   if(max_m < 1) return 1;
   if(!a6c_astra_tab_ok || !a6c_logtab.ok || !isfinite(logD_hi)
@@ -5188,7 +5259,10 @@ static int a6c_astra_branch_feasible(
   ctx.beta[0] = M_hi;
   ctx.psd_ok[0] = (M_hi > ctx.eps_psd);
 
-  return a6c_astra_dfs(&ctx, 1, iv_mode);
+  {
+    A6C_TIME(a8_dfs);
+    return a6c_astra_dfs(&ctx, 1, iv_mode);
+  }
 }
 
 static inline int a6c_astra_try_branch(int n, int ia, int dl, double *logD_io){
@@ -5785,6 +5859,7 @@ static int a6c_ep_certify_vec(
 }
 
 static void a6c_tp_node_prepare(int n, __int128 x0, int nv, const int *vars, const int *vA, const int *vD){
+  A6C_TIME(tp_prep);
   a6c_tp_prep++;
   a6c_bump_gen(&a6c_tp_gen[n]);
   a6c_tp_ready[n] = 0;
@@ -6255,6 +6330,7 @@ static int a6c_tp_early_prune(
     int n, long long E, long long tp_E0, __int128 vb_sb, long long Emax_orig,
     int tp_nv, const int *tp_vars, const int *tp_vA, const int *tp_vD,
     const int *tp_bit, int *cm_io, double tp_p[4][2], double tp_den[4][2]){
+  A6C_TIME(tp_early);
   for(int q=0; q<4; q++) for(int v=0; v<2; v++){ tp_p[q][v] = 0.0; tp_den[q][v] = 0.0; }
   if(!a6c_tp_ready[n]) return 0;
   if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen){ a6c_tp_guard++; return 0; }
@@ -6303,6 +6379,7 @@ static int a6c_tp_early_prune(
 static int a6c_tp_post_prune(
     int n, int tp_nv, const int *tp_vars, const int *tp_vA, const int *tp_vD,
     const int *tp_bit, int *cm_io, int tp_has_p, const double tp_p[4][2]){
+  A6C_TIME(tp_post);
   if(!a6c_tp_ready[n]) return 0;
   if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen || a6c_cand.cand_gen != a6c_cand_gen){
     a6c_tp_guard++;
@@ -6342,6 +6419,7 @@ static int a6c_tp_post_prune(
 static int a6c_ep_cut_cert(
     int n, long long E, long long tp_E0, __int128 vb_sb, long long Emax_orig,
     const double tp_p[4][2], const double tp_den[4][2]){
+  A6C_TIME(ep_cut);
   if(!a6c_ep_ready[n] || !a6c_ep_href_ok[n]) return 0;
   if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen){ a6c_ep_guard++; return 0; }
   if(llabs(E) > Emax_orig) return 0;
@@ -6434,6 +6512,7 @@ static int a6c_ep_cut_cert(
   }
 
   for(long long b0 = blo; b0 <= bhi; b0++){
+    A6C_COUNT(ep_b0_iters);
     __int128 m128 = 0;
     int ovf = (t & 1) ? __builtin_sub_overflow(href, (__int128)b0, &m128)
                       : __builtin_add_overflow(href, (__int128)b0, &m128);
@@ -6472,6 +6551,7 @@ static int a6c_ep_cut_cert(
 }
 
 static int a6c_lat_leaf_alive(const a6c_lat_cf_t *lc, int n, const long long *x, double M_hi){
+  A6C_TIME(lat_leaf);
   if(!lc || !lc->ok || !vb_ok_[n] || E_[0] != L || !x) return 1;
   int m = lc->m, u = lc->u;
   if(m < 0 || m >= ck_nb || m >= CKB || !a6c_mem[m].ok) return 1;
@@ -6605,6 +6685,7 @@ static int a6c_lat_prune(
     int n, long long E, long long tp_E0, int tp_nv, const int *tp_vars,
     const int *tp_vA, const int *tp_vD, const int *tp_bit,
     int *cm_io, int tp_has_p, const double tp_p[4][2], const double tp_den[4][2]){
+  A6C_TIME(lat);
   a6c_lat_calls++;
   if(!a6c_lat_ready[n] || tp_nv <= 0) return 0;
   if(!a6c_slice.valid || a6c_slice.gen != a6c_slice_gen || a6c_cand.cand_gen != a6c_cand_gen){
@@ -8371,6 +8452,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
     } else if(n==t && node_par_B0 && (E&1)) continue;
     E_[n]=E;
     if(__builtin_expect(a6c_on,0)){
+      A6C_COUNT(cands);
       a6c_bump_gen(&a6c_cand_gen);
       vb_ok_[n] = 0; tz_ok_[n] = 0; a6c_T_valid_mask[n] = 0; a6c_EW_ok[n] = 0;
     }
@@ -8558,6 +8640,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
             double a6c_Q0_hi = 0.0, a6c_Q4_hi = 0.0;
             int a6c_hq0 = 0, a6c_hq4 = 0;
             if(n < t){
+              A6C_TIME(newton);
               a6c_hq0 = a6_cert_newton_hi(n, t, (__int128)E, (__int128)E_[n-1], ibinom_[t], &a6c_Q0_hi);
               if(a6c_EW_ok[n] && a6c_EW_ok[n-1])
                 a6c_hq4 = a6_cert_newton_hi(n, t, ew_int, EW_[n-1], ibinom_[t], &a6c_Q4_hi);
@@ -8626,6 +8709,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
             double a6c_Q0_hi = 0.0, a6c_Q4_hi = 0.0;
             int a6c_hq0 = 0, a6c_hq4 = 0;
             if(n < t){
+              A6C_TIME(newton);
               a6c_hq0 = a6_cert_newton_hi(n, t, (__int128)E, (__int128)E_[n-1], ibinom_[t], &a6c_Q0_hi);
               if(a6c_EW_ok[n] && a6c_EW_ok[n-1])
                 a6c_hq4 = a6_cert_newton_hi(n, t, ew_int, EW_[n-1], ibinom_[t], &a6c_Q4_hi);
@@ -9683,6 +9767,7 @@ int main(int argc,char**argv){
   if(mode!=MODE_RAW && !smode) fprintf(stderr," leaf_cert_calls=%lld leaf_cert_none=%lld leaf_cert_overturned=%lld",leaf_cert_calls,leaf_cert_none,leaf_cert_overturned);
   fprintf(stderr," nodes_owned:");
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes_own[k]);
+  A6C_PROF_PRINT();
   fprintf(stderr,"\n");
   if(timed_out && resume_out_len > 0){
     fprintf(stderr,"RESUME_CURSOR");
