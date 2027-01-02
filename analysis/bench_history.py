@@ -125,6 +125,13 @@ def summarize(run_dir, machine=''):
         with open(os.path.join(dirs[0], 'stages.json')) as f:
             extra = {'work': run['work'], 'stages': json.load(f)}
     cpu, vcpus, workers = start.get('cpu_model'), start.get('vcpus'), run.get('workers')
+    # Count each completed cell once, even if multiple nodes copied its result.
+    names = ('proposed', 'confirmed', 'refused')
+    counted = [r['stats'] for r in done.values()
+               if all('bouncer_' + k in (r.get('stats') or {}) for k in names)]
+    if counted:
+        extra['bouncer'] = {'cells': len(counted),
+                            **{k: sum(s['bouncer_' + k] for s in counted) for k in names}}
     if len(dirs) > 1:
         extra['machines'] = node
         cpu = ' + '.join(sorted({n['cpu'] for n in node if n['cpu']})) or None

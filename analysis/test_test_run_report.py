@@ -117,6 +117,19 @@ class Report(unittest.TestCase):
         with mock.patch.object(ctr, 'check', functools.partial(ctr.check, ledger=ledger)):
             return trr._answers_search(d, partial=False)
 
+    def test_bouncer_counts_each_completed_cell_once(self):
+        from unittest import mock
+        d = self.tmp
+        write(d, 'run.json', {'run_id': 'b', 't_min': 12, 't_max': 12, 'started_ts': 1,
+                              'cells': [['A', 12, 1, 3], ['A', 12, 1, 4]]})
+        row = {'case': 'A', 't': 12, 'delta': 1, 'L': 3, 'survivors': []}
+        counted = dict(row, stats={'bouncer_proposed': 7, 'bouncer_confirmed': 5, 'bouncer_refused': 2})
+        write(d, 'results.jsonl', [counted, counted, dict(row, L=4)])
+        with mock.patch.object(trr, '_answers_search', return_value=([], True)):
+            text, _ = trr.report(d, history=os.path.join(d, 'history.jsonl'))
+        self.assertIn('Bouncer counted 1 of 2 completed cells', text)
+        self.assertIn('7 proposals, 5 confirmed, 2 refused', text)
+
     def test_search_answers_without_a_ledger_row_are_not_compared(self):
         lines, ok = self.search_answers([])
         text = '\n'.join(lines)

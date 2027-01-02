@@ -224,7 +224,7 @@ The cuts that act on part of the map can also be shown on the big map: the explo
 | 13 | 2026-12-21 | elbowroom: Double-precision tail-penalty path | `Reviewed, no gap found` | yes | every square |
 | 14 | 2026-12-19 | deadlift: ASTRA exact verifier (settles survivors) | `Reviewed, no gap found` | yes | every square |
 | 15 | 2026-12-22 | bordercontrol: Direct test of the polynomials ASTRA's walk leaves (settles survivors) | `Reviewed by the author's own model` | yes | every square |
-| 16 | 2026-12-19 | bouncer: Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | `Not reviewed` | yes | every square |
+| 16 | 2026-12-19 | bouncer: Stage-2 whole-polynomial and factored AM-GM filters (settle survivors) | [Version 9 review](reviews/bouncer_A18_v9.md) | yes | every square |
 | 17 | 2026-12-19 | shrinkwrap: LLL certifier for survivors (settles survivors) | `Not reviewed` | yes | every square |
 | 18 | 2026-12-21 | ASTRA integer walk (opt-in) | `Off` | no | not recorded |
 | 19 | 2026-12-20 | Class-level pruning proposals | `Off` | no | nothing was built |

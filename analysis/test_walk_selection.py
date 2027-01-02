@@ -612,7 +612,8 @@ class Fingerprint(Base):
                 return q_search.run_case(*CELL, batch=2)['resumed_from']
         self.assertEqual(run(), 0)
         python = json.loads(saved[-1][1])
-        self.assertEqual(set(python), {'case', 't', 'delta', 'L', 'Q_count', 'next_index', 'survivors', 'stats'})
+        self.assertEqual(set(python), {'case', 't', 'delta', 'L', 'Q_count', 'next_index', 'survivors', 'stats',
+                                       'enum_version', 'research', 'trace_k', 'mode'})
         self.select('fast')
         with open(saved[-1][0], 'w') as f:
             f.write(saved[-1][1])

@@ -547,14 +547,14 @@ CUTS = [
                     ('2026-12-26', 'Reviewed by Fable (same model as the author), no gap.')],
     },
     {
-        'id': 'stage2-filters', 'date': '2026-12-19', 'status': 'unreviewed', 'on': True, 'kind': 'survivors', 'review_items': ['A.18'],
+        'id': 'stage2-filters', 'date': '2026-12-19', 'status': 'reviewed', 'on': True, 'kind': 'survivors', 'review_items': ['A.18'],
         'title': 'bouncer: Stage-2 whole-polynomial and factored AM-GM filters', 'version': 'q_search.prefilter_rejects',
         'who': 'commit e480efc',
-        'plain': 'For each Q the enumeration returns, a fast whole-polynomial AM-GM bound rejects it when it exceeds F0 by a margin. '
+        'plain': 'In version 9 the whole-polynomial AM-GM filter confirms each proposed rejection with exact arithmetic. '
                  'What passes goes through an exact factored AM-GM filter, including the Phi3 integrality term.',
         'acts': 'survivors of every cell', 'footprint': fp(),
         'where': 'top docstring and prefilter_rejects in q_search.py',
-        'review': 'Item A.18 (added 2026-12-26): not reviewed.',
+        'review': 'A.18: ASTRA reviewed the factored filter and the version 9 exact comparison. Earlier rows gain no credit.',
         'check': None,
         'source': [('commit e480efc', GH + '/commit/e480efc'), ('q_search.py', BLOB + 'muse-resume/pipeline/q_search.py')],
         'history': [('2026-12-19', 'In the first commit under this name (renamed from stage2.py).')],

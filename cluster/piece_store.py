@@ -72,7 +72,8 @@ MAX_UNPACKED = 8 * 1024 * 1024
 _UNPACK_CHUNK = 1 << 16
 KINDS = ('done', 'partial', 'split')
 DATA_NAMES = ('q.txt.gz', 'surv.jsonl.gz')
-STAT_KEYS = ('prefilter_rejected', 'mod2_rejected', 'exact_checked')
+STAT_KEYS = ('prefilter_rejected', 'mod2_rejected', 'exact_checked',
+             'bouncer_proposed', 'bouncer_confirmed', 'bouncer_refused')
 IDENTITY_KEYS = ('enum_q_version', 'code_id', 'mode', 'trace_k', 'split_depth',
                  'research', 'caps')
 # Optional `research_counters` of an out record: enum_q's research counters for that attempt.

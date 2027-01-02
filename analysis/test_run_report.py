@@ -304,6 +304,10 @@ def report(run_dir, cost_now=None, history=bh.HISTORY):
         for t, c in row['per_t'].items():
             out.append(f"| {t} | {_num(c.get('cells_done'))}/{_num(c.get('cells'))} | {_num(c.get('nodes'))} "
                        f"| {_num(c.get('search_sec'), 1)} |")
+        if row.get('bouncer'):
+            b = row['bouncer']
+            out += ['', f"Bouncer counted {b['cells']} of {row['cells_done']} completed cells.  ",
+                    f"{b['proposed']:,} proposals, {b['confirmed']:,} confirmed, {b['refused']:,} refused."]
         out += _e1_section(run_dir)
     base = _baseline(row, history)
     if base:

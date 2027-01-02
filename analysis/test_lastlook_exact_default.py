@@ -27,7 +27,7 @@ OLD, NEW = 'ENUM_Q_LF_EXACT', 'ENUM_Q_LASTLOOK_EXACT'
 
 class LastLookExactDefaultGuards(unittest.TestCase):
     def test_version_and_recorded_name(self):
-        self.assertEqual(q_search.ENUM_Q_VERSION, 8)
+        self.assertEqual(q_search.ENUM_Q_VERSION, 9)
         self.assertEqual(q_search.ENUM_Q_RENAMED[NEW], OLD)
         # the pipeline records and checks the old name (docs/CODENAMES.md, "Records"); the new name folds into it
         self.assertIn(OLD, q_search.RESEARCH_ENV)

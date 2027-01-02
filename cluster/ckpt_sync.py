@@ -139,10 +139,10 @@ class CheckpointSync:
     def _metadata(self, key, st):
         """The metadata for the split state st, without the tarball's hash and size."""
         enum_version, trace_k, mode = self._compat_of(key, st)[:3]
-        # The local split state records neither the research switches nor the walk; it was
-        # made with this node's own (a test run refuses to resume with others, and each
-        # survivor row names its walk).
-        research, walk, kept = self._research(), self._walk(), self._saved_evidence(key)
+        # Since v9 a split state records its own switches. A later uploader
+        # must not relabel a test rollback as a proof checkpoint.
+        research = st['research'] if 'research' in st else self._research()
+        walk, kept = self._walk(), self._saved_evidence(key)
         return {'task': task_name(key), 'host': self.host, 'ts': int(time.time()),
                 'complete': bool(st.get('complete')),
                 'nodes_total': int(st.get('nodes_total', 0) or 0),

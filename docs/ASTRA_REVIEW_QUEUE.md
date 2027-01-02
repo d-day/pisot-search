@@ -17,6 +17,8 @@ These rules are specific to this list.
 
 ## Queue
 
+- **Item 18:** ASTRA approved [Bouncer version 9](reviews/bouncer_A18_v9.md) after the assembly fix.
+
 - **`A.13`:** done. Reviewed by ASTRA on 2026-12-26, no gap found: [reviews/no-fly-zone_A13_root_caps.md](reviews/no-fly-zone_A13_root_caps.md).
 - **`C.1`:** wanted. See below.
 - **`A.6`:** reviewed by ASTRA on 2026-12-31, gaps found: [reviews/elbowroom_A6_astra_review.md](reviews/elbowroom_A6_astra_review.md). See below.

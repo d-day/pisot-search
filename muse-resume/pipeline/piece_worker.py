@@ -287,6 +287,12 @@ def _verify_assembled_tree(k, trace_k, roots, outs):
     _ensure_cluster_path()
     import piece_store as ps
     ident = (roots or {}).get('identity') or {}
+    # The assembled row gets this worker's origin. Agreement among the stored
+    # pieces alone cannot establish that they ran the current proof filter.
+    if ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
+        return 'roots.json enum_q_version differs from the assembler'
+    if ident.get('research') != research_list():
+        return 'roots.json research settings differ from the assembler'
     init_e2_geo = ident.get('init_e2_geo')
     if init_e2_geo is not None and not isinstance(init_e2_geo, bool):
         return f'identity init_e2_geo {init_e2_geo!r} is not a bool'
@@ -300,8 +306,6 @@ def _verify_assembled_tree(k, trace_k, roots, outs):
     got_pids = [r.get('pid') for r in got_entries]
     if got_pids != [ps.pid_of(s) for s in want_roots]:
         return 'roots.json piece ids do not match their specs'
-    if ident.get('enum_q_version') != q_search.ENUM_Q_VERSION:
-        return None
     split_bias_pct = ident.get('split_bias_pct')
     if split_bias_pct is not None and (
             not isinstance(split_bias_pct, int) or isinstance(split_bias_pct, bool)
@@ -554,12 +558,12 @@ def _filter_b0_from_qcache(ex, key, lines, workers, trace_k, stop_state, on_tick
     case, t, delta, L = key
     t0 = time.time()
     if not lines:
-        return [], {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}, 0.0
+        return [], q_search.filter_stats(), 0.0
     chunk_sz = max(1, min(B0_CHUNK_LINES, (len(lines) + max(1, workers * 4) - 1) // max(1, workers * 4)))
     chunks = [lines[i:i + chunk_sz] for i in range(0, len(lines), chunk_sz)]
     futs = [ex.submit(_filter_chunk, case, t, delta, L, ch, trace_k) for ch in chunks]
     all_surv = []
-    tot_stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    tot_stats = q_search.filter_stats()
     for fut in futs:
         while not fut.done():
             if stop_state.get('sig') is not None:
