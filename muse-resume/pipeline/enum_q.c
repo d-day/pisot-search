@@ -9381,8 +9381,8 @@ static int eq_selftest_pm(void){
         }
         if(d < t) pm_on_descent(d);
       }
-      printf("PLANTED_%s f_ok=%d prep=%d force=%d ed=%d cp=%d bit=%d dir=%d ep=%d am=%d en=%d tz=%d edc=%lld cpc=%lld epr=%d ep_in=%d amv=%lld\n",
-             u->name, f_ok, prep_fail, force_bad, ed_bad, cp_bad, bit_kept, dir_bad, ep_bad, am_bad, en_bad, tz_bad,
+      printf("PLANTED_%s f=%d f_ok=%d prep=%d force=%d ed=%d cp=%d bit=%d dir=%d ep=%d am=%d en=%d tz=%d edc=%lld cpc=%lld epr=%d ep_in=%d amv=%lld\n",
+             u->name, f_derived, f_ok, prep_fail, force_bad, ed_bad, cp_bad, bit_kept, dir_bad, ep_bad, am_bad, en_bad, tz_bad,
              pm_ed_calls_cnt - edc0, pm_cp_calls_cnt - cpc0, ep_ran, ep_in, pm_am_visit_cnt - amv0);
     }
   }

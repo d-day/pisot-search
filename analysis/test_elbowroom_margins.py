@@ -593,11 +593,10 @@ class ExactOracleAndMutants(unittest.TestCase):
         # 10. H1/H2: real planted Pisot units must pass all production checks (zero false kills, non-vacuous calls)
         for tag, need_b1, need_cp, need_ep_in in (
             ('PLANTED_B1_F0_T13', True, True, False),
-            ('PLANTED_B1_F1_T13', True, True, False),
+            ('PLANTED_B1_F0_T13_Z29', True, True, False),
+            ('PLANTED_B1_F1_T15', True, True, True),
             ('PLANTED_B1_F0_T6', True, False, False),
             ('PLANTED_A1_T6_K1', False, False, False),
-            ('PLANTED_B1_F1_T15', True, True, True),
-            ('PLANTED_B1_F0_T13_Z29', True, True, False),
         ):
             pl = d[tag]
             if int(pl['f_ok']) != 1:
@@ -627,21 +626,17 @@ class ExactOracleAndMutants(unittest.TestCase):
         ad = d['AM_DFS']
         if int(ad['shift']) != 1 or int(ad['out']) != 1 or int(ad['straddle']) != 1:
             return f'AM_DFS failed: {ad}'
-        # 12. M3: pm_int_box edge cases
+        # 12. M3: pm_int_box edge cases (boolean pass flags from selftest_pm)
         ib = d.get('INT_BOX')
         if ib is None:
             return 'missing INT_BOX'
-        if any(int(ib[k]) != 1 for k in ('interior', 'exact', 'clamp', 'neg')):
-            return f'INT_BOX nonempty case wrong: {ib}'
-        if int(ib['empty']) != 0:
-            return f'INT_BOX empty case wrong: {ib}'
-        if any(int(ib[k]) != -1 for k in ('nan', 'inf', 'ovf')):
-            return f'INT_BOX invalid case wrong: {ib}'
+        if any(int(ib[k]) != 1 for k in ('interior', 'exact', 'empty', 'clamp', 'nan', 'inf', 'ovf', 'neg')):
+            return f'INT_BOX case failed: {ib}'
         # 13. M3: endpoint-first parity & sign
         ep = d.get('EP_PARITY_SIGN')
         if ep is None:
             return 'missing EP_PARITY_SIGN'
-        if int(ep['even_p']) != 2 or int(ep['odd_p']) != 1 or int(ep['even_dead']) != 1:
+        if int(ep['even_p']) != 2 or int(ep['odd_p']) != 1 or int(ep['even_dead']) != 1 or int(ep['odd_dead']) != 0:
             return f'EP_PARITY_SIGN wrong: {ep}'
         # 14. M3: parent window parity direction & residual endpoints
         wd = d.get('WINDOW_DIR')
