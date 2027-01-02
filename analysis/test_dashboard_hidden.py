@@ -177,7 +177,8 @@ def test_url_override_is_not_written_down_and_dismiss_exists():
     with open(HTML, encoding='utf-8') as f:
         html = f.read()
     # ?disable=... is for one visit: unhiding must not write it to localStorage
-    assert "if (params.get('disable') == null) {" in html
+    shipped = html + open(os.path.join(tr.REPO, 'docs', 'dashboard', 'pills.js'), encoding='utf-8').read()
+    assert "if (params.get('disable') == null) {" in shipped
     # the banner is hidden until a provider is switched back on
     assert '<div id="hiddenWarn" class="found-banner alarm hidden" role="alert"></div>' in html
     assert 'hiddenWarnings.clear()' in html and 'data-dismiss-warn' in html

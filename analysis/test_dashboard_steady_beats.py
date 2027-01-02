@@ -74,6 +74,7 @@ def test_steady_beats():
         print('[skip] node missing; beats not run')
         return
     shipped = PAGE + open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js'), encoding='utf-8').read()
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'pills.js'), encoding='utf-8').read()  # feedMs and feedIdOf moved out; the page loads both
     src = ''.join(re.search(r'^const %s = .*?;' % c, shipped, re.M).group(0) + '\n' for c in ('BEAT_MS', 'dotBeats', 'beatFeeds', 'beatStats'))
     src += 'const TICK_BEHIND_MS = %s;\n' % re.search(r'TICK_BEHIND_MS = (\d+)', shipped).group(1)
     live = lambda n: re.search(r'^function %s\(.*?^\}\n' % n, shipped, re.S | re.M).group(0)
