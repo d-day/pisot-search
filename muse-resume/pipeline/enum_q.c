@@ -1264,7 +1264,6 @@ static int a6c_mem0_is_2t = 0;
 static int a6c_T_valid_mask[64];
 static int a6c_EW_ok[64];
 static uint64_t a6c_prefix_gen[64];
-static int a6c_ew_base_ok = 0;
 static long long a6c_e4_prunes = 0, a6c_e4_extra_dead = 0, a6c_e4_guard = 0;
 static long long a6c_e5_cuts = 0, a6c_e5_guard = 0;
 static long long a6c_slice_guard = 0;
@@ -2684,8 +2683,8 @@ static inline int a6c_ck_level(int v, int n, int dl, int ia, double *U_hi_out){
   *U_hi_out = best;
   return 1;
 }
-/* Checked EW_[n] computation. */
-static inline int a6c_ew_checked(int n, __int128 ew_base_in, long long E, __int128 *out){
+/* Checked EW_[n] computation (base_ok is recursion-local from the caller's ew_base loop). */
+static inline int a6c_ew_checked(int n, __int128 ew_base_in, int base_ok, long long E, __int128 *out){
   if(n < 1 || n >= 64 || !out) return 0;
   if(n == 1){
     __int128 p = 0, res = 0;
@@ -2695,7 +2694,7 @@ static inline int a6c_ew_checked(int n, __int128 ew_base_in, long long E, __int1
     a6c_EW_ok[1] = 1;
     return 1;
   }
-  if(!a6c_ew_base_ok) return 0;
+  if(!base_ok){ a6c_EW_ok[n] = 0; return 0; }
   __int128 res = 0;
   int ovf = (n & 1) ? __builtin_sub_overflow(ew_base_in, (__int128)E, &res)
                     : __builtin_add_overflow(ew_base_in, (__int128)E, &res);
@@ -3455,7 +3454,7 @@ static int a6c_astra_table_init(void){
   a6c_astra_tab_ok = 0;
   if(t < 1) return 0;
   a6_iv_t ln2_iv = a6c_ln2;
-  if(!a6_iv_ok(ln2_iv)){
+  if(!a6_iv_ok(ln2_iv) || !(ln2_iv.lo > 0.0L)){
     a6_iv_t pi_iv;
     if(!a6_cert_init_consts(&ln2_iv, &pi_iv)) return 0;
   }
@@ -5818,6 +5817,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
   }
   // v0.6.2 (#2): lift O(n) EW_n / AU_n / ph2 / ph4 base sums out of E-loop and tighten [Emin, Emax]
   __int128 ew_base = 0, au_base = 0;
+  int ew_base_ok = 0;
   double En1_nd = 0.0, Ewn1_nd = 0.0, Ewn2_nd = 1.0, ph2_base = 0.0, ph4_base = 0.0;
   double inv_L_binom = 0.0, inv_En1 = 0.0, inv_Ewn1 = 0.0, ewn_cap = 0.0;
   if(n >= 2 && Emax >= Emin){
@@ -5828,7 +5828,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
     inv_En1 = 1.0 / En1_nd;
     inv_Ewn1 = 1.0 / Ewn1_nd;
     ewn_cap = Ewn1_nd * Ewn1_nd / Ewn2_nd + 1e-12;
-    a6c_ew_base_ok = 1;
+    ew_base_ok = 1;
     for(int i=0;i<n;i++){
       if(__builtin_expect(a6c_on,0)){
         __int128 tw = 0, ttmp = 0;
@@ -5836,7 +5836,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
         ovf |= __builtin_mul_overflow(ttmp, (__int128)E_[i], &tw);
         if(i&1) ovf |= __builtin_sub_overflow(ew_base, tw, &ew_base);
         else    ovf |= __builtin_add_overflow(ew_base, tw, &ew_base);
-        if(ovf) a6c_ew_base_ok = 0;
+        if(ovf) ew_base_ok = 0;
       } else {
         __int128 tw = ibinom_[t-i][n-i] * ipow4_[n-i] * (__int128)E_[i];
         if(i&1) ew_base -= tw; else ew_base += tw;
@@ -5847,15 +5847,17 @@ void rec(int k,double *g,double *roots,int alive_mask){
     if(n & 1) au_base = -au_base; // so AU_[n] = au_base + E for both parities!
     // Pre-loop interval tightening: ew_int >= 1 and Ewn <= Ewn1^2/Ewn2 + 1e-12
     long double ew_max_ld = (long double)L * (long double)binom_[t][n] * ((long double)(Ewn1_nd * Ewn1_nd / Ewn2_nd) + 1e-9L);
-    long double ewb_ld = i128_ld(ew_base);
-    if(n & 1){ // ew_int = ew_base - E in [1, ew_max] => E in [ew_base - ew_max, ew_base - 1]
-      long double lo_d = ewb_ld - ew_max_ld, hi_d = ewb_ld - 1.0L;
-      if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
-      if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
-    } else {   // ew_int = ew_base + E in [1, ew_max] => E in [1 - ew_base, ew_max - ew_base]
-      long double lo_d = 1.0L - ewb_ld, hi_d = ew_max_ld - ewb_ld;
-      if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
-      if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+    if(!a6c_on || ew_base_ok){
+      long double ewb_ld = i128_ld(ew_base);
+      if(n & 1){ // ew_int = ew_base - E in [1, ew_max] => E in [ew_base - ew_max, ew_base - 1]
+        long double lo_d = ewb_ld - ew_max_ld, hi_d = ewb_ld - 1.0L;
+        if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
+        if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+      } else {   // ew_int = ew_base + E in [1, ew_max] => E in [1 - ew_base, ew_max - ew_base]
+        long double lo_d = 1.0L - ewb_ld, hi_d = ew_max_ld - ewb_ld;
+        if(lo_d > (long double)Emin) Emin = (long long)ceill(lo_d - 1.0L);
+        if(hi_d < (long double)Emax) Emax = (long long)floorl(hi_d + 1.0L);
+      }
     }
     if(n >= 3 && Emax >= Emin){
       long double aub_ld = i128_ld(au_base);
@@ -6061,30 +6063,33 @@ void rec(int k,double *g,double *roots,int alive_mask){
 
       // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w) (O(1) via lifted ew_base!)
       __int128 ew_int = 0;
+      int ew_ok_cand = 1;
       if(__builtin_expect(a6c_on,0)){
-        if(!a6c_ew_checked(n, ew_base, E, &ew_int)){
-          ew_int = ew_base + ((n&1) ? -(__int128)E : (__int128)E);
-        }
+        ew_ok_cand = a6c_ew_checked(n, ew_base, ew_base_ok, E, &ew_int);
+        if(!ew_ok_cand){ a6c_EW_ok[n] = 0; a6c_e4_guard++; }
       } else {
         ew_int = ew_base + ((n&1) ? -(__int128)E : (__int128)E);
       }
-      if(ew_int < 1) continue;
-      if(a1b0_alive_on){
-        if(n == t && (cm & ALIVE_B0) && (ew_int & 1)){
-          cm &= ~ALIVE_B0;
-          if(cm == 0){ a1b0_par_b0_cuts++; continue; }
+      double Q4_max = 0.0;
+      if(ew_ok_cand && ew_int < 1) continue;
+      if(ew_ok_cand){
+        if(a1b0_alive_on){
+          if(n == t && (cm & ALIVE_B0) && (ew_int & 1)){
+            cm &= ~ALIVE_B0;
+            if(cm == 0){ a1b0_par_b0_cuts++; continue; }
+          }
+        } else if(n==t && par_B0 && (ew_int & 1)) continue;
+        EW_[n] = ew_int;
+        Ewn = (double)ew_int * inv_L_binom;
+        if(Ewn > ewn_cap) continue;
+        Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn * inv_Ewn1, t - n)) : ((double)ew_int);
+        if(a1b0_alive_on){
+          if((cm & ALIVE_A1) && Q4_max < cur_qfA - 1e-12) cm &= ~ALIVE_A1;
+          if((cm & ALIVE_B0) && Q4_max < 2.0 - 1e-12)     cm &= ~ALIVE_B0;
+          if(cm == 0) continue;
+        } else {
+          if(Q4_max < cur_q4_floor - 1e-12) continue;
         }
-      } else if(n==t && par_B0 && (ew_int & 1)) continue;
-      EW_[n] = ew_int;
-      Ewn = (double)ew_int * inv_L_binom;
-      if(Ewn > ewn_cap) continue;
-      double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn * inv_Ewn1, t - n)) : ((double)ew_int);
-      if(a1b0_alive_on){
-        if((cm & ALIVE_A1) && Q4_max < cur_qfA - 1e-12) cm &= ~ALIVE_A1;
-        if((cm & ALIVE_B0) && Q4_max < 2.0 - 1e-12)     cm &= ~ALIVE_B0;
-        if(cm == 0) continue;
-      } else {
-        if(Q4_max < cur_q4_floor - 1e-12) continue;
       }
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds (O(1) via au_base!)
@@ -6771,10 +6776,6 @@ int main(int argc,char**argv){
       astra_coeff_[si][r] = (double)(((r & 1) ? 1.0L : -1.0L) * rp / ((long double)r * (long double)t));
     }
   }
-  if(a6c_on && !a6c_astra_table_init()){
-    fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 failed a6c_astra_table_init\n");
-    return 2;
-  }
   // v0.4 tables: Verblunsky tails + Cohn-Kumar energy-LP bank
   if(2*t >= 62) vb_on = 0;
   // L^i exactly while it stays below 1e34 (0 = unavailable -> moment bounds switch off there)
@@ -6949,6 +6950,10 @@ int main(int argc,char**argv){
     fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 failed a6c_bank_init\n");
     return 2;
   }
+  if(a6c_on && !a6c_astra_table_init()){
+    fprintf(stderr,"ENUM_Q_ELBOWROOM_CERT=1 failed a6c_astra_table_init\n");
+    return 2;
+  }
 
   // Elementary AM-GM lower bound on E1: sum y_j >= t * (q_floor / L)^(1/t)
   double base_q_floor = par_B0 ? 2.0 : 1.0;
@@ -6969,7 +6974,7 @@ int main(int argc,char**argv){
     if(__builtin_expect(a6c_on,0)){
       __int128 ew1_chk = 0;
       a6c_slice_init(E1);
-      if(a6c_ew_checked(1, 0, E1, &ew1_chk)) EW_[1] = ew1_chk;
+      if(a6c_ew_checked(1, 0, 1, E1, &ew1_chk)) EW_[1] = ew1_chk;
     }
 
     cur_q0_floor = base_q_floor;
