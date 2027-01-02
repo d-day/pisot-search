@@ -1,67 +1,14 @@
 {
- "generated_at": "2027-01-02T03:07:22Z",
+ "generated_at": "2027-01-02T03:56:20Z",
  "limits": {
   "checkout_stall": 60.0,
-  "full": 325.0,
+  "full": 250.0,
   "pr": 185.0,
   "queue_spread": 45.0,
   "slow_job": 90.0,
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/940-step-4b-a-14-exact-re-check",
-   "conclusion": "failure",
-   "created": "2027-01-01T10:09:47Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "cluster (cluster-rest-2, 8)",
-    "turnstile"
-   ],
-   "id": 53123698288,
-   "jobs": 21,
-   "longest_job": 98.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 956,
-   "slowest_checkout": 5.0,
-   "start_spread": 109.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     87.5,
-     60.0
-    ],
-    [
-     "analysis.test_certsearch_claims [1/3]",
-     75.9,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     68.0,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     64.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 45.8,
-    "changes": 3.5,
-    "checks": 6.0,
-    "cluster": 16.3,
-    "enum": 1.9,
-    "fleet": 9.7,
-    "gap": 2.0,
-    "rust": 23.8,
-    "turnstile": 3.0,
-    "wait": 3.0
-   },
-   "wall": 116.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/refuse-t14-proof-stale-pin",
    "conclusion": "failure",
@@ -1368,6 +1315,60 @@
     "wait": 3.0
    },
    "wall": 111.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/elbow-room-weigh-in-certifications",
+   "conclusion": "success",
+   "created": "2027-01-02T03:54:06Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53244743415,
+   "jobs": 19,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": null,
+   "slowest_checkout": 6.0,
+   "start_spread": 109.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     88.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     76.5,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [1/3]",
+     69.9,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     64.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     60.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 64.3,
+    "changes": 2.0,
+    "checks": 4.1,
+    "cluster": 20.4,
+    "enum": 3.9,
+    "fleet": 12.3,
+    "gap": 2.0,
+    "turnstile": 4.0,
+    "wait": 3.0
+   },
+   "wall": 117.0,
    "warn_sec": 200.0
   }
  ],
