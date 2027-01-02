@@ -11,10 +11,12 @@ class OutputNormalization(unittest.TestCase):
         self.assertNotEqual(normalized(b'nodes=5 elapsed=2\n'), normalized(b'nodes=6 elapsed=3\n'))
 
 
+# Program jobs run from a `git archive` export with no .git, so the base bytes travel in
+# the commit. The snapshot must stay byte-identical to the BASE blob; the driver pins it.
 class BaselineSnapshot(unittest.TestCase):
     def test_vendored_bytes_match_pin(self):
-        raw = (P.ROOT / P.BASELINE_FILE).read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), P.BASELINE_SHA256)
+        raw = P.BASE_FILE.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), P.BASE_SHA256)
 
 
 if __name__ == '__main__':

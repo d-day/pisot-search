@@ -16,11 +16,8 @@ from job_helpers import DashboardFeed
 
 SOURCE = 'muse-resume/pipeline/enum_q.c'
 BASE = 'd57e9ab91a8c9c6611893be3b6e9e835f6970d8e'
-# Frozen snapshot of BASE's enum_q.c: program jobs run from a `git archive` export with no
-# .git, so the base bytes travel in the commit. Byte-identical to the git blob; the sha256
-# below pins them and the driver refuses to compare if they ever differ.
-BASELINE_FILE = 'analysis/elbowroom_baseline_d57e9ab9_enum_q.c'
-BASELINE_SHA256 = '5a72e32510da9c44c319a4c4bb12d1f925d064088c94636d09abd753b99d5027'
+BASE_FILE = ROOT / 'analysis/baselines/enum_q_d57e9ab.c'
+BASE_SHA256 = '5a72e32510da9c44c319a4c4bb12d1f925d064088c94636d09abd753b99d5027'
 
 
 def normalized(data):
@@ -45,9 +42,9 @@ def main():
     if not feed.enabled:
         ap.error('dashboard feed required; run as a program job or provide --feed')
     feed.update(result='building')
-    baseline = (ROOT / BASELINE_FILE).read_bytes()
-    if hashlib.sha256(baseline).hexdigest() != BASELINE_SHA256:
-        raise SystemExit(f'{BASELINE_FILE} differs from the pinned {BASE[:9]} bytes; refusing to compare')
+    baseline = BASE_FILE.read_bytes()
+    if hashlib.sha256(baseline).hexdigest() != BASE_SHA256:
+        raise SystemExit('pinned baseline source hash mismatch')
     current = (ROOT / SOURCE).read_bytes()
     manifest = {'base': BASE, 'source_sha256': [hashlib.sha256(x).hexdigest() for x in (baseline, current)],
                 'flags': ['-O3', '-fno-math-errno', '-march=native'], 'cases': cases, 'timeout': a.timeout}
