@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T04:00:24Z",
+ "generated_at": "2027-01-02T04:00:54Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,43 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/docs-pr-proof-path-changes-need-ping",
-   "conclusion": "success",
-   "created": "2027-01-01T10:16:00Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53124373742,
-   "jobs": 19,
-   "longest_job": 102.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1022,
-   "slowest_checkout": 8.0,
-   "start_spread": 952.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     94.4,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     60.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 128.5,
-    "changes": 8.0,
-    "checks": 10.0,
-    "cluster": 25.5,
-    "fleet": 14.0,
-    "gap": 766.0,
-    "turnstile": 4.0
-   },
-   "wall": 96.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/940-step-4b-a-14-exact-re-check",
    "conclusion": "failure",
@@ -1346,6 +1309,46 @@
    },
    "wall": 158.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/elbowroom-weighin-step2b",
+   "conclusion": "failure",
+   "created": "2027-01-02T03:58:52Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-3, 4)",
+    "analysis (analysis-4, 4)",
+    "analysis (analysis-1, 4)",
+    "analysis (analysis-6, 4)",
+    "turnstile"
+   ],
+   "id": 53245195908,
+   "jobs": 19,
+   "longest_job": 93.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1035,
+   "slowest_checkout": 4.0,
+   "start_spread": 101.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     84.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 51.9,
+    "changes": 5.0,
+    "checks": 2.6,
+    "cluster": 27.9,
+    "enum": 3.6,
+    "fleet": 6.9,
+    "gap": 3.0,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 106.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
