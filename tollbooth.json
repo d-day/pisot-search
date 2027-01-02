@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T09:57:38Z",
+ "generated_at": "2027-01-02T09:58:12Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2027-01-02T08:26:15Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53272086963,
-   "jobs": 21,
-   "longest_job": 92.0,
-   "longest_job_name": "analysis (analysis-4, 4)",
-   "pr": 1061,
-   "slowest_checkout": 4.0,
-   "start_spread": 166.0,
-   "suites": [
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     77.8,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     64.1,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     63.0,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 79.7,
-    "changes": 3.0,
-    "checks": 6.7,
-    "cluster": 37.0,
-    "enum": 1.5,
-    "fleet": 14.9,
-    "gap": 1.0,
-    "rust": 22.2,
-    "turnstile": 3.0,
-    "wait": 3.0
-   },
-   "wall": 173.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1460,6 +1415,42 @@
     "wait": 2.0
    },
    "wall": 151.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/elbowroom-slice-diagnostic",
+   "conclusion": "success",
+   "created": "2027-01-02T09:55:56Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53281289656,
+   "jobs": 15,
+   "longest_job": 101.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1077,
+   "slowest_checkout": 5.0,
+   "start_spread": 112.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     90.5,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     85.0,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 99.0,
+    "changes": 3.0,
+    "checks": 8.0,
+    "gap": 2.0,
+    "turnstile": 4.0,
+    "wait": 2.0
+   },
+   "wall": 119.0,
    "warn_sec": 200.0
   }
  ],
