@@ -417,8 +417,26 @@ static inline a6_iv_t a6_iv_sqrt(a6_iv_t a) {
   return a6_iv_mk(lo, hi);
 }
 
-/* Exact 4 x 32-bit unsigned decomposition of signed __int128 (INT128_MIN-safe). */
+/*
+ * Enclosure of a signed __int128 (INT128_MIN-safe). x87 long double has a 64-bit significand
+ * (checked at compile time by A6_CERT_FP_OK), and the x87 precision control that keeps all 64
+ * bits in use is checked at run time at start-up (a6_cert_fe64_ok -> a6_cert_fpenv_ok, PC=11).
+ * Under both checks a magnitude below 2^64 is an exact point: it is built as hi32 * 2^32 + lo32,
+ * where both terms and their sum are exact, with no unsigned-to-long-double conversion of 64 bits.
+ * Larger magnitudes are hi * 2^64 + lo: both terms are exact and the sum is widened once.
+ * No intermediate interval is multiplied, so an exact zero is never widened to a subnormal.
+ */
+#ifdef A6C_PROF
+static long long a6c_calls_i128 = 0; /* diagnostic only */
+#endif
 static inline a6_iv_t a6_iv_i128(__int128 v) {
+#ifdef A6C_PROF
+  a6c_calls_i128++;
+#endif
+#if !A6_CERT_FP_OK
+  (void)v;
+  return a6_iv_bad();
+#else
   int neg = 0;
   unsigned __int128 u;
   if (v < 0) {
@@ -427,16 +445,15 @@ static inline a6_iv_t a6_iv_i128(__int128 v) {
   } else {
     u = (unsigned __int128)v;
   }
-  uint32_t w0 = (uint32_t)(u & 0xFFFFFFFFu);
-  uint32_t w1 = (uint32_t)((u >> 32) & 0xFFFFFFFFu);
-  uint32_t w2 = (uint32_t)((u >> 64) & 0xFFFFFFFFu);
-  uint32_t w3 = (uint32_t)((u >> 96) & 0xFFFFFFFFu);
-  const a6_iv_t s32 = a6_iv_pt(4294967296.0L); /* 2^32, exact */
-  a6_iv_t acc = a6_iv_pt((long double)w3);
-  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w2));
-  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w1));
-  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w0));
+  uint64_t hi = (uint64_t)(u >> 64);
+  uint64_t lo = (uint64_t)u;
+  long double lo_hi32 = (long double)(int64_t)(lo >> 32);
+  long double lo_lo32 = (long double)(int64_t)(lo & 0xffffffffu);
+  a6_iv_t acc = a6_iv_pt(lo_hi32 * 0x1p32L + lo_lo32);
+  if (hi != 0)
+    acc = a6_iv_add(a6_iv_pt((long double)hi * 0x1p64L), acc);
   return neg ? a6_iv_neg(acc) : acc;
+#endif
 }
 
 static inline double a6_iv_to_d_lo(a6_iv_t a) {
