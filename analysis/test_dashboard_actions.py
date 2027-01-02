@@ -381,6 +381,7 @@ def test_dashboard_contract():
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'certactions.js')).read()  # so did the certificate/action merges
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'playback.js')).read()  # so did heat action playback
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heatmap.js')).read()  # so did the heat grid renderer
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heatprefix.js')).read()  # so did the heat prefix helpers
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
     assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in shipped
@@ -404,11 +405,11 @@ def test_dashboard_contract():
                 'Survivors / proven EMPTY; valid = FOUND',
                 'flat at 0 = offline',
                 'Assume a new cut halves remaining nodes',
-                'Normal — no unusual action',
                 'Stale lease taken over',
                 'peak-cost band',
                 'Last publish'):
         assert tip in html, tip
+    assert 'Normal — no unusual action' in shipped  # actionTip moved to heatprefix.js
     assert 'Calibrated nodes ÷ live speed/burn' in shipped  # the ETA verdict title, now in eta.js
     # Cell tooltip: exact per-quadrant undecided, live vs committed max.
     assert 'quadUndecided' in shipped
