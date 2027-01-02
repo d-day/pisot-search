@@ -41,6 +41,8 @@ def run_leg(binary, case, leg, timeout, out, index, block, env_base):
     try:
         proc = subprocess.run(args, env=env, capture_output=True, timeout=timeout)
         stdout, stderr, rc, status = proc.stdout, proc.stderr, proc.returncode, 'completed'
+        if any(line.startswith(b'RESUME_CURSOR') for line in stderr.splitlines()):
+            status = 'incomplete'
     except subprocess.TimeoutExpired as exc:
         stdout, stderr, rc, status = exc.stdout or b'', exc.stderr or b'', None, 'timeout'
     except OSError as exc:

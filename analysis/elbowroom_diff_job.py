@@ -3,7 +3,7 @@
 
 Program exports must include the staged main source and cases file. For --reference
 main, pass its full commit id and SHA-256 explicitly; no Git access is needed on
- the node. Each case contains cell, mode and args as in elbowroom_parity_job.py.
+the node. Each case contains cell, mode and args as in elbowroom_parity_job.py.
 """
 import argparse
 import hashlib

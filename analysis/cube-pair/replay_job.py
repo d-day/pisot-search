@@ -179,7 +179,7 @@ def window_bad(r, no_second):
 def parse_cell(label):
     m = CELL.match(label)
     if not m:
-        raise SystemExit(f'cell {label!r} is not of the form A<t>.<delta>.<L> (A1B0 and A0 trees only)')
+        raise SystemExit(f'cell {label!r} must be A<t>.<delta>.<L> or B<t>.1.<L>')
     case, ts, ds, ls = m.groups()
     t, delta, L = map(int, (ts, ds, ls))
     if case == 'B' and delta != 1:
@@ -433,7 +433,7 @@ def main(argv=None):
         cell_t0 = time.time()
         if deadline and time.time() > deadline and have == 0:
             stopped[label] = 'time'
-            if a.b1_trace:
+            if a.b1_trace or a.elbowroom_margins:
                 feed.finish_cell(cell, ok=False, extra={'reason': 'unstarted: deadline'})
                 feed.record_step(0, ok=False)
             continue
@@ -476,6 +476,8 @@ def main(argv=None):
                   f'{int(time.time() - t_start)} s', flush=True)
             feed.start_cell(cell)
             feed.update(now=label, now_sec=time.time() - cell_t0)
+        if have >= a.lines:
+            stopped[label] = 'lines'
         # a restart can leave a window with lines but no replay (it was killed in between)
         for r in [r for r in done.values() if r['cell'] == label and r['lines'] > 0 and 'replay' not in r]:
             rc, st, errtail = replay(os.path.join(out, 'traces', r['name'] + '.trace'), a.b1_trace)
