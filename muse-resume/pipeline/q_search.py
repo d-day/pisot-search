@@ -65,11 +65,12 @@ ENUM_Q_VERSION = 9
 # and raw "1" are proof settings. A test can set "0" to reproduce the old float shortcut.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
-                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_BOUNCER_EXACT')
+                'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_BOUNCER_EXACT', 'ENUM_Q_ELBOWROOM_CERT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
                      'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1',
                      'ENUM_Q_BOUNCER_EXACT': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1',
+                         'ENUM_Q_TZ_EXACT': '1', 'ENUM_Q_ELBOWROOM_CERT': '1'}
 RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT',
                            'ENUM_Q_BOUNCER_EXACT')
 
