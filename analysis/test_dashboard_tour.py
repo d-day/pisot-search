@@ -13,6 +13,7 @@ import subprocess
 
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+SHIPPED = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'tour.js'), encoding='utf-8').read()  # the tutorial callouts moved out; the page loads both
 
 
 def test_static_wiring():
@@ -32,7 +33,7 @@ def test_static_wiring():
     assert '@keyframes tourPulse' in HTML
     assert re.search(r'prefers-reduced-motion: reduce\) \{ \.tour-btn \{ animation:none', HTML)
     # storage can be blocked: every access is inside try/catch
-    assert 'localStorage.getItem(TOUR_KEY)' in HTML and 'catch (e) { ok = false; }' in HTML
+    assert 'localStorage.getItem(TOUR_KEY)' in SHIPPED and 'catch (e) { ok = false; }' in SHIPPED
 
 
 JS_TEST = r"""
@@ -59,8 +60,8 @@ def test_tour_due():
     if not shutil.which('node'):
         print('[skip] node unavailable')
         return
-    m = re.search(r'// <tour-due>\n(.*?)// </tour-due>', HTML.replace('\r\n', '\n'), re.S)
-    assert m, 'tourDue not found in dashboard.html'
+    m = re.search(r'// <tour-due>\n(.*?)// </tour-due>', SHIPPED.replace('\r\n', '\n'), re.S)
+    assert m, 'tourDue not found in the shipped page'
     r = subprocess.run(['node', '-e', JS_TEST.replace('__FUNCS__', m.group(1))], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     print(r.stdout.strip())
