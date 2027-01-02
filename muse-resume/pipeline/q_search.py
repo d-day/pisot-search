@@ -12,11 +12,9 @@ prod over pair roots |D'| is exact via disc(Q), Q(0), Q(4):
   delta1: P = disc^2*Q0^2*|Q4| / L^(2t-1)      (case B)
   case A: extra |z-1| per pair multiplies P by |Q4|/L, plus r1=1/|A(1)|.
   delta1: z=-1 factor term 1/|Q0| (B) or 1/(2|Q0|) (A).
-Reject only if float bound (from exact integers) exceeds F0 by rel.
-margin 1e-9, or exact rational comparison in the margin zone.
-Otherwise fall through to exact sympy factored filter (incl. Phi_3
-integrality).  Pre-filter therefore never rejects a true survivor
-up to the stated margin, which is >> float log/exp error (~1e-12).
+Since v9 the float bound only proposes rejection. Confirm proposals
+and decide the margin zone with exact rational arithmetic. Otherwise
+fall through to the factored filter (including Phi_3 integrality).
 """
 import hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time
 from fractions import Fraction
@@ -31,13 +29,14 @@ z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
-ENUM_Q_VERSION = 8
+ENUM_Q_VERSION = 9
+# v9: Python bouncer confirms float rejection proposals exactly. Earlier rows gain no credit.
 # v8: the last-look exact re-check (ENUM_Q_LASTLOOK_EXACT, recorded as ENUM_Q_LF_EXACT) is on by default:
 # a leaf rejected by the floating-point factored test is kept unless integer arithmetic confirms it.
 # Rows from earlier versions gain no credit for it. PROOF-PATH go and ASTRA sign-off: see the PR.
 # v7: the A1B0 cube-pair cut also runs on CPUs whose compiler reports __FLT_EVAL_METHOD__ 16
 # (AVX512-FP16 with -march=native); until v6 it was silently off there. Same answers, other tree.
-# Defaults built into enum_q.c at ENUM_Q_VERSION = 8.
+# Search defaults at ENUM_Q_VERSION = 9.
 # Passing a non-default value (for example ENUM_Q_CUBE_PAIR_A=0, ENUM_Q_LAT_U=3,
 # ENUM_Q_A1B0_ALIVE=0, ENUM_Q_CUBE_PAIR=0/1, or ENUM_Q_TP_FAST=0) changes the search tree,
 # so worker.py refuses proof work with one set and ckpt_sync keeps those checkpoints separate.
@@ -62,18 +61,17 @@ ENUM_Q_VERSION = 8
 # (lf_exact_* counters, design in docs/reviews/last-look_A15_lf_exact_design.md). Unset, empty or exact "1"
 # means on; any other nonempty raw value (including "0" rollback) is refused on proof work and isolated in
 # checkpoints, like ENUM_Q_CUBE_PAIR_A. The pipeline records it under the old name (see ENUM_Q_RENAMED).
-# ENUM_Q_BOUNCER_EXACT=1 (default off; issue #1011) makes bouncer's float whole-polynomial rejection in
-# prefilter_rejects (A.18) a proposal that the exact rational comparison must confirm; an unconfirmed Q
-# goes on to the exact factored filter (PREFILTER_EXACT_COUNTS). Only exact raw "1" turns it on, like
-# ENUM_Q_TZ_EXACT. enum_q.c never reads it: it acts in this file only.
+# ENUM_Q_BOUNCER_EXACT (Python only, #1011) defaults on. As for last-look, only unset, empty
+# and raw "1" are proof settings. A test can set "0" to reproduce the old float shortcut.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
                 'ENUM_Q_TZ_EXACT', 'ENUM_Q_LF_EXACT', 'ENUM_Q_BOUNCER_EXACT')
 RESEARCH_DEFAULTS = {'ENUM_Q_A1B0_ALIVE': '1', 'ENUM_Q_CUBE_PAIR': '2', 'ENUM_Q_TP_FAST': '1',
-                     'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1'}
-RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1',
-                         'ENUM_Q_BOUNCER_EXACT': '1'}
-RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT')
+                     'ENUM_Q_LAT_U': '4', 'ENUM_Q_CUBE_PAIR_A': '1', 'ENUM_Q_LF_EXACT': '1',
+                     'ENUM_Q_BOUNCER_EXACT': '1'}
+RESEARCH_EXACT_ACTIVE = {'ENUM_Q_A1B0_ALIVE': '0', 'ENUM_Q_CUBE_PAIR_PROBE_A': '1', 'ENUM_Q_TZ_EXACT': '1'}
+RESEARCH_STRICT_DEFAULT = ('ENUM_Q_LAT_U', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_LF_EXACT',
+                           'ENUM_Q_BOUNCER_EXACT')
 
 
 # Codename switch names (docs/CODENAMES.md): new name -> old name. enum_q.c reads the new name first and
@@ -547,17 +545,17 @@ def whole_lb(Qc, case, delta, L, d, trace_k=2):
     lb = E * exp((-d * log(L) - logP) / E) + float(extra)
     return F0, lb, extra, P_rest
 
-# ENUM_Q_BOUNCER_EXACT=1 (issue #1011): what happened to the float rejections prefilter_rejects proposed in
-# this process. proposed = confirmed + refused. A refused Q is one the float test alone would have dropped
-# but the exact comparison keeps; it goes on to amgm_filter. Research counters only: they are not in the
-# piece stats (cluster/piece_store.STAT_KEYS), so no saved record changes shape.
-PREFILTER_EXACT_COUNTS = {'proposed': 0, 'confirmed': 0, 'refused': 0}
+
+def filter_stats():
+    """One set per filter invocation. Saved with progress so replay does not double count."""
+    return {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0,
+            'bouncer_proposed': 0, 'bouncer_confirmed': 0, 'bouncer_refused': 0}
 
 
 def bouncer_exact_on(env=None):
-    """ENUM_Q_BOUNCER_EXACT is on for the exact raw value "1" only."""
+    """Match the proof worker's strict default, including the empty string."""
     env = os.environ if env is None else env
-    return env.get('ENUM_Q_BOUNCER_EXACT', '') == '1'
+    return env.get('ENUM_Q_BOUNCER_EXACT', '') in ('', '1')
 
 
 def _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest):
@@ -571,13 +569,9 @@ def _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest):
     return gap ** E < Fraction(E ** E, L ** d) / P_rest
 
 
-def prefilter_rejects(Qc, case, delta, L, d, trace_k=2, exact=None):
-    """True only if whole bound provably exceeds F0 (margin/exact).
-
-    The default path trusts the float test outside a +-1e-9 band, and nothing bounds the float error of
-    whole_lb by 1e-9 (issue #1011). With exact (default: ENUM_Q_BOUNCER_EXACT=1), a float rejection is
-    only a proposal and the exact comparison decides it. A keep is never re-decided: a kept Q goes to the
-    exact factored filter anyway."""
+def prefilter_rejects(Qc, case, delta, L, d, trace_k=2, exact=None, stats=None):
+    """In v9 a float rejection is a proposal. Only a test rollback trusts the unproved
+    1e-9 margin (#1011). A refused proposal continues to the exact factored filter."""
     w = whole_lb(Qc, case, delta, L, d, trace_k=trace_k)
     if w is None:
         return False
@@ -590,12 +584,11 @@ def prefilter_rejects(Qc, case, delta, L, d, trace_k=2, exact=None):
             exact = bouncer_exact_on()
         if not exact:
             return True
-        PREFILTER_EXACT_COUNTS['proposed'] += 1
-        if _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest):
-            PREFILTER_EXACT_COUNTS['confirmed'] += 1
-            return True
-        PREFILTER_EXACT_COUNTS['refused'] += 1
-        return False
+        reject = _whole_lb_exact_rejects(Qc, L, d, F0, extra, P_rest)
+        if stats is not None:
+            stats['bouncer_proposed'] += 1
+            stats['bouncer_confirmed' if reject else 'bouncer_refused'] += 1
+        return reject
     if lb <= f0 * (1 - 1e-9):
         return False
     # margin zone: exact rational comparison
@@ -647,8 +640,7 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
     """
     d = degree_d(case, t, delta)
     survivors = []
-    stats = dict(stats) if stats else {'prefilter_rejected': 0, 'mod2_rejected': 0,
-                                       'exact_checked': 0}
+    stats = {**filter_stats(), **(stats or {})}
     clock = time.perf_counter
     t_pre = t_amgm = t_lll = 0.0
     i = start
@@ -664,7 +656,7 @@ def _filter_from(case, t, delta, L, lines, trace_k=2, timing=None, start=0,
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
             stats['mod2_rejected'] += 1
             t_pre += clock() - c0
-        elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k):
+        elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k, stats=stats):
             stats['prefilter_rejected'] += 1
             t_pre += clock() - c0
         else:
@@ -1127,14 +1119,18 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
         t, L, ceil, timeout, checkpoint, mode=mode, trace_k=trace_k,
         **_heartbeat_name(case, t, delta, L))
     survivors = []
-    stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    stats = filter_stats()
     start = 0
     ckpt = _ckpt_path(case, t, delta, L) if checkpoint else None
     walk_id = walk_selection.fingerprint()      # {} for the reference walk
     if checkpoint and os.path.exists(ckpt):
         try:
-            state = json.load(open(ckpt))
-            if state.get('Q_count') == len(lines) and state.get('walk', {}) == walk_id:
+            with open(ckpt) as f:
+                state = json.load(f)
+            if (state.get('enum_version') == ENUM_Q_VERSION and
+                    state.get('trace_k') == trace_k and state.get('mode') == mode and
+                    state.get('research') == research_settings() and
+                    state.get('Q_count') == len(lines) and state.get('walk', {}) == walk_id):
                 start = state['next_index']
                 survivors = state['survivors']
                 stats = state['stats']
@@ -1147,7 +1143,7 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
         # Exact mod-2 theorem: case B, d even (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
             stats['mod2_rejected'] += 1
-        elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k):
+        elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k, stats=stats):
             stats['prefilter_rejected'] += 1
         else:
             stats['exact_checked'] += 1
@@ -1185,6 +1181,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
         if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
             _atomic_write(ckpt, json.dumps(
                 {'case': case, 't': t, 'delta': delta, 'L': L,
+                 'enum_version': ENUM_Q_VERSION, 'research': research_settings(),
+                 'trace_k': trace_k, 'mode': mode,
                  'Q_count': len(lines), 'next_index': idx + 1,
                  'survivors': survivors, 'stats': stats,
                  **({'walk': walk_id} if walk_id else {})}))
@@ -1554,7 +1552,8 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     path = _split_state_path(case, t, delta, L)
     if os.path.exists(path):
         try:
-            st = json.load(open(path))
+            with open(path) as f:
+                st = json.load(f)
             # With reuse off a saved state that finished from the shared qcache (or only checked it) is
             # not trusted: it is set aside and the cell enumerates its own tree.
             distrust = not qcache_reuse.enabled() and bool(st.get('qcache_hit') or st.get('cache_checked'))
@@ -1563,6 +1562,7 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
             if not distrust and (st.get('case'), st.get('t'), st.get('delta'), st.get('L')) == \
                     (case, t, delta, L) and \
                     st.get('enum_version', 1) == ENUM_Q_VERSION and \
+                    st.get('research', '') == research_settings() and \
                     st.get('trace_k', trace_k) == trace_k and \
                     st.get('mode', _enum_q_mode(case, delta)) == _enum_q_mode(case, delta):
                 try:
@@ -1624,14 +1624,13 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
         for lo, hi in e2_chunks(min(e2max, e2cap), e2max, geo=geo):
             queue.append([[e1, e1], [lo, hi], [1, None]])
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
-             'enum_version': ENUM_Q_VERSION, 'trace_k': trace_k,
+             'enum_version': ENUM_Q_VERSION, 'trace_k': trace_k, 'research': research_settings(),
              'mode': _enum_q_mode(case, delta),
              'queue': queue, 'subtasks_done': 0, 'splits': 0,
              'timeouts': 0, 'Q_count': 0, 'nodes_total': 0,
              'survivors': [], 'surv_count': 0,
              'dead_pisots': 0, 'valid_pisots': 0, 'pending_lll': 0,
-             'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0,
-                       'exact_checked': 0},
+             'stats': filter_stats(),
              'elapsed': 0.0, 'complete': False, 'pending_atomic': []}
     _save_split(state)
     return state

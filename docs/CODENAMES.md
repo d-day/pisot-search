@@ -192,8 +192,10 @@ Cheap exact checks that throw out impossible candidates before the expensive tes
 - **Terms:** AM–GM prefilter, Φ₃ integrality bound.
 - **Code:** `prefilter_rejects`, `whole_lb`, `amgm_filter` and `phi3_integrality_lb` in `muse-resume/pipeline/q_search.py`.
 - **History:** commit `e480efc`, PR `#696`.
-- **Review:** `A.18` in [FABLE_REVIEW.md](FABLE_REVIEW.md), not reviewed.
-- **Gap:** the prefilter's float rejection is unproven outside a `1e-9` band (issue #1011). `ENUM_Q_BOUNCER_EXACT=1` makes it a proposal that the exact comparison confirms (research, off by default).
+- **Review:** [A.18 and the version 9 repair](reviews/bouncer_A18_v9.md).
+- **Version 9:** `ENUM_Q_BOUNCER_EXACT` defaults on.\
+  The exact comparison decides every proposed rejection.\
+  Only test runs may set `0` to measure the old shortcut.
 
 ### deadlift
 

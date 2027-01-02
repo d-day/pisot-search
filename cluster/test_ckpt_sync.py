@@ -166,6 +166,15 @@ class CheckpointSyncTest(unittest.TestCase):
         e4.qs.research_settings = lambda: 'ENUM_Q_CUBE_PAIR=1'
         self.assertEqual(e4.sync.pull_if_further(KEY), 'incompatible')
 
+    def test_snapshot_keeps_the_writers_bouncer_setting(self):
+        self.e1.write(nodes=900, subtasks=321, surv_rows=0)
+        state = dict(self.e1.state(), research='ENUM_Q_BOUNCER_EXACT=0')
+        with open(self.e1.qs._split_state_path(*KEY), 'w') as f:
+            json.dump(state, f)
+        self.assertEqual(self.e1.sync.push(KEY), 'pushed')
+        self.assertEqual(self.e1.sync.remote_meta(KEY)['research'], state['research'])
+        self.assertEqual(self.e2.sync.pull_if_further(KEY), 'incompatible')
+
     def test_checkpoints_without_research_field_stay_compatible(self):
         # Every checkpoint pushed before this field existed was made with no
         # research switch, and proof nodes keep resuming them.

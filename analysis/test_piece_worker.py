@@ -1453,6 +1453,10 @@ class ProofBindingAndIdentity(unittest.TestCase):
             'identity': ident,
         }
         self.assertIsNone(pw._verify_assembled_tree(key, 2, roots_rec, {}))
+        # A complete legacy or rollback tree must never get a fresh proof stamp.
+        for field, value in (('enum_q_version', 8), ('research', ['ENUM_Q_BOUNCER_EXACT=0'])):
+            incompatible = dict(roots_rec, identity={**ident, field: value})
+            self.assertIn(field, pw._verify_assembled_tree(key, 2, incompatible, {}))
         # Tampered roots -> rejected.
         bad_roots = dict(roots_rec, roots=roots_rec['roots'][:-1])
         self.assertIsNotNone(pw._verify_assembled_tree(key, 2, bad_roots, {}))
@@ -1679,7 +1683,8 @@ class ProofGuardsAndBgAsm(unittest.TestCase):
             def __call__(self, case, t, delta, L, spec, eff, trace_k):
                 res = super().__call__(case, t, delta, L, spec, eff, trace_k)
                 res['elapsed'] = 1.25
-                res['stats'] = {'prefilter_rejected': 10, 'mod2_rejected': 3, 'exact_checked': 2}
+                res['stats'] = {'prefilter_rejected': 10, 'mod2_rejected': 3, 'exact_checked': 2,
+                                'bouncer_proposed': 9, 'bouncer_confirmed': 8, 'bouncer_refused': 1}
                 return res
 
         t, clock = FakeTable(), Clock()
@@ -1693,6 +1698,9 @@ class ProofGuardsAndBgAsm(unittest.TestCase):
             'prefilter_rejected': 10 * n,
             'mod2_rejected': 3 * n,
             'exact_checked': 2 * n,
+            'bouncer_proposed': 9 * n,
+            'bouncer_confirmed': 8 * n,
+            'bouncer_refused': n,
         })
         ident = pw._cell_identity(CELL_KEY, {}, 2, 4)
         with self.assertRaises(ValueError):
