@@ -68,6 +68,7 @@
 #include <string.h>
 #include <time.h>
 #include <fenv.h>
+#include <stdint.h>
 #ifdef __AVX2__
 #include <immintrin.h>
 #endif
@@ -1294,6 +1295,208 @@ static inline iv_t iv_div_pos(iv_t a, iv_t b){             // b must be positive
 }
 static inline long double iv_abs_lo(iv_t a){ return a.lo > 0.0L ? a.lo : (a.hi < 0.0L ? -a.hi : 0.0L); }
 static inline long double iv_abs_hi(iv_t a){ long double x=-a.lo; return x > a.hi ? x : a.hi; }   // NaN if bad
+static inline iv_t iv_sqrt_ld(iv_t a){
+  if(!iv_ok(a) || !(a.lo >= 0.0L)) return iv_bad();
+  long double lo = (a.lo == 0.0L) ? 0.0L : a6_dn(sqrtl(a.lo));
+  if(lo < 0.0L) lo = 0.0L;
+  long double hi = a6_up(sqrtl(a.hi));
+  if(!(lo <= hi) || !(hi <= LDBL_MAX)) return iv_bad();
+  return iv_mk(lo, hi);
+}
+
+// ---- Proven-margins binary64 outward interval arithmetic (ASTRA #1013 design, section 1) ----
+// Every binary64 RN operation is widened by one representable step via checked IEEE-754 bit stepping
+// (memcpy to uint64_t, handling signed zeros, subnormals, binades, infinities and NaNs).
+// FP contraction is disabled across the binary64 interval routines so no hidden FMA changes rounding.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+#endif
+typedef struct { double lo, hi; } piv_t;
+static inline double pm_step_d(double x, int up){
+  uint64_t u;
+  memcpy(&u, &x, sizeof u);
+  uint64_t abs_u = u & 0x7fffffffffffffffULL;
+  if(abs_u >= 0x7ff0000000000000ULL){
+    if(abs_u > 0x7ff0000000000000ULL) return x;                 // NaN
+    int neg = (int)(u >> 63);
+    if(neg == !up) return x;                                    // -inf down, +inf up
+    u = ((uint64_t)neg << 63) | 0x7fefffffffffffffULL;          // +-DBL_MAX
+    memcpy(&x, &u, sizeof x);
+    return x;
+  }
+  if(abs_u == 0){                                               // +-0.0
+    u = up ? 1ULL : 0x8000000000000001ULL;
+    memcpy(&x, &u, sizeof x);
+    return x;
+  }
+  int neg = (int)(u >> 63);
+  if(neg == !up) u++; else u--;
+  memcpy(&x, &u, sizeof x);
+  return x;
+}
+static inline double pm_dn(double x){ return pm_step_d(x, 0); }
+static inline double pm_up(double x){ return pm_step_d(x, 1); }
+static inline piv_t piv_mk(double lo, double hi){ piv_t r; r.lo = lo; r.hi = hi; return r; }
+static inline piv_t piv_pt(double x){ return piv_mk(x, x); }
+static inline piv_t piv_bad(void){ return piv_mk((double)NAN, (double)NAN); }
+static inline int piv_ok(piv_t a){ return a.lo <= a.hi && a.lo >= -DBL_MAX && a.hi <= DBL_MAX; }
+static inline piv_t piv_neg(piv_t a){ return piv_mk(-a.hi, -a.lo); }
+static inline piv_t piv_add(piv_t a, piv_t b){
+  if(!piv_ok(a) || !piv_ok(b)) return piv_bad();
+  return piv_mk(pm_dn(a.lo + b.lo), pm_up(a.hi + b.hi));
+}
+static inline piv_t piv_sub(piv_t a, piv_t b){
+  if(!piv_ok(a) || !piv_ok(b)) return piv_bad();
+  return piv_mk(pm_dn(a.lo - b.hi), pm_up(a.hi - b.lo));
+}
+static inline piv_t piv_mul(piv_t a, piv_t b){
+  if(!piv_ok(a) || !piv_ok(b)) return piv_bad();
+  double p0 = a.lo * b.lo, p1 = a.lo * b.hi, p2 = a.hi * b.lo, p3 = a.hi * b.hi;
+  if(!(p0 == p0 && p1 == p1 && p2 == p2 && p3 == p3)) return piv_bad();
+  double lo = p0, hi = p0;
+  if(p1 < lo) lo = p1;
+  if(p1 > hi) hi = p1;
+  if(p2 < lo) lo = p2;
+  if(p2 > hi) hi = p2;
+  if(p3 < lo) lo = p3;
+  if(p3 > hi) hi = p3;
+  return piv_mk(pm_dn(lo), pm_up(hi));
+}
+static inline piv_t piv_sqr(piv_t a){
+  if(!piv_ok(a)) return piv_bad();
+  double l = a.lo * a.lo, h = a.hi * a.hi;
+  if(!(l == l && h == h)) return piv_bad();
+  if(a.lo >= 0.0){ double d = pm_dn(l); return piv_mk(d < 0.0 ? 0.0 : d, pm_up(h)); }
+  if(a.hi <= 0.0){ double d = pm_dn(h); return piv_mk(d < 0.0 ? 0.0 : d, pm_up(l)); }
+  return piv_mk(0.0, pm_up(l > h ? l : h));
+}
+static inline piv_t piv_div_pos(piv_t a, piv_t b){
+  if(!piv_ok(a) || !piv_ok(b) || !(b.lo > 0.0)) return piv_bad();
+  double lo = (a.lo >= 0.0) ? a.lo / b.hi : a.lo / b.lo;
+  double hi = (a.hi >= 0.0) ? a.hi / b.lo : a.hi / b.hi;
+  if(!(lo == lo && hi == hi)) return piv_bad();
+  return piv_mk(pm_dn(lo), pm_up(hi));
+}
+static inline piv_t piv_sqrt(piv_t a){
+  if(!piv_ok(a) || !(a.lo >= 0.0)) return piv_bad();
+  double lo = (a.lo == 0.0) ? 0.0 : pm_dn(sqrt(a.lo));
+  if(lo < 0.0) lo = 0.0;
+  double hi = pm_up(sqrt(a.hi));
+  if(!(lo <= hi) || !(hi <= DBL_MAX)) return piv_bad();
+  return piv_mk(lo, hi);
+}
+static inline double piv_abs_lo(piv_t a){
+  if(!piv_ok(a)) return (double)NAN;
+  return a.lo > 0.0 ? a.lo : (a.hi < 0.0 ? -a.hi : 0.0);
+}
+static inline double piv_abs_hi(piv_t a){
+  if(!piv_ok(a)) return (double)NAN;
+  double x = -a.lo;
+  return x > a.hi ? x : a.hi;
+}
+static inline piv_t piv_from_iv(iv_t a){
+  if(!iv_ok(a)) return piv_bad();
+  double lo = (double)a.lo, hi = (double)a.hi;
+  if(!(lo == lo && hi == hi)) return piv_bad();
+  if((long double)lo > a.lo) lo = pm_dn(lo);
+  if((long double)hi < a.hi) hi = pm_up(hi);
+  if(!(lo <= hi) || !(lo >= -DBL_MAX) || !(hi <= DBL_MAX)) return piv_bad();
+  return piv_mk(lo, hi);
+}
+static piv_t piv_i128(__int128 v){
+  if(v >= -((__int128)1 << 53) && v <= ((__int128)1 << 53)) return piv_pt((double)(long long)v);
+  int neg = v < 0;
+  unsigned __int128 a = neg ? -(unsigned __int128)v : (unsigned __int128)v;
+  piv_t s = piv_pt(0.0);
+  for(int i=3; i>=0; i--){
+    unsigned long piece = (unsigned long)((a >> (32*i)) & 0xffffffffu);
+    if(piece) s = piv_add(s, piv_pt(ldexp((double)piece, 32*i)));
+  }
+  return neg ? piv_neg(s) : s;
+}
+// Checked integer ceil/floor intersected with a finite box [box_lo, box_hi] where |box| <= 2^52.
+// Returns 1 with *lo_out <= *hi_out, 0 when the intersection is empty, -1 when invalid/unbounded.
+static inline int pm_int_box(double rlo, double rhi, long long box_lo, long long box_hi,
+                             long long *lo_out, long long *hi_out){
+  if(!(rlo <= rhi) || !isfinite(rlo) || !isfinite(rhi) || box_lo > box_hi) return -1;
+  if(box_lo < -(1LL << 52) || box_hi > (1LL << 52)) return -1;
+  if(rhi < (double)box_lo || rlo > (double)box_hi) return 0;
+  long long lo = box_lo, hi = box_hi;
+  if(rlo > (double)box_lo){
+    double c = ceil(rlo);
+    if(!isfinite(c) || c > (double)box_hi) return 0;
+    lo = (long long)c;
+    while((double)lo < rlo && lo < box_hi) lo++;
+    while(lo > box_lo && (double)(lo - 1) >= rlo) lo--;
+  }
+  if(rhi < (double)box_hi){
+    double f = floor(rhi);
+    if(!isfinite(f) || f < (double)box_lo) return 0;
+    hi = (long long)f;
+    while((double)hi > rhi && hi > box_lo) hi--;
+    while(hi < box_hi && (double)(hi + 1) <= rhi) hi++;
+  }
+  if(lo > hi) return 0;
+  *lo_out = lo; *hi_out = hi;
+  return 1;
+}
+// Normalized positive mantissa*2^e for overflow-free determinant comparisons (ASTRA section 3 & 7).
+typedef struct { double m; int e; int ok; } pm_norm_t;
+static inline pm_norm_t pm_norm_bad(void){ pm_norm_t r = {0.0, 0, 0}; return r; }
+static inline pm_norm_t pm_norm_d(double x){
+  if(!(x > 0.0) || !(x <= DBL_MAX)) return pm_norm_bad();
+  int e; double m = frexp(x, &e);
+  pm_norm_t r = {m, e, 1};
+  return r;
+}
+static inline pm_norm_t pm_norm_mul_up(pm_norm_t a, pm_norm_t b){
+  if(!a.ok || !b.ok) return pm_norm_bad();
+  double p = pm_up(a.m * b.m);
+  if(!(p > 0.0) || !(p <= DBL_MAX)) return pm_norm_bad();
+  int de; double m = frexp(p, &de);
+  long long ne = (long long)a.e + (long long)b.e + (long long)de;
+  if(ne > 1000000LL || ne < -1000000LL) return pm_norm_bad();
+  pm_norm_t r = {m, (int)ne, 1};
+  return r;
+}
+static inline pm_norm_t pm_norm_mul_dn(pm_norm_t a, pm_norm_t b){
+  if(!a.ok || !b.ok) return pm_norm_bad();
+  double p = pm_dn(a.m * b.m);
+  if(!(p > 0.0) || !(p <= DBL_MAX)) return pm_norm_bad();
+  int de; double m = frexp(p, &de);
+  long long ne = (long long)a.e + (long long)b.e + (long long)de;
+  if(ne > 1000000LL || ne < -1000000LL) return pm_norm_bad();
+  pm_norm_t r = {m, (int)ne, 1};
+  return r;
+}
+static inline pm_norm_t pm_norm_pow_up(pm_norm_t base, int exp){
+  if(!base.ok || exp < 0) return pm_norm_bad();
+  pm_norm_t r = pm_norm_d(1.0), b = base;
+  while(exp > 0){
+    if(exp & 1) r = pm_norm_mul_up(r, b);
+    exp >>= 1;
+    if(exp > 0) b = pm_norm_mul_up(b, b);
+  }
+  return r;
+}
+static inline pm_norm_t pm_norm_pow_dn(pm_norm_t base, int exp){
+  if(!base.ok || exp < 0) return pm_norm_bad();
+  pm_norm_t r = pm_norm_d(1.0), b = base;
+  while(exp > 0){
+    if(exp & 1) r = pm_norm_mul_dn(r, b);
+    exp >>= 1;
+    if(exp > 0) b = pm_norm_mul_dn(b, b);
+  }
+  return r;
+}
+static inline int pm_norm_lt(pm_norm_t hi_lhs, pm_norm_t lo_rhs){
+  if(!hi_lhs.ok || !lo_rhs.ok) return 0;
+  return hi_lhs.e < lo_rhs.e || (hi_lhs.e == lo_rhs.e && hi_lhs.m < lo_rhs.m);
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
 // An integer as an interval: four 32-bit pieces, each exact in any binary long double, added outward.
 static iv_t iv_i128(__int128 v){
   if(v > -((__int128)1<<53) && v < ((__int128)1<<53)) return iv_pt((long double)(long long)v);
@@ -1306,7 +1509,9 @@ static iv_t iv_i128(__int128 v){
   return neg ? iv_neg(s) : s;
 }
 
-static iv_t a6_ln2_, a6_pi_, a6_logL_, a6_ipL_[64];
+static iv_t a6_ln2_, a6_ln3_, a6_pi_, a6_logL_, a6_ipL_[64];
+static piv_t pm_ln2_, pm_ln3_, pm_logL_, pm_ipL_[64], pm_loga_[128];
+static int pm_loga_ok_ = 0;
 // atanh(z) for z^2 <= 0.12:  z * (sum_{k<=K} z^(2k)/(2k+1) + rho),  0 <= rho <= z^(2K+2) / ((2K+3)(1 - z^2)).
 static iv_t iv_atanh_small(iv_t z){
   enum { K = 24 };
@@ -1424,7 +1629,13 @@ static iv_t iv_cospi(long long p, long long q){
 //   const(dl, ia) = kappa_0 (N+q)^2 - (N+q2) v - (dl ia / 2) K(pi),  q = (dl+ia)/2,  q2 = (dl+ia)/4,
 // with K(pi) = kappa_0 + sum_k (-1)^k kappa_k. The review also proves kappa_k <= 0 for k >= 1, so an
 // upper end point above 0 is cut to 0. Stored: upper bounds only (khi_k <= 0 and chi).
-typedef struct { int ready, ok; long double khi[64], chi[2][2]; } a6_mem_t;
+typedef struct {
+  int ready, ok;
+  long double khi[64], chi[2][2];
+  iv_t kap0_iv, v0_iv, Kpi_iv, w_iv[64], c_iv[2][2];
+  piv_t kap0_d, v0_d, Kpi_d, w_d[64];
+  double w_lo[64], w_loss[64], c_hi_d[2][2], c_lo_d[2][2];
+} a6_mem_t;
 static a6_mem_t a6_mem_[CKB];
 static void a6_member_init(int b){
   static iv_t lg[512], cs[512];
@@ -1439,6 +1650,10 @@ static void a6_member_init(int b){
   iv_t v0 = iv_sub(iv_pt(1.0L - 0.5L*M), G1);
   iv_t kap0 = iv_div_pos(iv_add(v0, iv_log_pt((long double)M)), iv_pt(M));
   iv_t Kpi = kap0;
+  for(int k=0;k<64;k++){
+    mm->khi[k] = 0.0L; mm->w_iv[k] = iv_pt(0.0L);
+    mm->w_d[k] = piv_pt(0.0); mm->w_lo[k] = 0.0; mm->w_loss[k] = 0.0;
+  }
   for(int k=1;k<M;k++){
     iv_t Gk = iv_pt(0.0L);
     for(int m=1;m<M;m++) Gk = iv_add(Gk, iv_mul(cs[(int)((long long)k*m % M)], lg[m]));
@@ -1446,17 +1661,33 @@ static void a6_member_init(int b){
                          iv_pt((long double)M*M));
     if(!iv_ok(kk) || kk.lo > 0.0L) return;                  // would contradict the proven sign: a defect here, not a bound
     if(kk.hi > 0.0L) kk.hi = 0.0L;
-    if(k < 64) mm->khi[k] = kk.hi;
+    if(k < 64){
+      mm->khi[k] = kk.hi;
+      mm->w_iv[k] = iv_mk(-kk.hi, -kk.lo);                  // w_k = -kappa_k >= 0
+      piv_t wd = piv_from_iv(mm->w_iv[k]);
+      if(!piv_ok(wd)) return;
+      if(wd.lo < 0.0) wd.lo = 0.0;
+      mm->w_d[k] = wd;
+      mm->w_lo[k] = wd.lo;
+      double wl = (wd.lo > 0.0) ? pm_dn(pm_dn(1.0 - 0x1p-45) * wd.lo) : 0.0;
+      mm->w_loss[k] = (wl > 0.0) ? wl : 0.0;
+    }
     Kpi = (k&1) ? iv_sub(Kpi, kk) : iv_add(Kpi, kk);
   }
-  mm->khi[0] = 0.0L;
-  for(int k=M;k<64;k++) mm->khi[k] = 0.0L;
+  mm->kap0_iv = kap0; mm->v0_iv = v0; mm->Kpi_iv = Kpi;
+  mm->kap0_d = piv_from_iv(kap0); mm->v0_d = piv_from_iv(v0); mm->Kpi_d = piv_from_iv(Kpi);
+  if(!piv_ok(mm->kap0_d) || !piv_ok(mm->v0_d) || !piv_ok(mm->Kpi_d)) return;
   for(int dl=0;dl<2;dl++) for(int ia=0;ia<2;ia++){
     long double q = 0.5L*(dl+ia), q2 = 0.25L*(dl+ia), Nq = N + q;
     iv_t c = iv_sub(iv_mul(kap0, iv_pt(Nq*Nq)), iv_mul(iv_pt(N + q2), v0));
     if(dl && ia) c = iv_sub(c, iv_mul(iv_pt(0.5L), Kpi));
     if(!iv_ok(c)) return;
     mm->chi[dl][ia] = c.hi;
+    mm->c_iv[dl][ia] = c;
+    piv_t cd = piv_from_iv(c);
+    if(!piv_ok(cd)) return;
+    mm->c_lo_d[dl][ia] = cd.lo;
+    mm->c_hi_d[dl][ia] = cd.hi;
   }
   mm->ok = 1;
 }
@@ -1712,23 +1943,65 @@ static int a6x_range_all_dead(int n, int ia, int dl, long long Emin, long long E
   *guard = (why == 0 || why2 == 0 || why3 == 0 || why4 == 0);
   return 0;
 }
+// Forward declarations and counters for the shared parent-proof engine (ASTRA #1013 design, sections 1-8).
+static int pm_on = 0;
+static long long pm_parent_cnt = 0, pm_child_cnt = 0, pm_reset_cnt = 0, pm_stale_cnt = 0;
+static long long pm_unset_cnt = 0, pm_ovf_cnt = 0, pm_fp_bad_cnt = 0, pm_power_missing_cnt = 0;
+static long long pm_proposed_cnt = 0, pm_fast_dead_cnt = 0, pm_exact_called_cnt = 0, pm_exact_dead_cnt = 0;
+static long long pm_keep_cnt = 0, pm_guard_cnt = 0, pm_budget_cnt = 0;
+static long long pm_restored_bits_cnt = 0, pm_restored_integers_cnt = 0, pm_reference_gap_cnt = 0;
+static long long pm_pair_build_plain_cnt = 0, pm_pair_build_aug_cnt = 0, pm_pair_use_cnt = 0;
+static long long pm_reflect_stop_cnt = 0, pm_direct_cnt = 0, pm_split_cnt = 0, pm_aug_cnt = 0, pm_joint_cnt = 0;
+static long long pm_window_skipped_cnt = 0, pm_res_window_skipped_cnt = 0;
+static long long pm_row_build_cnt = 0, pm_dual_cnt = 0, pm_factor_cnt = 0, pm_rank_fail_cnt = 0;
+static long long pm_lat_visit_cnt = 0, pm_leaf_cnt = 0, pm_old_walk_cnt = 0;
+static long long pm_ep_width_cnt = 0, pm_ep_dead_cnt = 0, pm_am_visit_cnt = 0, pm_am_dead_cnt = 0;
+static long long pm_ed_calls_cnt = 0, pm_ed_dead_cnt = 0, pm_ed_ld_cnt = 0;
+static long long pm_force_calls_cnt = 0, pm_force_hit_cnt = 0, pm_force_bypass_cnt = 0;
+static long long pm_cp_calls_cnt = 0, pm_cp_bit0_dead_cnt = 0, pm_cp_bit1_dead_cnt = 0;
+static long long pm_cp_dead_cnt = 0, pm_cp_ld_cnt = 0;
+static int pm_tz_direct_dead(int n);
+static int pm_en_case_dead(int n, int ia, int dl, int use_q);
+static int pm_en_range_dead(int n, int ia, int dl, long long Eb, int side);
+static int pm_en_range_all_dead(int n, int ia, int dl, long long Emin, long long Emax);
+static int pm_toep_case_dead(int n, int ia, int dl);
+static int pm_am_confirm(int n, int ia, int dl);
+
 // EN on: prove the float range cut [*lo, *hi] inside [Emin, Emax] for the na alternatives (cases) that
 // the float hull was taken over. A side that is not proven for every alternative is given back.
 static void __attribute__((noinline)) en_range_fix(int n, int na, const int *ias, const int *dls,
                                                    long long Emin, long long Emax, long long *lo, long long *hi){
   if(Emax < Emin) return;
   if(*lo > *hi){                                            // the float left nothing of the range
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++;
+      int fast_ok = 1;
+      for(int a=0; a<na && fast_ok; a++) fast_ok = pm_en_range_all_dead(n, ias[a], dls[a], Emin, Emax);
+      if(fast_ok){ pm_fast_dead_cnt++; return; }
+      pm_exact_called_cnt++;
+    }
     int ok = 1, guard = 0;
     for(int a=0;a<na && ok;a++) ok = a6x_range_all_dead(n, ias[a], dls[a], Emin, Emax, &guard);
     en_exact_calls++; en_rng_calls++;
-    if(ok){ en_exact_confirm++; en_rng_confirm++; }
-    else { if(guard) en_exact_guard++; else en_exact_refuse++; *lo = Emin; *hi = Emax; }
+    if(ok){ en_exact_confirm++; en_rng_confirm++; if(__builtin_expect(pm_on,0)) pm_exact_dead_cnt++; }
+    else {
+      if(guard) en_exact_guard++; else en_exact_refuse++;
+      if(__builtin_expect(pm_on,0)){ pm_keep_cnt++; pm_restored_integers_cnt += (Emax - Emin + 1); }
+      *lo = Emin; *hi = Emax;
+    }
     return;
   }
   for(int side=-1; side<=1; side+=2){
     long long Eb;
     if(side < 0){ if(*lo <= Emin) continue; Eb = (*lo - 1 < Emax) ? *lo - 1 : Emax; }
     else        { if(*hi >= Emax || *lo > Emax) continue; Eb = (*hi + 1 > Emin) ? *hi + 1 : Emin; }
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++;
+      int fast_ok = 1;
+      for(int a=0; a<na && fast_ok; a++) fast_ok = pm_en_range_dead(n, ias[a], dls[a], Eb, side);
+      if(fast_ok){ pm_fast_dead_cnt++; continue; }
+      pm_exact_called_cnt++;
+    }
     int ok = 1, guard = 0;
     for(int a=0;a<na && ok;a++){
       int why, why2 = -1;
@@ -1737,8 +2010,15 @@ static void __attribute__((noinline)) en_range_fix(int n, int na, const int *ias
       ok = 0; guard = (why == 0 || why2 == 0);
     }
     en_exact_calls++; en_rng_calls++;
-    if(ok){ en_exact_confirm++; en_rng_confirm++; }
-    else { if(guard) en_exact_guard++; else en_exact_refuse++; if(side < 0) *lo = Emin; else *hi = Emax; }
+    if(ok){ en_exact_confirm++; en_rng_confirm++; if(__builtin_expect(pm_on,0)) pm_exact_dead_cnt++; }
+    else {
+      if(guard) en_exact_guard++; else en_exact_refuse++;
+      if(__builtin_expect(pm_on,0)){
+        pm_keep_cnt++;
+        pm_restored_integers_cnt += (side < 0) ? (Eb - Emin + 1) : (Emax - Eb + 1);
+      }
+      if(side < 0) *lo = Emin; else *hi = Emax;
+    }
   }
 }
 
@@ -1754,15 +2034,28 @@ static int a6x_init(void){
   if(x != eps || LDBL_MANT_DIG < 64) return 0;
   x = one - eps/2; if(!(x < one)) return 0;
   a6_ln2_ = iv_mul(iv_pt(2.0L), iv_atanh_small(iv_div_pos(iv_pt(1.0L), iv_pt(3.0L))));
+  a6_ln3_ = iv_log_pt_slow(3.0L);
   a6_pi_  = iv_sub(iv_mul(iv_pt(16.0L), iv_atan_inv(5)), iv_mul(iv_pt(4.0L), iv_atan_inv(239)));
-  if(!iv_ok(a6_ln2_) || !iv_ok(a6_pi_)) return 0;
+  if(!iv_ok(a6_ln2_) || !iv_ok(a6_ln3_) || !iv_ok(a6_pi_)) return 0;
   // the libm values must sit inside narrow enclosures (a wrong series would show here)
   if(!(a6_ln2_.lo < 0.693147180559945309417L && 0.693147180559945309418L < a6_ln2_.hi) || !(a6_ln2_.hi - a6_ln2_.lo < 1e-17L)) return 0;
+  if(!(a6_ln3_.lo < 1.098612288668109691395L && 1.098612288668109691396L < a6_ln3_.hi) || !(a6_ln3_.hi - a6_ln3_.lo < 1e-17L)) return 0;
   if(!(a6_pi_.lo < 3.14159265358979323846L && 3.14159265358979323847L < a6_pi_.hi) || !(a6_pi_.hi - a6_pi_.lo < 1e-16L)) return 0;
   if(L < 1) return 0;
   a6_logL_ = iv_log_pt((long double)L);
   if(!iv_ok(a6_logL_)) return 0;
   for(int j=0;j<64;j++) a6_ipL_[j] = (ipowL_[j] > 0) ? iv_i128(ipowL_[j]) : iv_bad();
+  // Binary64 interval constants outward-converted from long double enclosures
+  pm_ln2_ = piv_from_iv(a6_ln2_);
+  pm_ln3_ = piv_from_iv(a6_ln3_);
+  pm_logL_ = piv_from_iv(a6_logL_);
+  if(!piv_ok(pm_ln2_) || !piv_ok(pm_ln3_) || !piv_ok(pm_logL_)) return 0;
+  for(int j=0;j<128;j++){
+    pm_loga_[j] = piv_from_iv(a6_loga_[j]);
+    if(!piv_ok(pm_loga_[j])) return 0;
+  }
+  pm_loga_ok_ = 1;
+  for(int j=0;j<64;j++) pm_ipL_[j] = (ipowL_[j] > 0) ? piv_from_iv(a6_ipL_[j]) : piv_bad();
   for(int b=0;b<CKB;b++) a6_mem_[b].ready = 0;
   a6_keyn_ = -1; a6_F0_ok_ = 0;
   return 1;
@@ -1904,6 +2197,18 @@ static inline int vb_levinson(int n){
   // for the subtree instead of trusting ill-conditioned logs.
   if(om < -1e-9L){
     if(__builtin_expect(!tz_exact_on,1)) return 1;
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++;
+      if(pm_tz_direct_dead(n)){ pm_fast_dead_cnt++; return 1; }
+      pm_exact_called_cnt++;
+      long double w[64];
+      w[0] = 0.0L;
+      for(int i=0;i<=k;i++) w[i+1] = vb_phi_[k][i];
+      for(int i=0;i<=k;i++) w[i] -= al * vb_phi_[k][k-i];
+      int r = tz_exact_infeasible(n, w);
+      if(r) pm_exact_dead_cnt++; else pm_keep_cnt++;
+      return r;
+    }
     long double w[64];
     w[0] = 0.0L;
     for(int i=0;i<=k;i++) w[i+1] = vb_phi_[k][i];
@@ -2104,14 +2409,40 @@ static void en_refill(int n, int need1, double *ck0, double *ck1){
 // Energy test of a plain mode proposed "node dead": 1 when every case of the mode is proven dead.
 static int __attribute__((noinline)) en_mode_ok(int n, double *ck0, double *ck1){
   int ia[2], dl[2], nc = a6_mode_cases(ia, dl);
-  for(int a=0;a<nc;a++) if(!en_confirm(0, n, ia[a], dl[a], A6_Q, -1, 0.0L)){ en_refill(n, mode!=MODE_B0, ck0, ck1); return 0; }
+  for(int a=0;a<nc;a++){
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++;
+      if(pm_en_case_dead(n, ia[a], dl[a], 1)){ pm_fast_dead_cnt++; continue; }
+      pm_exact_called_cnt++;
+      if(en_confirm(0, n, ia[a], dl[a], A6_Q, -1, 0.0L)){ pm_exact_dead_cnt++; continue; }
+      pm_keep_cnt++;
+      en_refill(n, mode!=MODE_B0, ck0, ck1);
+      return 0;
+    }
+    if(!en_confirm(0, n, ia[a], dl[a], A6_Q, -1, 0.0L)){ en_refill(n, mode!=MODE_B0, ck0, ck1); return 0; }
+  }
   return 1;
 }
 // Energy test of the A1/B0 mask proposed to clear bits: give back every bit that is not proven dead.
 static int __attribute__((noinline)) en_mask_fix(int n, int before, int *mask_io, double *ck0, double *ck1){
   int cm = *mask_io, gone = before & ~cm, back = 0;
-  if((gone & ALIVE_A1) && !en_confirm(0, n, 1, 1, A6_Q, -1, 0.0L)) back |= ALIVE_A1;
-  if((gone & ALIVE_B0) && !en_confirm(0, n, 0, 0, A6_Q, -1, 0.0L)) back |= ALIVE_B0;
+  for(int b=0; b<2; b++){
+    int bit = (b == 0) ? ALIVE_A1 : ALIVE_B0, ia = (b == 0) ? 1 : 0, dl = (b == 0) ? 1 : 0;
+    if(!(gone & bit)) continue;
+    int dead_b = 0;
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++;
+      if(pm_en_case_dead(n, ia, dl, 1)){ pm_fast_dead_cnt++; dead_b = 1; }
+      else {
+        pm_exact_called_cnt++;
+        dead_b = en_confirm(0, n, ia, dl, A6_Q, -1, 0.0L);
+        if(dead_b) pm_exact_dead_cnt++; else { pm_keep_cnt++; pm_restored_bits_cnt++; }
+      }
+    } else {
+      dead_b = en_confirm(0, n, ia, dl, A6_Q, -1, 0.0L);
+    }
+    if(!dead_b) back |= bit;
+  }
   if(back){ cm |= back; en_refill(n, (cm & ALIVE_A1) != 0, ck0, ck1); *mask_io = cm; }
   return (cm == 0);
 }
@@ -2122,6 +2453,14 @@ static int __attribute__((noinline)) en_mask_fix(int n, int before, int *mask_io
 //   on TZP_EXACT too, so the second branch is reached only by the unit tests.
 static int __attribute__((noinline)) a6_toep_case_ok(int n, int ia, int dl, double Q0_max, double Q4_max){
   (void)Q0_max; (void)Q4_max;
+  if(__builtin_expect(pm_on,0)){
+    pm_proposed_cnt++;
+    if(pm_toep_case_dead(n, ia, dl)){ pm_fast_dead_cnt++; return 1; }
+    pm_exact_called_cnt++;
+    if(tzp_confirm(n, ia, dl)){ pm_exact_dead_cnt++; return 1; }
+    pm_keep_cnt++;
+    return 0;
+  }
   if(tzp_exact_on) return tzp_confirm(n, ia, dl);
   return en_confirm(0, n, ia, dl, A6_Q, -1, 0.0L);
 }
@@ -2165,13 +2504,38 @@ static void __attribute__((noinline)) en_range_mask(int n, int before, int *mask
 static int __attribute__((noinline)) en_level1_fix(int before, int *mask_io){
   if(mode==MODE_A1B0 && a1b0_alive_on){
     int cm = *mask_io, gone = before & ~cm;
-    if((gone & ALIVE_A1) && !en_confirm(0, 1, 1, 1, 0, -1, 0.0L)) cm |= ALIVE_A1;
-    if((gone & ALIVE_B0) && !en_confirm(0, 1, 0, 0, 0, -1, 0.0L)) cm |= ALIVE_B0;
+    for(int b=0; b<2; b++){
+      int bit = (b == 0) ? ALIVE_A1 : ALIVE_B0, ia = (b == 0) ? 1 : 0, dl = (b == 0) ? 1 : 0;
+      if(!(gone & bit)) continue;
+      int dead_b = 0;
+      if(__builtin_expect(pm_on,0)){
+        pm_proposed_cnt++;
+        if(pm_en_case_dead(1, ia, dl, 0)){ pm_fast_dead_cnt++; dead_b = 1; }
+        else {
+          pm_exact_called_cnt++;
+          dead_b = en_confirm(0, 1, ia, dl, 0, -1, 0.0L);
+          if(dead_b) pm_exact_dead_cnt++; else { pm_keep_cnt++; pm_restored_bits_cnt++; }
+        }
+      } else {
+        dead_b = en_confirm(0, 1, ia, dl, 0, -1, 0.0L);
+      }
+      if(!dead_b) cm |= bit;
+    }
     *mask_io = cm;
     return (cm == 0);
   }
   int ia[2], dl[2], nc = a6_mode_cases(ia, dl);
-  for(int a=0;a<nc;a++) if(!en_confirm(0, 1, ia[a], dl[a], 0, -1, 0.0L)) return 0;
+  for(int a=0;a<nc;a++){
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++;
+      if(pm_en_case_dead(1, ia[a], dl[a], 0)){ pm_fast_dead_cnt++; continue; }
+      pm_exact_called_cnt++;
+      if(en_confirm(0, 1, ia[a], dl[a], 0, -1, 0.0L)){ pm_exact_dead_cnt++; continue; }
+      pm_keep_cnt++;
+      return 0;
+    }
+    if(!en_confirm(0, 1, ia[a], dl[a], 0, -1, 0.0L)) return 0;
+  }
   return 1;
 }
 
@@ -2379,6 +2743,7 @@ static int __attribute__((noinline)) am_confirm(int n, int ia, int dl){
 static inline int am_branch_feasible(int n, int is_A, int delta, double logD, double Q0_max, double Q4_max){
   int f = astra_branch_feasible(n, is_A, delta, logD, Q0_max, Q4_max);
   if(f || __builtin_expect(!am_exact_on,1)) return f;
+  if(__builtin_expect(pm_on,0)) return !pm_am_confirm(n, is_A, delta);
   return !am_confirm(n, is_A, delta);
 }
 static inline int astra_mode_prune(int n, double Q0_max, double Q4_max, double ck0, double ck1, int *mask_io){
@@ -3065,6 +3430,2471 @@ static int __attribute__((noinline)) en_tail_ok(int n, int v, int ia, int dl){
   return ok;
 }
 
+// ========================================================================================================
+// Shared parent-proof engine for ENUM_Q_ELBOWROOM_MARGINS=1 (ASTRA #1013 design, sections 1-8)
+// ========================================================================================================
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+#endif
+
+// ---- Section 1: hot binary64 log (128-anchor outward enclosure) ----
+static piv_t piv_log_pt(double p){
+  if(!(p > 0.0) || !(p <= DBL_MAX) || !pm_loga_ok_) return piv_bad();
+  int e; double m = frexp(p, &e);                           // exact, m in [0.5, 1), normalizes subnormals
+  m *= 2.0; e -= 1;                                         // exact, m in [1, 2)
+  int j = (int)((m - 1.0) * 128.0);                         // exact, 0 <= j <= 127
+  if(j < 0) j = 0;
+  if(j > 127) j = 127;
+  double a = 1.0 + (double)j * (1.0 / 128.0);               // exact dyadic
+  double diff = m - a;                                      // exact (Sterbenz)
+  if(!(diff >= 0.0) || !(diff <= 1.0 / 128.0)) return piv_bad();
+  piv_t z = piv_div_pos(piv_pt(diff), piv_add(piv_pt(m), piv_pt(a)));
+  piv_t z2 = piv_sqr(z);
+  if(!piv_ok(z2) || !(z2.hi <= 1.53e-5)) return piv_bad();
+  static piv_t i3, i5, i7, i9;
+  static int iok = 0;
+  if(!iok){
+    i3 = piv_div_pos(piv_pt(1.0), piv_pt(3.0));
+    i5 = piv_div_pos(piv_pt(1.0), piv_pt(5.0));
+    i7 = piv_div_pos(piv_pt(1.0), piv_pt(7.0));
+    i9 = piv_div_pos(piv_pt(1.0), piv_pt(9.0));
+    iok = 1;
+  }
+  piv_t P = piv_add(piv_mul(i7, z2), i5);
+  P = piv_add(piv_mul(P, z2), i3);
+  P = piv_add(piv_mul(P, z2), piv_pt(1.0));
+  piv_t z4 = piv_sqr(z2), z8 = piv_sqr(z4);
+  piv_t T = piv_mul(i9, piv_div_pos(z8, piv_sub(piv_pt(1.0), z2)));
+  if(!piv_ok(P) || !piv_ok(T)) return piv_bad();
+  P.hi = pm_up(P.hi + T.hi);
+  piv_t at = piv_mul(z, P);
+  return piv_add(piv_add(piv_mul(piv_pt((double)e), pm_ln2_), pm_loga_[j]), piv_mul(piv_pt(2.0), at));
+}
+static inline piv_t piv_log(piv_t x){
+  if(!piv_ok(x) || !(x.lo > 0.0)) return piv_bad();
+  piv_t a = piv_log_pt(x.lo), b = piv_log_pt(x.hi);
+  if(!piv_ok(a) || !piv_ok(b)) return piv_bad();
+  return piv_mk(a.lo, b.hi);
+}
+
+// ---- Precomputed process-level tables (Section 1, 3, 5) ----
+#define PM_MAXN 20
+static pm_norm_t pm_NN_lo_, pm_NN2_lo_, pm_NN2_4_lo_;
+static pm_norm_t pm_Ldn_hi_[2][2], pm_L2dn_hi_[2][2];
+static pm_norm_t pm_lev_suf_[2][2][40];
+static piv_t pm_am_base_[ASTRA_NS][64], pm_am_coeff_[ASTRA_NS][64];
+static int pm_inited_ = 0;
+static double pm_gamma300_hi_ = 0.0, pm_inv1mg300_hi_ = 0.0;
+
+// ---- Slice-level state (rebuilt every E_1 slice) ----
+static long long pm_slice_seq_ = 0, pm_frame_seq_ = 0;
+static long long pm_f0_num_ = 0;
+static piv_t pm_F0_;
+static int pm_F0_ok_ = 0;
+static double pm_req0_lo_[2][2];
+// Certified B1 slice tables (M = N = 2t, bank member 0): endpoint-dual and cube-pair.
+static int pm_b1_ed_ok_ = 0, pm_b1_cp_ok_ = 0;
+static piv_t pm_ed_const_[ED_COUNT], pm_ed_qgrid_[ED_COUNT][PM_MAXN];
+static piv_t pm_cp_const_[2][4], pm_cp_qgrid_[2][4][PM_MAXN];
+static int pm_force_q1_ = 0;
+
+// ---- Frame structures (Section 1: per-depth ownership, prefix-keyed invalidation) ----
+typedef struct {
+  int built, ok, parent_dead;
+  double p[PM_MAXN];
+  double B_hi;
+  piv_t C0;
+  pm_norm_t P_prev;
+  double b_prev;
+} pm_tz_p_t;
+
+typedef struct {
+  int built, ok, nr, ia, dl, m;
+  unsigned char k[64];
+  double Bhi[TPU], e0_sum, e1_sum;
+  piv_t N0, N1, N2, D0, D1, D2, E0[TPU], E1[TPU];
+} pm_dual_p_t;
+
+typedef struct {
+  int built, ok, u, m, ia, dl;
+  piv_t d[TPU], R[TPU][TPU+2];
+  piv_t q2, q1, q0;
+} pm_fac_p_t;
+
+typedef struct {
+  int built, ok, u, m;
+  piv_t d_b, r_bx, r_b1;
+  piv_t q2, q1, q0;
+  __int128 href0;
+} pm_ep_p_t;
+
+typedef struct {
+  int valid;
+  long long E, parent_frame_id;
+  int mom_ok, mom_dead;
+  __int128 A_n, S_n;
+  piv_t c_n;
+  // Energy bank positive-loss sums at level n (variant 0 = plain, 1 = mode charged)
+  int x2_done[2], x2_ok[2];
+  double x2_lo[2];
+  int tp_bank_done[2], bank_done[2], b1_done;
+  double loss[2][CKB];
+  unsigned char loss_ok[2][CKB];
+  double U_best[2];
+  int has_U[2];
+  // Two-sided running sums for B1 signed consumers (member 0, M = N)
+  int b1_sums_ok;
+  piv_t s_mm, s_m, s_mh;
+  // Endpoint maxima and thresholds
+  int q_done, hq0, hq4;
+  double q0_hi, q4_hi;
+  double req_lo[2][2];
+  int req_dead[2][2];
+  double logD_hi[2][2];
+  int has_logD[2][2];
+  double logP_hi[2][2];
+  int has_logP[2][2];
+  // Certified B1 cube-pair mask (bits 0 and 1)
+  int cp_mask;
+  // Cached child Toeplitz results (per measure 0..3)
+  int tz_done[4], tz_dead[4], tz_b_ok[4], tz_P_ok[4], tz_has_hint[4];
+  double tz_b[4], tz_C_mid[4], tz_hint[4][PM_MAXN];
+  pm_norm_t tz_P[4], tz_det[4];
+  // Interval Levinson state at level n
+  int lev_done, lev_dead, lev_child_ok;
+  piv_t lev_alpha, lev_phi[PM_MAXN], lev_beta;
+  pm_norm_t lev_prod[2][2], lev_D[2][2];
+  // Cached dual penalty [q][v]
+  int dual_done[4][2], dual_ok[4][2];
+  double dual_pen[4][2];
+} pm_child_t;
+
+typedef struct {
+  int active, n;
+  long long slice_id, frame_id;
+  int cfg_t, cfg_L, cfg_mode, cfg_trace;
+  long long keyE[PM_MAXN];
+  int parent_ok, has_mom_base;
+  __int128 A_par[PM_MAXN], S_par[PM_MAXN], azb, sb;
+  piv_t c_par[PM_MAXN];
+  // Parent interval Levinson h = sum_{i=0}^{n-2} Phi_{n-1,i} c_{i+1}
+  int lev_par_ok;
+  piv_t lev_h;
+  // Parent shared Toeplitz pairs (meas = (ia<<1)|dl)
+  pm_tz_p_t tz_p[4];
+  // Parent shared tail rows, duals, completed-square factors, and B1 endpoint-first
+  int rows_built, rows_ok;
+  long long tail_E0;
+  __int128 tail_x0;
+  double tail_Bhi[TPU];
+  a6r_t tail_R;
+  pm_dual_p_t dual_p[4][2];
+  pm_fac_p_t fac_p[4][2];
+  pm_ep_p_t ep_p[4];
+  // Active child at level n
+  pm_child_t ch;
+} pm_frame_t;
+
+static pm_frame_t pm_fr_[PM_MAXN];
+
+static inline int pm_mode_dl(void){ return (mode == MODE_A1 || mode == MODE_B1 || mode == MODE_A1B0); }
+static inline int pm_mode_ia(void){ return (mode == MODE_A0 || mode == MODE_A1 || mode == MODE_A1B0); }
+
+// Lower bound on R(e_*) = -(d+N) log L - N log((F - e_*)/N).
+// Returns 1 with *out, 2 when F_hi <= e_* (no lift exists), 0 when invalid.
+static int pm_req_lo(int ia, int dl, double extra_lo, double *out){
+  if(!pm_F0_ok_ || !(extra_lo >= 0.0) || !isfinite(extra_lo)) return 0;
+  int N = 2*t, d = N + dl + (ia ? 3 : 2);
+  double yhi = pm_up(pm_F0_.hi - extra_lo);
+  if(!(yhi <= DBL_MAX)) return 0;
+  if(yhi <= 0.0) return 2;
+  double qhi = pm_up(yhi / (double)N);
+  piv_t lg = piv_log_pt(qhi);
+  if(!piv_ok(lg)) return 0;
+  piv_t r = piv_sub(piv_neg(piv_mul(piv_pt((double)(d + N)), pm_logL_)), piv_mul(piv_pt((double)N), lg));
+  if(!piv_ok(r)) return 0;
+  *out = r.lo;
+  return 1;
+}
+
+// Startup initialization for ENUM_Q_ELBOWROOM_MARGINS=1 (Section 1).
+// Refuses unsupported FP environments, S-mode, invalid limits, or bad bank constants.
+static int pm_init(void){
+  pm_inited_ = 0;
+  if(t < 1 || t > 17 || L < 1 || L > 120) return 0;
+  if(!CPC_FP_OK || !cpc_fpenv_ok()){ pm_fp_bad_cnt++; return 0; }
+  if(!a6x_init()){ pm_fp_bad_cnt++; return 0; }
+  // Precompute gamma_300 = 300 u / (1 - 300 u) upwards (u = 2^-53)
+  double u300 = 300.0 * 0x1p-53;
+  pm_gamma300_hi_ = pm_up(u300 / pm_dn(1.0 - u300));
+  pm_inv1mg300_hi_ = pm_up(1.0 / pm_dn(1.0 - pm_gamma300_hi_));
+  if(!isfinite(pm_gamma300_hi_) || !isfinite(pm_inv1mg300_hi_)) return 0;
+  // Precompute immutable interval bank members once per process configuration
+  if(vb_on && mode != MODE_RAW){
+    for(int b=0; b<ck_nb; b++){
+      if(!a6_mem_[b].ready) a6_member_init(b);
+      if(!a6_mem_[b].ok) return 0;
+    }
+  }
+  int N = 2*t;
+  pm_NN_lo_ = pm_norm_pow_dn(pm_norm_d((double)N), N);
+  pm_NN2_lo_ = pm_norm_mul_dn(pm_NN_lo_, pm_NN_lo_);
+  pm_NN2_4_lo_ = pm_NN2_lo_;
+  pm_NN2_4_lo_.e += 2;                                      // 4 * N^(2N)
+  for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
+    int d = N + dl + (ia ? 3 : 2);
+    pm_Ldn_hi_[ia][dl] = pm_norm_pow_up(pm_norm_d((double)L), d + N);
+    pm_L2dn_hi_[ia][dl] = pm_norm_pow_up(pm_norm_d((double)L), 2 * (d + N));
+  }
+  // Precompute interval Levinson unknown suffixes (Section 3)
+  for(int dl=0; dl<2; dl++) for(int ia=0; ia<2; ia++){
+    pm_norm_t suf = pm_norm_d((double)(1 << (dl + ia)));
+    pm_lev_suf_[dl][ia][N] = suf;
+    pm_lev_suf_[dl][ia][N - 1] = suf;
+    for(int j=N-2; j>=0; j--){
+      int w = N - 1 - j;
+      int p = w + ia + ((dl && (j & 1)) ? 1 : 0);
+      int q = w + ((dl && !(j & 1)) ? 1 : 0);
+      piv_t f1 = piv_div_pos(piv_pt((double)(2 * p)), piv_pt((double)(p + q)));
+      piv_t f2 = piv_div_pos(piv_pt((double)(2 * q)), piv_pt((double)(p + q)));
+      pm_norm_t t1 = pm_norm_pow_up(pm_norm_d(f1.hi), p);
+      pm_norm_t t2 = pm_norm_pow_up(pm_norm_d(f2.hi), q);
+      suf = pm_norm_mul_up(suf, pm_norm_mul_up(t1, t2));
+      pm_lev_suf_[dl][ia][j] = suf;
+    }
+  }
+  // Precompute certified Fourier minorant tables for pm_am (Section 5)
+  for(int si=0; si<ASTRA_NS; si++){
+    iv_t sv = iv_pt((long double)astra_s_vals[si]);
+    iv_t sq = iv_sqrt_ld(iv_sub(iv_sqr(sv), iv_pt(1.0L)));
+    iv_t rho = iv_div_pos(iv_pt(1.0L), iv_add(sv, sq));
+    if(!iv_ok(rho) || !(rho.lo > 0.0L) || !(rho.hi < 1.0L)) return 0;
+    iv_t log2r = iv_log(iv_mul(iv_pt(2.0L), rho));
+    iv_t nl1mr = iv_neg(iv_log(iv_sub(iv_pt(1.0L), rho)));
+    iv_t part = iv_pt(0.0L), rp = iv_pt(1.0L);
+    pm_am_base_[si][0] = piv_from_iv(iv_sub(iv_neg(log2r), iv_mul(iv_pt(2.0L), nl1mr)));
+    pm_am_coeff_[si][0] = piv_pt(0.0);
+    for(int r=1; r<64; r++){
+      rp = iv_mul(rp, rho);
+      part = iv_add(part, iv_div_pos(rp, iv_pt((long double)r)));
+      iv_t tail = iv_sub(nl1mr, part);
+      if(iv_ok(tail) && tail.lo < 0.0L) tail.lo = 0.0L;
+      pm_am_base_[si][r] = piv_from_iv(iv_sub(iv_neg(log2r), iv_mul(iv_pt(2.0L), tail)));
+      iv_t cf = iv_div_pos(rp, iv_pt((long double)r * (long double)t));
+      pm_am_coeff_[si][r] = piv_from_iv((r & 1) ? cf : iv_neg(cf));
+    }
+  }
+  memset(pm_fr_, 0, sizeof pm_fr_);
+  pm_inited_ = 1;
+  return 1;
+}
+
+// Called at the start of every E_1 slice (after a6x_slice).
+static void pm_slice_begin(long long f0num){
+  pm_slice_seq_++;
+  pm_f0_num_ = f0num;
+  pm_F0_ok_ = 0;
+  pm_b1_ed_ok_ = 0;
+  pm_b1_cp_ok_ = 0;
+  pm_force_q1_ = 0;
+  for(int d=0; d<PM_MAXN; d++){ pm_fr_[d].active = 0; pm_fr_[d].ch.valid = 0; }
+  if(!pm_inited_ || f0num <= 0) return;
+  pm_F0_ = piv_from_iv(a6_F0_);
+  if(!piv_ok(pm_F0_) || !(pm_F0_.lo > 0.0)) return;
+  pm_F0_ok_ = 1;
+  for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
+    if(pm_req_lo(ia, dl, 0.0, &pm_req0_lo_[ia][dl]) != 1){ pm_F0_ok_ = 0; return; }
+  }
+  // Initialize level-0 ancestor frame
+  pm_frame_t *f0 = &pm_fr_[0];
+  f0->active = 1; f0->n = 0; f0->slice_id = pm_slice_seq_; f0->frame_id = ++pm_frame_seq_;
+  f0->cfg_t = t; f0->cfg_L = L; f0->cfg_mode = mode; f0->cfg_trace = trace_k;
+  f0->keyE[0] = L;
+  f0->ch.valid = 1; f0->ch.E = L; f0->ch.parent_frame_id = f0->frame_id; f0->ch.mom_ok = 1;
+  f0->ch.A_n = (__int128)L; f0->ch.S_n = (__int128)(2*t); f0->ch.c_n = piv_pt((double)(2*t));
+  f0->ch.b1_done = 1; f0->ch.b1_sums_ok = 1;
+  f0->ch.s_mm = piv_pt(0.0); f0->ch.s_m = piv_pt(0.0); f0->ch.s_mh = piv_pt(0.0);
+  f0->ch.cp_mask = 3;
+  for(int v=0; v<2; v++){
+    f0->ch.bank_done[v] = 1; f0->ch.tp_bank_done[v] = 1;
+    for(int b=0; b<ck_nb; b++){ f0->ch.loss[v][b] = 0.0; f0->ch.loss_ok[v][b] = (unsigned char)a6_mem_[b].ok; }
+  }
+  // Level-0 interval Levinson state: Phi_0 = 1, beta_0 = N, prod = N^N
+  f0->ch.lev_child_ok = 1;
+  f0->ch.lev_phi[0] = piv_pt(1.0);
+  f0->ch.lev_beta = piv_pt((double)(2*t));
+  pm_norm_t NN_hi = pm_norm_pow_up(pm_norm_d((double)(2*t)), 2*t);
+  for(int dl=0; dl<2; dl++) for(int ia=0; ia<2; ia++) f0->ch.lev_prod[dl][ia] = NN_hi;
+  // Level-0 Toeplitz products for all 4 measures
+  for(int meas=0; meas<4; meas++){
+    int H = 2*t + (meas & 1) + ((meas >> 1) & 1);
+    f0->ch.tz_P_ok[meas] = 1;
+    f0->ch.tz_P[meas] = pm_norm_d((double)H);
+    f0->ch.tz_b_ok[meas] = 1;
+    f0->ch.tz_b[meas] = (double)H;
+    f0->ch.tz_has_hint[meas] = 1;
+    f0->ch.tz_hint[meas][0] = 1.0;
+  }
+}
+
+static inline int pm_prefix_matches(const pm_frame_t *fr, int n){
+  if(!fr->active || fr->n != n || fr->slice_id != pm_slice_seq_) return 0;
+  if(fr->cfg_t != t || fr->cfg_L != L || fr->cfg_mode != mode || fr->cfg_trace != trace_k) return 0;
+  for(int i=0; i<n; i++) if(fr->keyE[i] != E_[i]) return 0;
+  return 1;
+}
+
+// Section 1 & 2: Called at EVERY entry to depth n (before early returns or range work), including resume.
+static void pm_parent_begin(int n){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN || n > t) return;
+  pm_parent_cnt++;
+  pm_reset_cnt++;
+  pm_frame_t *fr = &pm_fr_[n];
+  fr->active = 1;
+  fr->n = n;
+  fr->slice_id = pm_slice_seq_;
+  fr->frame_id = ++pm_frame_seq_;
+  fr->cfg_t = t; fr->cfg_L = L; fr->cfg_mode = mode; fr->cfg_trace = trace_k;
+  for(int i=0; i<n; i++) fr->keyE[i] = E_[i];
+  // Invalidate all parent and child caches for depth n
+  fr->parent_ok = 0;
+  fr->has_mom_base = 0;
+  fr->lev_par_ok = 0;
+  for(int m=0; m<4; m++){ fr->tz_p[m].built = 0; fr->tz_p[m].ok = 0; fr->tz_p[m].parent_dead = 0; }
+  fr->rows_built = 0; fr->rows_ok = 0;
+  for(int q=0; q<4; q++){
+    fr->ep_p[q].built = 0; fr->ep_p[q].ok = 0;
+    for(int v=0; v<2; v++){
+      fr->dual_p[q][v].built = 0; fr->dual_p[q][v].ok = 0;
+      fr->fac_p[q][v].built = 0; fr->fac_p[q][v].ok = 0;
+    }
+  }
+  fr->ch.valid = 0;
+  if(a6_tail_on && n >= 2) a6t_reset(n);
+  // Check ancestor frame n-1; reuse exact A/S/c if valid and matching prefix, else rebuild cleanly
+  pm_frame_t *anc = &pm_fr_[n - 1];
+  int anc_ok = (n == 1) ? (anc->active && anc->slice_id == pm_slice_seq_ && anc->ch.valid)
+                        : (pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1]);
+  if(anc_ok && anc->ch.mom_ok && (n == 1 || anc->parent_ok)){
+    fr->A_par[0] = (__int128)L;
+    fr->S_par[0] = (__int128)(2*t);
+    fr->c_par[0] = piv_pt((double)(2*t));
+    for(int i=1; i<n-1; i++){
+      fr->A_par[i] = anc->A_par[i];
+      fr->S_par[i] = anc->S_par[i];
+      fr->c_par[i] = anc->c_par[i];
+    }
+    if(n >= 2){
+      fr->A_par[n-1] = anc->ch.A_n;
+      fr->S_par[n-1] = anc->ch.S_n;
+      fr->c_par[n-1] = anc->ch.c_n;
+    }
+    fr->parent_ok = 1;
+  } else {
+    if(n >= 2) pm_stale_cnt++;
+    if(n == 1){
+      fr->A_par[0] = (__int128)L;
+      fr->S_par[0] = (__int128)(2*t);
+      fr->c_par[0] = piv_pt((double)(2*t));
+      fr->parent_ok = 1;
+    } else if(tzx_power_sums(n - 1, fr->A_par, fr->S_par)){
+      fr->c_par[0] = piv_pt((double)(2*t));
+      int cok = 1;
+      for(int i=1; i<n; i++){
+        if(ipowL_[i] <= 0){ pm_power_missing_cnt++; cok = 0; break; }
+        fr->c_par[i] = piv_div_pos(piv_i128(fr->S_par[i]), pm_ipL_[i]);
+        if(!piv_ok(fr->c_par[i])){ cok = 0; break; }
+      }
+      fr->parent_ok = cok;
+    }
+  }
+  // Checked parent base moments (E_n = 0): A_n = azb + (-1)^n E, S_n = sb - (-1)^n n L^{n-1} E
+  if(fr->parent_ok){
+    if(ipowL_[n] <= 0 || ipowL_[n - 1] <= 0){
+      pm_power_missing_cnt++;
+    } else {
+      int ovf = 0;
+      __int128 az = 0, x, s;
+      for(int i=0; i<n; i++){
+        ovf |= __builtin_mul_overflow(ibinom_[2*(t-i)][n-i], (__int128)E_[i], &x);
+        if(i & 1) ovf |= __builtin_sub_overflow(az, x, &az);
+        else      ovf |= __builtin_add_overflow(az, x, &az);
+      }
+      ovf |= __builtin_mul_overflow((__int128)n, az, &x);
+      ovf |= __builtin_mul_overflow(x, ipowL_[n - 1], &s);
+      for(int i=1; i<n; i++){
+        if(ipowL_[i - 1] <= 0){ ovf = 1; break; }
+        ovf |= __builtin_mul_overflow(fr->A_par[i], ipowL_[i - 1], &x);
+        ovf |= __builtin_mul_overflow(x, fr->S_par[n - i], &x);
+        ovf |= __builtin_add_overflow(s, x, &s);
+      }
+      __int128 nsb;
+      ovf |= __builtin_sub_overflow((__int128)0, s, &nsb);
+      if(ovf){ pm_ovf_cnt++; }
+      else { fr->azb = az; fr->sb = nsb; fr->has_mom_base = 1; }
+    }
+  }
+  // Parent interval Levinson dot h = sum_{i=0}^{n-2} Phi_{n-1,i} c_{i+1}
+  if(anc_ok && fr->parent_ok && anc->ch.lev_child_ok){
+    piv_t h = piv_pt(0.0);
+    int hok = 1;
+    for(int i=0; i<=n-2; i++){
+      h = piv_add(h, piv_mul(anc->ch.lev_phi[i], fr->c_par[i + 1]));
+      if(!piv_ok(h)){ hok = 0; break; }
+    }
+    if(hok){ fr->lev_h = h; fr->lev_par_ok = 1; }
+  }
+}
+
+// Section 2: Compute exact checked A_n, S_n and enclosed c_n for candidate E using parent base.
+// Returns 1 ok, 2 proven impossible (|S_n| > N L^n), 0 overflow/guard.
+static int pm_moment_eval(const pm_frame_t *fr, long long E, __int128 *A_out, __int128 *S_out, piv_t *c_out){
+  int n = fr->n;
+  if(!fr->has_mom_base || ipowL_[n] <= 0 || ipowL_[n - 1] <= 0) return 0;
+  int ovf = 0;
+  __int128 An, Sn, sE, e128 = (__int128)E;
+  ovf |= __builtin_mul_overflow((__int128)n, ipowL_[n - 1], &sE);
+  ovf |= __builtin_mul_overflow(sE, e128, &sE);
+  if(n & 1){
+    ovf |= __builtin_sub_overflow(fr->azb, e128, &An);
+    ovf |= __builtin_add_overflow(fr->sb, sE, &Sn);
+  } else {
+    ovf |= __builtin_add_overflow(fr->azb, e128, &An);
+    ovf |= __builtin_sub_overflow(fr->sb, sE, &Sn);
+  }
+  if(ovf){ pm_ovf_cnt++; return 0; }
+  *A_out = An; *S_out = Sn;
+  // Exact |S_n| > N L^n proves impossibility alone (ASTRA section 2)
+  __int128 lim;
+  if(!__builtin_mul_overflow((__int128)(2*t), ipowL_[n], &lim)){
+    __int128 absS = (Sn < 0) ? -Sn : Sn;
+    if(absS > lim){ *c_out = piv_bad(); return 2; }
+  }
+  piv_t cn = piv_div_pos(piv_i128(Sn), pm_ipL_[n]);
+  if(!piv_ok(cn)) return 0;
+  *c_out = cn;
+  return 1;
+}
+
+// Lower bound of (c_n + o_n)^2 from exact numerator 2 S_n + (dl*(-1)^n + ia) L^n over 2 L^n.
+static int pm_x2_lo(int n, __int128 Sn, int dl, int ia, double *out){
+  int oo = (dl ? ((n & 1) ? -1 : 1) : 0) + ia;
+  __int128 num, x;
+  if(ipowL_[n] <= 0) return 0;
+  if(__builtin_mul_overflow((__int128)2, Sn, &num) ||
+     __builtin_mul_overflow((__int128)oo, ipowL_[n], &x) ||
+     __builtin_add_overflow(num, x, &num)){ pm_ovf_cnt++; return 0; }
+  piv_t xv = piv_div_pos(piv_i128(num), piv_mul(piv_pt(2.0), pm_ipL_[n]));
+  piv_t x2 = piv_sqr(xv);
+  if(!piv_ok(x2) || !(x2.lo >= 0.0)) return 0;
+  *out = x2.lo;
+  return 1;
+}
+
+static inline int pm_anc_valid(const pm_frame_t *fr){
+  int n = fr->n;
+  const pm_frame_t *anc = &pm_fr_[n - 1];
+  return (n == 1) ? (anc->active && anc->slice_id == pm_slice_seq_ && anc->ch.valid)
+                  : (pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1]);
+}
+
+static void pm_ensure_x2(pm_frame_t *fr, int v){
+  pm_child_t *ch = &fr->ch;
+  if(ch->x2_done[v]) return;
+  ch->x2_done[v] = 1;
+  int dl = v ? pm_mode_dl() : 0, ia = v ? pm_mode_ia() : 0;
+  ch->x2_ok[v] = (ch->mom_ok && pm_x2_lo(fr->n, ch->S_n, dl, ia, &ch->x2_lo[v]));
+}
+
+// Compute ONLY the tail-penalty member(s) loss[v][tp_mem_[q]] (O(1) for early tail & B1 endpoint-first).
+static void pm_ensure_tp_bank(pm_frame_t *fr, int v){
+  pm_child_t *ch = &fr->ch;
+  if(ch->tp_bank_done[v] || ch->bank_done[v]) return;
+  ch->tp_bank_done[v] = 1;
+  pm_ensure_x2(fr, v);
+  int anc_ok = pm_anc_valid(fr);
+  const pm_frame_t *anc = &pm_fr_[fr->n - 1];
+  const double min_norm2 = 2.0 * DBL_MIN;
+  int n = fr->n;
+  for(int q=0; q<tp_nm; q++){
+    int b = tp_mem_[q];
+    if(b < 0 || b >= ck_nb) continue;
+    if(!ch->x2_ok[v] || !anc_ok || !anc->ch.loss_ok[v][b] || !a6_mem_[b].ok){
+      ch->loss_ok[v][b] = 0; continue;
+    }
+    double p = a6_mem_[b].w_loss[n] * ch->x2_lo[v];
+    if(!isfinite(p)){ ch->loss_ok[v][b] = 0; continue; }
+    if(p < min_norm2) p = 0.0;
+    double s = anc->ch.loss[v][b] + p;
+    if(!isfinite(s) || !(s >= 0.0)){ ch->loss_ok[v][b] = 0; continue; }
+    ch->loss[v][b] = s;
+    ch->loss_ok[v][b] = 1;
+  }
+}
+
+// Compute full positive-loss bank sums for variant v (SIMD-safe RN recurrence, no FMA).
+static void pm_ensure_bank(pm_frame_t *fr, int v){
+  pm_child_t *ch = &fr->ch;
+  if(ch->bank_done[v]) return;
+  ch->bank_done[v] = 1;
+  ch->tp_bank_done[v] = 1;
+  ch->has_U[v] = 0;
+  if(!vb_on || mode == MODE_RAW || ck_nb < 1 || !ch->mom_ok) return;
+  pm_ensure_x2(fr, v);
+  int anc_ok = pm_anc_valid(fr);
+  const pm_frame_t *anc = &pm_fr_[fr->n - 1];
+  int n = fr->n, dl = v ? pm_mode_dl() : 0, ia = v ? pm_mode_ia() : 0;
+  const double min_norm2 = 2.0 * DBL_MIN;
+  double best_U = DBL_MAX;
+  int have_best = 0;
+  for(int b=0; b<ck_nb; b++){
+    if(!ch->x2_ok[v] || !anc_ok || !anc->ch.loss_ok[v][b] || !a6_mem_[b].ok){
+      ch->loss_ok[v][b] = 0;
+      continue;
+    }
+    double p = a6_mem_[b].w_loss[n] * ch->x2_lo[v];
+    if(!isfinite(p)){ ch->loss_ok[v][b] = 0; continue; }
+    if(p < min_norm2) p = 0.0;
+    double s = anc->ch.loss[v][b] + p;
+    if(!isfinite(s) || !(s >= 0.0)){ ch->loss_ok[v][b] = 0; continue; }
+    ch->loss[v][b] = s;
+    ch->loss_ok[v][b] = 1;
+    double U = pm_up(a6_mem_[b].c_hi_d[dl][ia] - s);
+    if(isfinite(U) && (!have_best || U < best_U)){ best_U = U; have_best = 1; }
+  }
+  ch->has_U[v] = have_best;
+  ch->U_best[v] = best_U;
+}
+
+// Compute two-sided running sums for B1 signed consumers (member 0, M = N).
+static void pm_ensure_b1_sums(pm_frame_t *fr){
+  pm_child_t *ch = &fr->ch;
+  if(ch->b1_done) return;
+  ch->b1_done = 1;
+  ch->b1_sums_ok = 0;
+  if(mode != MODE_B1 || ck_nb < 1 || !a6_mem_[0].ok || !ch->mom_ok) return;
+  if(!pm_anc_valid(fr)) return;
+  const pm_frame_t *anc = &pm_fr_[fr->n - 1];
+  if(!anc->ch.b1_sums_ok) return;
+  int n = fr->n;
+  piv_t mj = (n & 1) ? piv_neg(ch->c_n) : ch->c_n;
+  piv_t wj = a6_mem_[0].w_d[n];
+  piv_t wmj = piv_mul(wj, mj);
+  piv_t smm = piv_add(anc->ch.s_mm, piv_mul(wj, piv_sqr(mj)));
+  piv_t sm  = piv_add(anc->ch.s_m,  wmj);
+  piv_t smh = piv_add(anc->ch.s_mh, piv_mul(wmj, piv_pt(cp_cos[n % 6])));
+  if(piv_ok(smm) && piv_ok(sm) && piv_ok(smh)){
+    ch->s_mm = smm; ch->s_m = sm; ch->s_mh = smh; ch->b1_sums_ok = 1;
+  }
+}
+
+// Section 1 & 2: pm_child_begin (O(1) checked moments; bank and B1 sums computed lazily on demand/descent).
+static void pm_child_begin(int n, long long E){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN || n > t) return;
+  pm_child_cnt++;
+  pm_frame_t *fr = &pm_fr_[n];
+  if(!pm_prefix_matches(fr, n)){ pm_stale_cnt++; pm_parent_begin(n); }
+  pm_child_t *ch = &fr->ch;
+  ch->valid = 1;
+  ch->E = E;
+  ch->parent_frame_id = fr->frame_id;
+  ch->mom_ok = 0; ch->mom_dead = 0;
+  ch->x2_done[0] = ch->x2_done[1] = 0;
+  ch->tp_bank_done[0] = ch->tp_bank_done[1] = 0;
+  ch->bank_done[0] = ch->bank_done[1] = 0;
+  ch->has_U[0] = ch->has_U[1] = 0;
+  ch->b1_done = 0; ch->b1_sums_ok = 0;
+  ch->q_done = ch->hq0 = ch->hq4 = 0;
+  for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
+    ch->req_lo[ia][dl] = pm_req0_lo_[ia][dl];
+    ch->req_dead[ia][dl] = 0;
+    ch->has_logD[ia][dl] = 0;
+    ch->has_logP[ia][dl] = 0;
+  }
+  for(int m=0; m<4; m++){
+    ch->tz_done[m] = ch->tz_dead[m] = ch->tz_b_ok[m] = ch->tz_P_ok[m] = ch->tz_has_hint[m] = 0;
+  }
+  ch->lev_done = ch->lev_dead = ch->lev_child_ok = 0;
+  for(int q=0; q<4; q++) for(int v=0; v<2; v++) ch->dual_done[q][v] = ch->dual_ok[q][v] = 0;
+  // Inherit certified B1 cube-pair mask from parent frame (or 3 if missing)
+  int anc_ok = pm_anc_valid(fr);
+  ch->cp_mask = anc_ok ? pm_fr_[n - 1].ch.cp_mask : 3;
+
+  // Evaluate exact checked moments
+  int mr = pm_moment_eval(fr, E, &ch->A_n, &ch->S_n, &ch->c_n);
+  if(mr == 2){ ch->mom_dead = 1; return; }
+  if(mr != 1) return;
+  ch->mom_ok = 1;
+}
+
+// Compute Newton endpoint maxima q0_hi, q4_hi and upgraded thresholds req_lo[ia][dl] lazily for child.
+static void pm_ensure_q(pm_frame_t *fr){
+  pm_child_t *ch = &fr->ch;
+  if(ch->q_done) return;
+  ch->q_done = 1;
+  int n = fr->n;
+  if(n < 2 || !pm_F0_ok_) return;
+  long double q0l = 0.0L, q4l = 0.0L;
+  int dl_need = pm_mode_dl(), ia_need = pm_mode_ia();
+  if(dl_need && a6x_newton_hi(n, (__int128)ch->E, (__int128)E_[n - 1], &q0l)){
+    double q0d = pm_up((double)q0l);
+    if((long double)q0d < q0l) q0d = pm_up(q0d);
+    if(q0d > 0.0 && isfinite(q0d)){ ch->q0_hi = q0d; ch->hq0 = 1; }
+  }
+  if(ia_need){
+    __int128 ewn, ewn1;
+    if(a6x_ew(n, &ewn) && a6x_ew(n - 1, &ewn1) && a6x_newton_hi(n, ewn, ewn1, &q4l)){
+      double q4d = pm_up((double)q4l);
+      if((long double)q4d < q4l) q4d = pm_up(q4d);
+      if(q4d > 0.0 && isfinite(q4d)){ ch->q4_hi = q4d; ch->hq4 = 1; }
+    }
+  }
+  for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
+    double ex = 0.0;
+    if(dl && ch->hq0) ex = pm_dn((ia ? 0.5 : 1.0) / ch->q0_hi);
+    if(ia && ch->hq4){
+      double e4 = pm_dn((dl ? 0.5 : 1.0) / ch->q4_hi);
+      ex = (ex > 0.0) ? pm_dn(ex + e4) : e4;
+    }
+    if(ex > 0.0){
+      double R = 0.0;
+      int rr = pm_req_lo(ia, dl, ex, &R);
+      if(rr == 2) ch->req_dead[ia][dl] = 1;
+      else if(rr == 1 && R > ch->req_lo[ia][dl]) ch->req_lo[ia][dl] = R;
+    }
+  }
+}
+
+static inline void pm_record_logD(pm_child_t *ch, int ia, int dl, double u){
+  if(!isfinite(u)) return;
+  if(!ch->has_logD[ia][dl] || u < ch->logD_hi[ia][dl]){
+    ch->logD_hi[ia][dl] = u;
+    ch->has_logD[ia][dl] = 1;
+    double lp = pm_up(u + pm_up((double)(2*t) * pm_logL_.hi));
+    if(isfinite(lp)){ ch->logP_hi[ia][dl] = lp; ch->has_logP[ia][dl] = 1; }
+  }
+}
+
+// Section 2: Fast certified energy bank check for case (ia, dl) at current child E.
+static int pm_en_case_dead(int n, int ia, int dl, int use_q){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 1 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || ch->E != E_[n] || !pm_prefix_matches(fr, n)) pm_child_begin(n, E_[n]);
+  if(ch->mom_dead) return 1;
+  if(!ch->mom_ok) return 0;
+  int v = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+  pm_ensure_bank(fr, v);
+  if(ch->has_U[v]) pm_record_logD(ch, ia, dl, ch->U_best[v]);
+  if(ch->has_U[v] && ch->U_best[v] < pm_req0_lo_[ia][dl]) return 1;
+  if(use_q && n >= 2){
+    pm_ensure_q(fr);
+    if(ch->req_dead[ia][dl]) return 1;
+    double R = ch->req_lo[ia][dl];
+    if(ch->has_U[v] && ch->U_best[v] < R) return 1;
+    if((ia || dl) && (!dl || ch->hq0) && (!ia || ch->hq4)){
+      pm_ensure_bank(fr, 0);
+      if(!ch->has_U[0]) return 0;
+      double U0 = ch->U_best[0];
+      if(dl){ piv_t lq = piv_log_pt(ch->q0_hi); if(!piv_ok(lq)) return 0; U0 = pm_up(U0 + pm_up(lq.hi - pm_logL_.lo)); }
+      if(ia){ piv_t lq = piv_log_pt(ch->q4_hi); if(!piv_ok(lq)) return 0; U0 = pm_up(U0 + pm_up(lq.hi - pm_logL_.lo)); }
+      if(isfinite(U0)){ pm_record_logD(ch, ia, dl, U0); if(U0 < R) return 1; }
+    }
+  }
+  return 0;
+}
+
+// Section 2: Certified affine range probe at Eb (uses scratch only, never touches fr->ch).
+static int pm_en_range_dead(int n, int ia, int dl, long long Eb, int side){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 1 || n >= PM_MAXN || ck_nb < 1) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  if(!pm_prefix_matches(fr, n) || !fr->has_mom_base) return 0;
+  pm_frame_t *anc = &pm_fr_[n - 1];
+  int anc_ok = (n == 1) ? (anc->active && anc->slice_id == pm_slice_seq_ && anc->ch.valid)
+                        : (pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1]);
+  if(!anc_ok) return 0;
+  __int128 An, Sn; piv_t cn;
+  int mr = pm_moment_eval(fr, Eb, &An, &Sn, &cn);
+  if(mr == 2){
+    // Even if |S_n(Eb)| > N L^n, check monotonicity of c_n(E) on side so all further E also violate
+    int oo = (dl ? ((n & 1) ? -1 : 1) : 0) + ia;
+    __int128 num, x;
+    if(__builtin_mul_overflow((__int128)2, Sn, &num) || __builtin_mul_overflow((__int128)oo, ipowL_[n], &x) ||
+       __builtin_add_overflow(num, x, &num)) return 0;
+    int sx = (num > 0) - (num < 0), ss = (n & 1) ? 1 : -1;
+    return (sx * ss * side >= 0);
+  }
+  if(mr != 1) return 0;
+  int oo = (dl ? ((n & 1) ? -1 : 1) : 0) + ia;
+  __int128 num, x;
+  if(__builtin_mul_overflow((__int128)2, Sn, &num) || __builtin_mul_overflow((__int128)oo, ipowL_[n], &x) ||
+     __builtin_add_overflow(num, x, &num)){ pm_ovf_cnt++; return 0; }
+  int sx = (num > 0) - (num < 0), ss = (n & 1) ? 1 : -1;
+  if(sx * ss * side < 0) return 0;
+  double x2lo = 0.0;
+  if(!pm_x2_lo(n, Sn, dl, ia, &x2lo)) return 0;
+  int v = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+  const double min_norm2 = 2.0 * DBL_MIN;
+  double R0 = pm_req0_lo_[ia][dl];
+  for(int b=0; b<ck_nb; b++){
+    if(!anc->ch.loss_ok[v][b] || !a6_mem_[b].ok) continue;
+    double p = a6_mem_[b].w_loss[n] * x2lo;
+    if(!isfinite(p)) continue;
+    if(p < min_norm2) p = 0.0;
+    double s = anc->ch.loss[v][b] + p;
+    if(!isfinite(s) || !(s >= 0.0)) continue;
+    double U = pm_up(a6_mem_[b].c_hi_d[dl][ia] - s);
+    if(isfinite(U) && U < R0) return 1;
+  }
+  return 0;
+}
+
+static int pm_en_xdir(const pm_frame_t *fr, int ia, int dl, long long E){
+  int n = fr->n;
+  __int128 An = 0, Sn = 0; piv_t cn;
+  if(pm_moment_eval(fr, E, &An, &Sn, &cn) == 0) return 2;
+  int oo = (dl ? ((n & 1) ? -1 : 1) : 0) + ia;
+  __int128 num, x;
+  if(__builtin_mul_overflow((__int128)2, Sn, &num) || __builtin_mul_overflow((__int128)oo, ipowL_[n], &x) ||
+     __builtin_add_overflow(num, x, &num)) return 2;
+  return ((num > 0) - (num < 0)) * ((n & 1) ? 1 : -1);
+}
+
+static int pm_en_range_all_dead(int n, int ia, int dl, long long Emin, long long Emax){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 1 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  if(!pm_prefix_matches(fr, n)) return 0;
+  if(pm_en_range_dead(n, ia, dl, Emax, -1)) return 1;
+  if(pm_en_range_dead(n, ia, dl, Emin, +1)) return 1;
+  // Dead parent already (zero weight or earlier loss suffices)
+  pm_frame_t *anc = &pm_fr_[n - 1];
+  if(n >= 2 && pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1]){
+    int v = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+    if(anc->ch.has_U[v] && anc->ch.U_best[v] < pm_req0_lo_[ia][dl]) return 1;
+  }
+  if(Emax > Emin && pm_en_xdir(fr, ia, dl, Emin) <= 0 && pm_en_xdir(fr, ia, dl, Emax) < 2){
+    long long a = Emin, b = Emax;
+    while(b - a > 1){
+      long long m = a + (b - a) / 2;
+      int d = pm_en_xdir(fr, ia, dl, m);
+      if(d == 2) return 0;
+      if(d <= 0) a = m; else b = m;
+    }
+    if(pm_en_range_dead(n, ia, dl, a, -1) && pm_en_range_dead(n, ia, dl, a + 1, +1)) return 1;
+  }
+  return 0;
+}
+
+// ---- Section 3: Two shared Toeplitz numbers (B and C0 per parent and measure) ----
+// Computes B = sum_{i,j<n} p_i p_j m_{|i-j|} and C0 = sum_{(i,j)!=(n-1,0)} p_i p_{n-1-j} m_{|i+1-j|}.
+// Uses the fast guarded RN quadratic path when all nonzero inputs lie in [2^-100, 2^100], else piv_t.
+static int pm_tz_pair_eval(int n, const double *p, const piv_t *m, double *B_hi_out, piv_t *C0_out){
+  if(n < 1 || n >= PM_MAXN) return 0;
+  int fast_ok = 1;
+  double hd[PM_MAXN], rd[PM_MAXN], hr[PM_MAXN];
+  for(int i=0; i<n; i++){
+    if(!isfinite(p[i])) return 0;
+    double ap = fabs(p[i]);
+    if(ap != 0.0 && (ap < 0x1p-100 || ap > 0x1p100)) fast_ok = 0;
+  }
+  for(int d=0; d<n; d++){
+    if(!piv_ok(m[d])) return 0;
+    double h = 0.5 * (m[d].lo + m[d].hi);
+    double r_raw = fmax(h - m[d].lo, m[d].hi - h);
+    double r = (r_raw == 0.0) ? 0.0 : pm_up(r_raw);
+    if(!isfinite(h) || !isfinite(r) || !(r >= 0.0)){ fast_ok = 0; break; }
+    double ah = fabs(h);
+    if((ah != 0.0 && (ah < 0x1p-100 || ah > 0x1p100)) || (r != 0.0 && (r < 0x1p-100 || r > 0x1p100))) fast_ok = 0;
+    hd[d] = h; rd[d] = r; hr[d] = pm_up(ah + r);
+    if(!isfinite(hr[d])) fast_ok = 0;
+  }
+  if(fast_ok){
+    double sb = 0.0, ab = 0.0, rb = 0.0;
+    double sc = 0.0, ac = 0.0, rc = 0.0;
+    for(int i=0; i<n; i++){
+      double pi = p[i], api = fabs(pi);
+      for(int j=0; j<n; j++){
+        double pj = p[j], apj = fabs(pj);
+        double pp = pi * pj, app = api * apj;
+        int d1 = (i >= j) ? (i - j) : (j - i);
+        sb += pp * hd[d1];
+        ab += app * hr[d1];
+        rb += app * rd[d1];
+        if(i != n - 1 || j != 0){
+          double pr = p[n - 1 - j], apr = fabs(pr);
+          double ppr = pi * pr, appr = api * apr;
+          int d2 = i + 1 - j; if(d2 < 0) d2 = -d2;
+          sc += ppr * hd[d2];
+          ac += appr * hr[d2];
+          rc += appr * rd[d2];
+        }
+      }
+    }
+    if(isfinite(sb) && isfinite(ab) && isfinite(rb) && isfinite(sc) && isfinite(ac) && isfinite(rc)){
+      double Ab = pm_up(ab * pm_inv1mg300_hi_);
+      double Wb = pm_up(pm_up(pm_gamma300_hi_ * Ab) + pm_up(rb * pm_inv1mg300_hi_));
+      double Bhi = pm_up(sb + Wb);
+      double Ac = pm_up(ac * pm_inv1mg300_hi_);
+      double Wc = pm_up(pm_up(pm_gamma300_hi_ * Ac) + pm_up(rc * pm_inv1mg300_hi_));
+      piv_t C0 = piv_mk(pm_dn(sc - Wc), pm_up(sc + Wc));
+      if(isfinite(Bhi) && piv_ok(C0)){ *B_hi_out = Bhi; *C0_out = C0; return 1; }
+    }
+  }
+  // Scalar interval fallback (handles extreme scales or subnormals)
+  piv_t B = piv_pt(0.0), C0 = piv_pt(0.0);
+  for(int i=0; i<n; i++){
+    piv_t pi = piv_pt(p[i]);
+    for(int j=0; j<n; j++){
+      int d1 = (i >= j) ? (i - j) : (j - i);
+      B = piv_add(B, piv_mul(piv_mul(pi, piv_pt(p[j])), m[d1]));
+      if(i != n - 1 || j != 0){
+        int d2 = i + 1 - j; if(d2 < 0) d2 = -d2;
+        C0 = piv_add(C0, piv_mul(piv_mul(pi, piv_pt(p[n - 1 - j])), m[d2]));
+      }
+    }
+  }
+  if(!piv_ok(B) || !piv_ok(C0)) return 0;
+  *B_hi_out = B.hi; *C0_out = C0;
+  return 1;
+}
+
+static void pm_tz_parent(int n, int meas){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN || meas < 0 || meas >= 4) return;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_tz_p_t *tp = &fr->tz_p[meas];
+  if(tp->built) return;
+  tp->built = 1; tp->ok = 0; tp->parent_dead = 0;
+  if(!fr->parent_ok) return;
+  if(meas == 0) pm_pair_build_plain_cnt++; else pm_pair_build_aug_cnt++;
+  int dl = meas & 1, ia = (meas >> 1) & 1;
+  int H = 2*t + dl + ia;
+  piv_t m[PM_MAXN];
+  m[0] = piv_pt((double)H);
+  for(int j=1; j<n; j++){
+    int oo = (dl ? ((j & 1) ? -1 : 1) : 0) + ia;
+    m[j] = oo ? piv_add(fr->c_par[j], piv_pt((double)oo)) : fr->c_par[j];
+    if(!piv_ok(m[j])) return;
+  }
+  pm_frame_t *anc = &pm_fr_[n - 1];
+  int anc_ok = (n == 1) ? (anc->active && anc->slice_id == pm_slice_seq_ && anc->ch.valid)
+                        : (pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1]);
+  // Inherit P_prev, b_prev, and predictor hint from ancestor if built; else materialize once!
+  if(n == 1){
+    tp->p[0] = 1.0;
+    tp->P_prev = pm_norm_d((double)H);
+    tp->b_prev = (double)H;
+  } else if(anc_ok && anc->ch.tz_P_ok[meas]){
+    tp->P_prev = anc->ch.tz_P[meas];
+    tp->b_prev = anc->ch.tz_b[meas];
+    int got_p = 0;
+    if(anc->ch.tz_has_hint[meas]){
+      got_p = 1;
+      for(int i=0; i<n-1; i++){
+        tp->p[i] = anc->ch.tz_hint[meas][i];
+        if(!isfinite(tp->p[i])){ got_p = 0; break; }
+      }
+      tp->p[n - 1] = 1.0;
+    } else if(meas == 0 && tz_ok_[n - 1]){
+      got_p = 1;
+      for(int i=0; i<n-1; i++){
+        tp->p[i] = (double)vb_phi_[n - 1][i];
+        if(!isfinite(tp->p[i])){ got_p = 0; break; }
+      }
+      tp->p[n - 1] = 1.0;
+    }
+    if(!got_p){ for(int i=0; i<n-1; i++) tp->p[i] = 0.0; tp->p[n - 1] = 1.0; }
+  } else {
+    // Materialize ancestor chain 1..n-1 once for this lazy measure
+    double q[PM_MAXN], qn[PM_MAXN];
+    q[0] = 1.0;
+    pm_norm_t P = pm_norm_d((double)H);
+    double bp = (double)H;
+    for(int j=1; j<n; j++){
+      double Bhi = 0.0; piv_t C0;
+      if(!pm_tz_pair_eval(j, q, m, &Bhi, &C0)){ P = pm_norm_mul_up(P, pm_norm_d(bp)); for(int i=0;i<j;i++) q[i]=0.0; q[j]=1.0; continue; }
+      piv_t C = piv_add(C0, m[j]);
+      if(!piv_ok(C)){ P = pm_norm_mul_up(P, pm_norm_d(bp)); for(int i=0;i<j;i++) q[i]=0.0; q[j]=1.0; continue; }
+      double a = piv_abs_lo(C);
+      if(Bhi < 0.0 || a > Bhi){ tp->parent_dead = 1; tp->ok = 1; return; }
+      double bj = bp;
+      if(Bhi > 0.0){
+        double a2 = (a > 0.0) ? pm_dn(a * a) : 0.0; if(a2 < 0.0) a2 = 0.0;
+        double rat = pm_dn(a2 / Bhi); if(rat < 0.0) rat = 0.0;
+        double cand = pm_up(Bhi - rat);
+        if(cand > 0.0 && isfinite(cand) && cand < bj) bj = cand;
+      }
+      P = pm_norm_mul_up(P, pm_norm_d(bj));
+      bp = bj;
+      // Trial next predictor: z*q - r*rev(q)
+      double r = (Bhi > 0.0) ? (0.5 * (C.lo + C.hi) / Bhi) : 0.0;
+      if(!isfinite(r) || fabs(r) >= 1.0){ for(int i=0;i<j;i++) q[i]=0.0; q[j]=1.0; }
+      else {
+        qn[0] = 0.0;
+        for(int i=0; i<j; i++) qn[i + 1] = q[i];
+        for(int i=0; i<j; i++) qn[i] -= r * q[j - 1 - i];
+        qn[j] = 1.0;
+        int okq = 1;
+        for(int i=0; i<=j; i++){ q[i] = qn[i]; if(!isfinite(q[i])) okq = 0; }
+        if(!okq){ for(int i=0;i<j;i++) q[i]=0.0; q[j]=1.0; }
+      }
+    }
+    tp->P_prev = P; tp->b_prev = bp;
+    for(int i=0; i<n-1; i++) tp->p[i] = q[i];
+    tp->p[n - 1] = 1.0;
+  }
+  if(!pm_tz_pair_eval(n, tp->p, m, &tp->B_hi, &tp->C0)) return;
+  tp->ok = 1;
+}
+
+// Per-sibling Toeplitz pair evaluation for measure meas = (ia<<1)|dl.
+// Sets ch->tz_dead[meas] = 1 if proven PSD-infeasible (B_hi < 0 or |C|_lo > B_hi).
+static void pm_tz_child(int n, int meas){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN || meas < 0 || meas >= 4) return;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || !ch->mom_ok) return;
+  if(ch->tz_done[meas]) return;
+  ch->tz_done[meas] = 1;
+  pm_tz_parent(n, meas);
+  pm_tz_p_t *tp = &fr->tz_p[meas];
+  if(!tp->ok) return;
+  pm_pair_use_cnt++;
+  if(tp->parent_dead){ ch->tz_dead[meas] = 1; return; }
+  int dl = meas & 1, ia = (meas >> 1) & 1;
+  int H = 2*t + dl + ia;
+  int oo = (dl ? ((n & 1) ? -1 : 1) : 0) + ia;
+  piv_t mn = oo ? piv_add(ch->c_n, piv_pt((double)oo)) : ch->c_n;
+  piv_t C = piv_add(tp->C0, mn);
+  if(!piv_ok(C)) return;
+  double a = piv_abs_lo(C);
+  if(tp->B_hi < 0.0 || a > tp->B_hi){
+    ch->tz_dead[meas] = 1;
+    return;
+  }
+  ch->tz_C_mid[meas] = 0.5 * (C.lo + C.hi);
+  if(!(tp->B_hi > 0.0)) return;
+  double a2 = (a > 0.0) ? pm_dn(a * a) : 0.0;
+  if(a2 < 0.0) a2 = 0.0;
+  double rat = pm_dn(a2 / tp->B_hi);
+  if(rat < 0.0) rat = 0.0;
+  double bn = pm_up(tp->B_hi - rat);
+  if(!(bn > 0.0) || !isfinite(bn)) return;
+  if(tp->b_prev > 0.0 && tp->b_prev < bn) bn = tp->b_prev;
+  ch->tz_b[meas] = bn;
+  ch->tz_b_ok[meas] = 1;
+  ch->tz_P[meas] = pm_norm_mul_up(tp->P_prev, pm_norm_d(bn));
+  ch->tz_P_ok[meas] = ch->tz_P[meas].ok;
+  if(H > n && tp->P_prev.ok){
+    ch->tz_det[meas] = pm_norm_mul_up(tp->P_prev, pm_norm_pow_up(pm_norm_d(bn), H - n));
+  }
+}
+
+// Section 3: Interval Levinson step for current child (narrow parents / main's joint bound).
+static void pm_lev_child(int n){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN) return;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(ch->lev_done || !ch->valid || !ch->mom_ok || !fr->lev_par_ok) return;
+  ch->lev_done = 1;
+  pm_frame_t *anc = &pm_fr_[n - 1];
+  if(!anc->ch.lev_child_ok || !(anc->ch.lev_beta.lo > 0.0)) return;
+  piv_t al = piv_div_pos(piv_add(fr->lev_h, ch->c_n), anc->ch.lev_beta);
+  if(!piv_ok(al)){ pm_reflect_stop_cnt++; return; }
+  if(al.lo > 1.0 || al.hi < -1.0){ ch->lev_dead = 1; return; }
+  if(al.lo < -1.0) al.lo = -1.0;
+  if(al.hi >  1.0) al.hi =  1.0;
+  ch->lev_alpha = al;
+  int N = 2*t, j = n - 1, w = N - 1 - j;
+  for(int dl=0; dl<2; dl++) for(int ia=0; ia<2; ia++){
+    int p = w + ia + ((dl && (j & 1)) ? 1 : 0);
+    int q = w + ((dl && !(j & 1)) ? 1 : 0);
+    piv_t astar = piv_div_pos(piv_pt((double)(q - p)), piv_pt((double)(p + q)));
+    pm_norm_t fac = pm_norm_bad();
+    if(piv_ok(astar)){
+      if(astar.hi <= al.lo){
+        double om = pm_up(1.0 - al.lo), op = pm_up(1.0 + al.lo);
+        if(om > 0.0 && op > 0.0) fac = pm_norm_mul_up(pm_norm_pow_up(pm_norm_d(om), p), pm_norm_pow_up(pm_norm_d(op), q));
+      } else if(astar.lo >= al.hi){
+        double om = pm_up(1.0 - al.hi), op = pm_up(1.0 + al.hi);
+        if(om > 0.0 && op > 0.0) fac = pm_norm_mul_up(pm_norm_pow_up(pm_norm_d(om), p), pm_norm_pow_up(pm_norm_d(op), q));
+      } else {
+        piv_t f1 = piv_div_pos(piv_pt((double)(2 * p)), piv_pt((double)(p + q)));
+        piv_t f2 = piv_div_pos(piv_pt((double)(2 * q)), piv_pt((double)(p + q)));
+        fac = pm_norm_mul_up(pm_norm_pow_up(pm_norm_d(f1.hi), p), pm_norm_pow_up(pm_norm_d(f2.hi), q));
+      }
+    }
+    ch->lev_prod[dl][ia] = pm_norm_mul_up(anc->ch.lev_prod[dl][ia], fac);
+    ch->lev_D[dl][ia] = pm_norm_mul_up(ch->lev_prod[dl][ia], pm_lev_suf_[dl][ia][n]);
+  }
+}
+
+// Form O(n) descent state (full bank, B1 sums, Levinson Phi_n/beta_n and Toeplitz trial hint) ONLY on surviving children!
+static void pm_on_descent(int n){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN) return;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || !ch->mom_ok) return;
+  pm_ensure_bank(fr, 0);
+  if(ck_nvar > 1) pm_ensure_bank(fr, 1);
+  if(mode == MODE_B1) pm_ensure_b1_sums(fr);
+  // Interval Levinson descent update
+  if(fr->lev_par_ok){
+    if(!ch->lev_done) pm_lev_child(n);
+    if(!ch->lev_dead && !ch->lev_child_ok && ch->lev_done){
+      pm_frame_t *anc = &pm_fr_[n - 1];
+      if(anc->ch.lev_child_ok){
+        piv_t al = ch->lev_alpha;
+        piv_t om = piv_sub(piv_pt(1.0), piv_sqr(al));
+        piv_t bn = piv_mul(anc->ch.lev_beta, om);
+        if(piv_ok(bn) && bn.lo > 0.0){
+          piv_t pn[PM_MAXN];
+          pn[0] = piv_pt(0.0);
+          for(int i=0; i<n; i++) pn[i + 1] = anc->ch.lev_phi[i];
+          int okp = 1;
+          for(int i=0; i<n; i++){
+            pn[i] = piv_sub(pn[i], piv_mul(al, anc->ch.lev_phi[n - 1 - i]));
+            if(!piv_ok(pn[i])){ okp = 0; break; }
+          }
+          pn[n] = piv_pt(1.0);                              // restore exact monic coefficient
+          if(okp){
+            for(int i=0; i<=n; i++) ch->lev_phi[i] = pn[i];
+            ch->lev_beta = bn;
+            ch->lev_child_ok = 1;
+          }
+        }
+        if(!ch->lev_child_ok) pm_reflect_stop_cnt++;
+      }
+    }
+  }
+  // Toeplitz trial predictor hint update for any built measure (O(n))
+  for(int meas=0; meas<4; meas++){
+    if(!ch->tz_done[meas] || ch->tz_dead[meas] || !fr->tz_p[meas].ok) continue;
+    pm_tz_p_t *tp = &fr->tz_p[meas];
+    if(!(tp->B_hi > 0.0)) continue;
+    double r = ch->tz_C_mid[meas] / tp->B_hi;
+    if(!isfinite(r) || fabs(r) >= 1.0) continue;
+    double *dst = ch->tz_hint[meas];
+    dst[0] = 0.0;
+    for(int i=0; i<n; i++) dst[i + 1] = tp->p[i];
+    int okh = 1;
+    for(int i=0; i<n; i++){ dst[i] -= r * tp->p[n - 1 - i]; if(!isfinite(dst[i])) okh = 0; }
+    dst[n] = 1.0;
+    if(okh) ch->tz_has_hint[meas] = 1;
+  }
+}
+
+// Direct PSD infeasibility proof for vb_levinson proposal (Section 3).
+static int pm_tz_direct_dead(int n){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || ch->E != E_[n] || !pm_prefix_matches(fr, n)) pm_child_begin(n, E_[n]);
+  if(ch->mom_dead){ pm_direct_cnt++; return 1; }
+  if(!ch->mom_ok) return 0;
+  // Try cheap linear interval Levinson dot first when available
+  if(fr->lev_par_ok){
+    pm_lev_child(n);
+    if(ch->lev_dead){ pm_direct_cnt++; return 1; }
+  }
+  // Build/use plain shared pair
+  pm_tz_child(n, 0);
+  if(ch->tz_dead[0]){ pm_direct_cnt++; return 1; }
+  return 0;
+}
+
+// Check normalized upper bound D_hi against AM-GM threshold: D_hi * L^{d+N} * (F_hi - e_*)^N < N^N.
+static int pm_det_kills(int ia, int dl, pm_norm_t D_hi, double extra_lo){
+  if(!D_hi.ok || !pm_F0_ok_) return 0;
+  double f_hi = pm_up(pm_F0_.hi - extra_lo);
+  if(!(f_hi <= DBL_MAX)) return 0;
+  if(f_hi <= 0.0) return 1;
+  pm_norm_t fn = pm_norm_pow_up(pm_norm_d(f_hi), 2*t);
+  pm_norm_t lhs = pm_norm_mul_up(pm_norm_mul_up(D_hi, pm_Ldn_hi_[ia][dl]), fn);
+  return pm_norm_lt(lhs, pm_NN_lo_);
+}
+
+// Squared check for augmented measure: Delta_hi * det_aug_hi * L^{2(d+N)} * (F_hi - e_*)^{2N} < 4^{ia*dl} * N^{2N}.
+static int pm_det_aug_kills(int ia, int dl, pm_norm_t Delta_hi, pm_norm_t det_aug_hi, double extra_lo){
+  if(!Delta_hi.ok || !det_aug_hi.ok || !pm_F0_ok_) return 0;
+  double f_hi = pm_up(pm_F0_.hi - extra_lo);
+  if(!(f_hi <= DBL_MAX)) return 0;
+  if(f_hi <= 0.0) return 1;
+  pm_norm_t f2n = pm_norm_pow_up(pm_norm_d(f_hi), 4*t);
+  pm_norm_t lhs = pm_norm_mul_up(pm_norm_mul_up(pm_norm_mul_up(Delta_hi, det_aug_hi), pm_L2dn_hi_[ia][dl]), f2n);
+  return pm_norm_lt(lhs, (ia && dl) ? pm_NN2_4_lo_ : pm_NN2_lo_);
+}
+
+static inline double pm_norm_log_hi(pm_norm_t x){
+  if(!x.ok) return (double)NAN;
+  piv_t lm = piv_log_pt(x.m);
+  if(!piv_ok(lm)) return (double)NAN;
+  piv_t r = piv_add(lm, piv_mul(piv_pt((double)x.e), pm_ln2_));
+  return piv_ok(r) ? r.hi : (double)NAN;
+}
+
+// Section 3: Fast certified Toeplitz + energy check for case (ia, dl).
+static int pm_toep_case_dead(int n, int ia, int dl){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 1 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || ch->E != E_[n] || !pm_prefix_matches(fr, n)) pm_child_begin(n, E_[n]);
+  if(pm_en_case_dead(n, ia, dl, 1)) return 1;
+  if(!ch->mom_ok) return 0;
+  pm_ensure_q(fr);
+  if(ch->req_dead[ia][dl]) return 1;
+  double ex = 0.0;
+  if(dl && ch->hq0) ex = pm_dn((ia ? 0.5 : 1.0) / ch->q0_hi);
+  if(ia && ch->hq4){ double e4 = pm_dn((dl ? 0.5 : 1.0) / ch->q4_hi); ex = (ex > 0.0) ? pm_dn(ex + e4) : e4; }
+  // 1. Interval Levinson joint bound (cheap when parent Levinson is alive)
+  if(fr->lev_par_ok){
+    pm_lev_child(n);
+    if(ch->lev_dead){ pm_direct_cnt++; return 1; }
+    if(ch->lev_D[dl][ia].ok){
+      double lg = pm_norm_log_hi(ch->lev_D[dl][ia]);
+      if(isfinite(lg)) pm_record_logD(ch, ia, dl, lg);
+      if(pm_det_kills(ia, dl, ch->lev_D[dl][ia], ex)){ pm_joint_cnt++; return 1; }
+    }
+  }
+  // 2. Shared plain Toeplitz pair (direct + split)
+  pm_tz_child(n, 0);
+  if(ch->tz_dead[0]){ pm_direct_cnt++; return 1; }
+  if(ch->tz_det[0].ok){
+    pm_norm_t Dsp = ch->tz_det[0];
+    int sp_ok = 1;
+    if(dl){
+      if(!ch->hq0) sp_ok = 0;
+      else Dsp = pm_norm_mul_up(Dsp, pm_norm_d(pm_up(ch->q0_hi / (double)L)));
+    }
+    if(ia){
+      if(!ch->hq4) sp_ok = 0;
+      else Dsp = pm_norm_mul_up(Dsp, pm_norm_d(pm_up(ch->q4_hi / (double)L)));
+    }
+    if(sp_ok && Dsp.ok){
+      double lg = pm_norm_log_hi(Dsp);
+      if(isfinite(lg)) pm_record_logD(ch, ia, dl, lg);
+      if(pm_det_kills(ia, dl, Dsp, ex)){ pm_split_cnt++; return 1; }
+    }
+  }
+  // 3. Augmented measure (only when ia || dl and cheaper tests didn't kill)
+  if(ia || dl){
+    int meas = (ia << 1) | dl;
+    pm_tz_child(n, meas);
+    if(ch->tz_dead[meas]){ pm_aug_cnt++; return 1; }
+    if(ch->tz_det[0].ok && ch->tz_det[meas].ok){
+      // Record logD_hi = 0.5 * (log Delta + log det_aug) - (ia*dl)*ln2
+      double l0 = pm_norm_log_hi(ch->tz_det[0]), l1 = pm_norm_log_hi(ch->tz_det[meas]);
+      if(isfinite(l0) && isfinite(l1)){
+        double lj = pm_up(0.5 * pm_up(l0 + l1));
+        if(ia && dl) lj = pm_up(lj - pm_ln2_.lo);
+        if(isfinite(lj)) pm_record_logD(ch, ia, dl, lj);
+      }
+      if(pm_det_aug_kills(ia, dl, ch->tz_det[0], ch->tz_det[meas], ex)){ pm_aug_cnt++; return 1; }
+    }
+  }
+  return 0;
+}
+
+// ---- Section 7: Parent-level determinant threshold window (b_*) ----
+// Moves the plain/split determinant comparison ahead of the sibling loop (never uses child maxima!).
+// Narrows [Emin, Emax] and updates *mask_io in place for A1B0; returns 1 if entire parent is dead.
+static int pm_parent_det_window(int n, int *mask_io, long long *pEmin, long long *pEmax){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 2 || n >= PM_MAXN || n >= 2*t) return 0;
+  long long Emin = *pEmin, Emax = *pEmax;
+  if(Emax < Emin || (Emax - Emin + 1) < 4) return 0;        // only pay setup on nontrivial sibling runs
+  pm_frame_t *fr = &pm_fr_[n];
+  if(!pm_prefix_matches(fr, n) || !fr->has_mom_base) return 0;
+  pm_tz_parent(n, 0);
+  pm_tz_p_t *tp = &fr->tz_p[0];
+  if(!tp->ok) return 0;
+  if(tp->parent_dead || tp->B_hi < 0.0){
+    pm_window_skipped_cnt += (Emax - Emin + 1);
+    *pEmin = Emax + 1; *pEmax = Emin - 1;
+    return 1;
+  }
+  if(!tp->P_prev.ok || !(tp->B_hi > 0.0)) return 0;
+  // Parent-only box upper bounds on U = |Q(0)| and V = |Q(4)| (independent of E_n!)
+  double U_par = (double)L * pow(4.0, (double)t), V_par = U_par;
+  if(n >= 3){
+    long double q0l, q4l;
+    if(a6x_newton_hi(n - 1, (__int128)E_[n - 1], (__int128)E_[n - 2], &q0l)){
+      double d = pm_up((double)q0l); if((long double)d < q0l) d = pm_up(d);
+      if(d > 0.0 && d < U_par) U_par = d;
+    }
+    __int128 e1, e2;
+    if(a6x_ew(n - 1, &e1) && a6x_ew(n - 2, &e2) && a6x_newton_hi(n - 1, e1, e2, &q4l)){
+      double d = pm_up((double)q4l); if((long double)d < q4l) d = pm_up(d);
+      if(d > 0.0 && d < V_par) V_par = d;
+    }
+  }
+  int ia_list[2], dl_list[2], bit_list[2] = {0, 0}, nc = 0;
+  if(mode == MODE_A1B0 && a1b0_alive_on && mask_io){
+    if(*mask_io & ALIVE_A1){ ia_list[nc] = 1; dl_list[nc] = 1; bit_list[nc] = ALIVE_A1; nc++; }
+    if(*mask_io & ALIVE_B0){ ia_list[nc] = 0; dl_list[nc] = 0; bit_list[nc] = ALIVE_B0; nc++; }
+  } else {
+    nc = a6_mode_cases(ia_list, dl_list);
+  }
+  if(nc <= 0) return 0;
+  int N = 2*t, rem = N - n;
+  long long hull_lo = Emax + 1, hull_hi = Emin - 1;
+  int any_unbounded = 0;
+  // c_n(E) = (sb - (-1)^n n L^{n-1} E) / L^n; slope in E is (-1)^{n+1} n / L
+  piv_t cb = piv_div_pos(piv_i128(fr->sb), pm_ipL_[n]);
+  piv_t sl = piv_div_pos(piv_pt((double)n), piv_pt((double)L));
+  if(!piv_ok(cb) || !piv_ok(sl) || !(sl.lo > 0.0)) return 0;
+  for(int a=0; a<nc; a++){
+    int ia = ia_list[a], dl = dl_list[a];
+    double ex = 0.0;
+    if(dl) ex = pm_dn((ia ? 0.5 : 1.0) / U_par);
+    if(ia){ double e4 = pm_dn((dl ? 0.5 : 1.0) / V_par); ex = (ex > 0.0) ? pm_dn(ex + e4) : e4; }
+    double f_hi = pm_up(pm_F0_.hi - ex);
+    if(!(f_hi <= DBL_MAX)){ any_unbounded = 1; break; }
+    if(f_hi <= 0.0){
+      if(mask_io && bit_list[a]) *mask_io &= ~bit_list[a];
+      continue;
+    }
+    pm_norm_t K = pm_norm_d(1.0);
+    if(dl) K = pm_norm_mul_up(K, pm_norm_d(pm_up(U_par / (double)L)));
+    if(ia) K = pm_norm_mul_up(K, pm_norm_d(pm_up(V_par / (double)L)));
+    pm_norm_t base_lhs = pm_norm_mul_up(pm_norm_mul_up(tp->P_prev, K),
+                                        pm_norm_mul_up(pm_Ldn_hi_[ia][dl], pm_norm_pow_up(pm_norm_d(f_hi), N)));
+    if(!base_lhs.ok){ any_unbounded = 1; break; }
+    // Find certified b_* >= 0 with base_lhs * b_*^{N-n} < N^N
+    double bstar = 0.0;
+    // Float trial root: b_trial = (N^N / base_lhs)^{1/rem}
+    double log_ratio = (log(pm_NN_lo_.m) - log(base_lhs.m)) + (double)(pm_NN_lo_.e - base_lhs.e) * 0.6931471805599453;
+    double b_try = exp(log_ratio / (double)rem) * (1.0 - 1e-12);
+    if(b_try > 0.0 && isfinite(b_try)){
+      for(int it=0; it<6; it++){
+        pm_norm_t lhs = pm_norm_mul_up(base_lhs, pm_norm_pow_up(pm_norm_d(b_try), rem));
+        if(pm_norm_lt(lhs, pm_NN_lo_)){ bstar = b_try; break; }
+        b_try *= (1.0 - 1e-9);
+        if(!(b_try > 0.0)) break;
+      }
+    }
+    if(tp->B_hi < bstar){
+      if(mask_io && bit_list[a]) *mask_io &= ~bit_list[a];
+      continue;
+    }
+    double diff_hi = (bstar > 0.0) ? pm_up(tp->B_hi - bstar) : tp->B_hi;
+    if(!(diff_hi >= 0.0) || !isfinite(diff_hi)){ any_unbounded = 1; break; }
+    double rad = (bstar > 0.0) ? pm_up(sqrt(pm_up(tp->B_hi * diff_hi))) : tp->B_hi;
+    if(!isfinite(rad)){ any_unbounded = 1; break; }
+    // |C0 + c_n| <= rad => c_n in [-rad - C0.hi, rad - C0.lo]
+    double clo = pm_dn(-rad - tp->C0.hi), chi = pm_up(rad - tp->C0.lo);
+    piv_t e_iv = (n & 1) ? piv_div_pos(piv_sub(piv_mk(clo, chi), cb), sl)
+                         : piv_div_pos(piv_sub(cb, piv_mk(clo, chi)), sl);
+    long long lo_a = Emin, hi_a = Emax;
+    int rbox = piv_ok(e_iv) ? pm_int_box(e_iv.lo, e_iv.hi, Emin, Emax, &lo_a, &hi_a) : -1;
+    if(rbox < 0){ any_unbounded = 1; break; }
+    if(rbox == 0){
+      if(mask_io && bit_list[a]) *mask_io &= ~bit_list[a];
+      continue;
+    }
+    if(lo_a < hull_lo) hull_lo = lo_a;
+    if(hi_a > hull_hi) hull_hi = hi_a;
+  }
+  if(any_unbounded) return 0;
+  if(hull_lo > hull_hi){
+    pm_window_skipped_cnt += (Emax - Emin + 1);
+    *pEmin = Emax + 1; *pEmax = Emin - 1;
+    return 1;
+  }
+  long long skip = (hull_lo - Emin) + (Emax - hull_hi);
+  if(skip > 0) pm_window_skipped_cnt += skip;
+  *pEmin = hull_lo; *pEmax = hull_hi;
+  return 0;
+}
+
+// ========================================================================================================
+// Section 4: One tail quadratic for all siblings (shared rows, cheap dual, completed squares,
+//            convex residual window, and certified B1 endpoint-first)
+// ========================================================================================================
+
+// Build shared exact affine tail rows once per parent (k = n+1 .. 2n-1).
+static int pm_rows_ensure(int n, long long E0, __int128 x0){
+  if(!pm_inited_ || n < 2 || n >= PM_MAXN || n > t - 2) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  if(!pm_prefix_matches(fr, n)) return 0;
+  if(fr->rows_built) return fr->rows_ok;
+  fr->rows_built = 1;
+  fr->rows_ok = 0;
+  pm_row_build_cnt++;
+  int u = t - n;
+  if(u < 1 || u > TPU) return 0;
+  fr->tail_E0 = E0;
+  fr->tail_x0 = x0;
+  for(int i=0; i<u; i++){
+    __int128 bx;
+    if(__builtin_mul_overflow(ibinom_[2*t][n + 1 + i], (__int128)L, &bx)){ pm_ovf_cnt++; return 0; }
+    piv_t bv = piv_i128(bx);
+    if(!piv_ok(bv) || !(bv.hi < 4.0e15)) return 0;
+    fr->tail_Bhi[i] = bv.hi;
+  }
+  a6r_rows(n, 2*n - 1, &fr->tail_R);
+  if(fr->tail_R.kok <= n) return 0;
+  fr->rows_ok = 1;
+  return 1;
+}
+
+// Row k in binary64 intervals for A_n = x0 + X and case (ia, dl): c_k + o_k = bb + gx*X + sum_i G[i]*y_i.
+static int pm_row_piv(const a6r_t *R, int n, int k, __int128 x0, int ia, int dl, piv_t *bb, piv_t *gx, piv_t *G){
+  int u = t - n, ovf = 0, oo = (dl ? ((k & 1) ? -1 : 1) : 0) + ia;
+  __int128 x, b;
+  if(k <= n || k > R->kok || k >= 64 || ipowL_[k] <= 0) return 0;
+  ovf |= __builtin_mul_overflow(R->g[k][0], x0, &x);
+  ovf |= __builtin_add_overflow(R->base[k], x, &b);
+  ovf |= __builtin_mul_overflow((__int128)2, b, &b);
+  ovf |= __builtin_mul_overflow((__int128)oo, ipowL_[k], &x);
+  ovf |= __builtin_add_overflow(b, x, &b);
+  if(ovf){ pm_ovf_cnt++; return 0; }
+  *bb = piv_div_pos(piv_i128(b), piv_mul(piv_pt(2.0), pm_ipL_[k]));
+  *gx = piv_div_pos(piv_i128(R->g[k][0]), pm_ipL_[k]);
+  if(!piv_ok(*bb) || !piv_ok(*gx)) return 0;
+  for(int i=0; i<u; i++){
+    G[i] = piv_div_pos(piv_i128(R->g[k][i + 1]), pm_ipL_[k]);
+    if(!piv_ok(G[i])) return 0;
+  }
+  return 1;
+}
+
+// Section 4: Cheap dual parent setup from shared rows and actual finite lb, lg dyadics.
+static void pm_dual_parent(int n, int q, int v, int ia, int dl){
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_dual_p_t *dp = &fr->dual_p[q][v];
+  if(dp->built && dp->ia == ia && dp->dl == dl) return;
+  dp->built = 1; dp->ok = 0; dp->ia = ia; dp->dl = dl;
+  if(q < 0 || q >= tp_nm || v < 0 || v >= 2) return;
+  int m = tp_mem_[q], u = t - n;
+  dp->m = m;
+  if(m < 0 || m >= ck_nb || !a6_mem_[m].ok || u < 1 || u > TPU) return;
+  a6t_rec_t *tr = &a6t_[n][q][v];
+  if(!tr->have) return;
+  if(!pm_rows_ensure(n, fr->tail_E0, tr->x0)) return;
+  dp->nr = tr->nr;
+  for(int i=0; i<u; i++) dp->Bhi[i] = fr->tail_Bhi[i];
+  piv_t z = piv_pt(0.0);
+  dp->N0 = dp->N1 = dp->N2 = dp->D0 = dp->D1 = dp->D2 = z;
+  for(int i=0; i<u; i++) dp->E0[i] = dp->E1[i] = z;
+  for(int a=0; a<tr->nr; a++){
+    int k = tr->k[a];
+    dp->k[a] = (unsigned char)k;
+    double wlo = (k < 64) ? a6_mem_[m].w_lo[k] : 0.0;
+    double lb = (double)tr->lb[a], lg = (double)tr->lg[a];
+    if(!isfinite(lb) || !isfinite(lg)) return;
+    if(!(wlo > 0.0) || (lb == 0.0 && lg == 0.0)) continue;
+    piv_t bb, gx, G[TPU], LB = piv_pt(lb), LG = piv_pt(lg), W = piv_pt(wlo);
+    if(!pm_row_piv(&fr->tail_R, n, k, tr->x0, ia, dl, &bb, &gx, G)) return;
+    dp->N0 = piv_add(dp->N0, piv_mul(LB, bb));
+    dp->N1 = piv_add(dp->N1, piv_add(piv_mul(LB, gx), piv_mul(LG, bb)));
+    dp->N2 = piv_add(dp->N2, piv_mul(LG, gx));
+    for(int i=0; i<u; i++){
+      dp->E0[i] = piv_add(dp->E0[i], piv_mul(LB, G[i]));
+      dp->E1[i] = piv_add(dp->E1[i], piv_mul(LG, G[i]));
+    }
+    dp->D0 = piv_add(dp->D0, piv_div_pos(piv_sqr(LB), W));
+    dp->D1 = piv_add(dp->D1, piv_div_pos(piv_mul(LB, LG), W));
+    dp->D2 = piv_add(dp->D2, piv_div_pos(piv_sqr(LG), W));
+  }
+  if(!piv_ok(dp->N0) || !piv_ok(dp->N1) || !piv_ok(dp->N2) ||
+     !piv_ok(dp->D0) || !piv_ok(dp->D1) || !piv_ok(dp->D2)) return;
+  double e0s = 0.0, e1s = 0.0;
+  for(int i=0; i<u; i++){
+    if(!piv_ok(dp->E0[i]) || !piv_ok(dp->E1[i])) return;
+    e0s = pm_up(e0s + pm_up(piv_abs_hi(dp->E0[i]) * dp->Bhi[i]));
+    e1s = pm_up(e1s + pm_up(piv_abs_hi(dp->E1[i]) * dp->Bhi[i]));
+  }
+  if(!isfinite(e0s) || !isfinite(e1s)) return;
+  dp->e0_sum = e0s; dp->e1_sum = e1s;
+  dp->ok = 1;
+}
+
+// Certified dual penalty lower bound for child E (cached across all three tail/lattice exits).
+static int pm_dual_pen_lo(int n, int q, int v, int ia, int dl, double *pen_out){
+  if(!pm_inited_ || n < 2 || n >= PM_MAXN || q < 0 || q >= tp_nm || v < 0 || v >= 2) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || ch->E != E_[n] || !ch->mom_ok) return 0;
+  if(ch->dual_done[q][v] && fr->dual_p[q][v].ia == ia && fr->dual_p[q][v].dl == dl){
+    if(ch->dual_ok[q][v]){ *pen_out = ch->dual_pen[q][v]; return 1; }
+    return 0;
+  }
+  ch->dual_done[q][v] = 1; ch->dual_ok[q][v] = 0;
+  pm_dual_parent(n, q, v, ia, dl);
+  pm_dual_p_t *dp = &fr->dual_p[q][v];
+  if(!dp->ok) return 0;
+  pm_dual_cnt++;
+  a6t_rec_t *tr = &a6t_[n][q][v];
+  __int128 X;
+  if(__builtin_sub_overflow(ch->A_n, tr->x0, &X) || X > ((__int128)1 << 52) || X < -((__int128)1 << 52)) return 0;
+  double xd = (double)(long long)X;
+  piv_t x = piv_pt(xd), x2 = piv_sqr(x);
+  piv_t num_iv = piv_add(piv_add(dp->N0, piv_mul(dp->N1, x)), piv_mul(dp->N2, x2));
+  piv_t den_iv = piv_add(piv_add(dp->D0, piv_mul(piv_mul(piv_pt(2.0), dp->D1), x)), piv_mul(dp->D2, x2));
+  if(!piv_ok(num_iv) || !piv_ok(den_iv) || !(den_iv.hi > 0.0)) return 0;
+  double p_lo = piv_abs_lo(num_iv);
+  // Compute both fast pre-summed and tighter column-by-column lower bound (all columns mandatory!)
+  double a_col = p_lo;
+  int u = t - n;
+  for(int i=0; i<u; i++){
+    double ei = piv_abs_hi(piv_add(dp->E0[i], piv_mul(dp->E1[i], x)));
+    a_col = pm_dn(a_col - pm_up(ei * dp->Bhi[i]));
+  }
+  if(!(a_col > 0.0)) return 0;
+  double pl = pm_dn(pm_dn(a_col * a_col) / den_iv.hi);
+  if(!(pl > 0.0) || !isfinite(pl)) return 0;
+  ch->dual_pen[q][v] = pl;
+  ch->dual_ok[q][v] = 1;
+  *pen_out = pl;
+  return 1;
+}
+
+// Section 4: Completed squares per parent (eliminates real y_0..y_{u-1} in intervals once per parent).
+static void pm_factor_parent(int n, int q, int v, int ia, int dl){
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_fac_p_t *fc = &fr->fac_p[q][v];
+  if(fc->built && fc->ia == ia && fc->dl == dl) return;
+  fc->built = 1; fc->ok = 0; fc->ia = ia; fc->dl = dl;
+  if(q < 0 || q >= tp_nm || v < 0 || v >= 2) return;
+  int m = tp_mem_[q], u = t - n;
+  fc->u = u; fc->m = m;
+  if(m < 0 || m >= ck_nb || !a6_mem_[m].ok || u < 1 || u > TPU) return;
+  if(!fr->rows_ok) return;
+  int dim = u + 2;
+  piv_t H[TPU+2][TPU+2];
+  for(int i=0; i<dim; i++) for(int j=0; j<dim; j++) H[i][j] = piv_pt(0.0);
+  int used_rows = 0;
+  for(int k=n+1; k<=fr->tail_R.kok && k<64; k++){
+    double wlo = a6_mem_[m].w_lo[k];
+    if(!(wlo > 0.0)) continue;
+    piv_t bb, gx, G[TPU], col[TPU+2];
+    if(!pm_row_piv(&fr->tail_R, n, k, fr->tail_x0, ia, dl, &bb, &gx, G)) return;
+    for(int i=0; i<u; i++) col[i] = G[i];
+    col[u] = gx; col[u + 1] = bb;
+    piv_t W = piv_pt(wlo);
+    for(int i=0; i<dim; i++){
+      piv_t wci = piv_mul(W, col[i]);
+      H[i][i] = piv_add(H[i][i], piv_mul(W, piv_sqr(col[i])));
+      for(int j=i+1; j<dim; j++) H[i][j] = piv_add(H[i][j], piv_mul(wci, col[j]));
+    }
+    used_rows++;
+  }
+  if(used_rows < u){ pm_rank_fail_cnt++; return; }
+  for(int i=0; i<dim; i++){
+    for(int j=i; j<dim; j++){
+      if(!piv_ok(H[i][j])) return;
+      H[j][i] = H[i][j];
+    }
+  }
+  // Eliminate integer coordinates i = 0..u-1; never require positive pivots on columns u (X) or u+1 (1).
+  for(int i=0; i<u; i++){
+    if(!piv_ok(H[i][i]) || !(H[i][i].lo > 0.0)){ pm_rank_fail_cnt++; return; }
+    fc->d[i] = H[i][i];
+    for(int j=i+1; j<dim; j++){
+      fc->R[i][j] = piv_div_pos(H[i][j], fc->d[i]);
+      if(!piv_ok(fc->R[i][j])){ pm_rank_fail_cnt++; return; }
+    }
+    for(int j=i+1; j<dim; j++){
+      H[j][j] = piv_sub(H[j][j], piv_div_pos(piv_sqr(H[i][j]), fc->d[i]));
+      if(!piv_ok(H[j][j])){ pm_rank_fail_cnt++; return; }
+      for(int k=j+1; k<dim; k++){
+        H[j][k] = piv_sub(H[j][k], piv_mul(H[i][j], fc->R[i][k]));
+        if(!piv_ok(H[j][k])){ pm_rank_fail_cnt++; return; }
+        H[k][j] = H[j][k];
+      }
+    }
+  }
+  fc->q2 = H[u][u];
+  fc->q1 = H[u][u + 1];
+  fc->q0 = H[u + 1][u + 1];
+  if(!piv_ok(fc->q2) || !piv_ok(fc->q1) || !piv_ok(fc->q0)) return;
+  fc->ok = 1;
+  pm_factor_cnt++;
+}
+
+// Evaluate completed-squares real residual lower bound q(X)_lo >= 0.
+static inline int pm_fac_q_lo(const pm_fac_p_t *fc, double xd, double *q_lo_out){
+  piv_t x = piv_pt(xd), x2 = piv_sqr(x);
+  piv_t q = piv_add(piv_add(piv_mul(fc->q2, x2), piv_mul(piv_mul(piv_pt(2.0), fc->q1), x)), fc->q0);
+  if(!piv_ok(q)) return 0;
+  *q_lo_out = (q.lo > 0.0) ? q.lo : 0.0;
+  return 1;
+}
+
+// Section 4: Fast certified tail test for case (ia, dl) using dual and completed-square residual (max, never sum).
+static int pm_tail_case_dead(int n, int v, int ia, int dl, int use_q){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 2 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || ch->E != E_[n] || !ch->mom_ok) return 0;
+  if(use_q) pm_ensure_q(fr);
+  if(ch->req_dead[ia][dl]) return 1;
+  double R_lo = use_q ? ch->req_lo[ia][dl] : pm_req0_lo_[ia][dl];
+  int v_bank = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+  pm_ensure_tp_bank(fr, v_bank);
+  for(int q=0; q<tp_nm; q++){
+    int m = tp_mem_[q];
+    if(m < 0 || m >= ck_nb || !a6_mem_[m].ok || !ch->loss_ok[v_bank][m]) continue;
+    double U_m = pm_up(a6_mem_[m].c_hi_d[dl][ia] - ch->loss[v_bank][m]);
+    if(!isfinite(U_m)) continue;
+    double S = pm_up(U_m - R_lo);
+    if(S < 0.0) return 1;
+    double best_pen = 0.0;
+    double pen_d = 0.0;
+    if(pm_dual_pen_lo(n, q, v, ia, dl, &pen_d) && pen_d > best_pen) best_pen = pen_d;
+    if(fr->fac_p[q][v].built && fr->fac_p[q][v].ok && fr->fac_p[q][v].ia == ia && fr->fac_p[q][v].dl == dl){
+      __int128 X;
+      if(!__builtin_sub_overflow(ch->A_n, fr->tail_x0, &X) && X <= ((__int128)1 << 52) && X >= -((__int128)1 << 52)){
+        double qlo = 0.0;
+        if(pm_fac_q_lo(&fr->fac_p[q][v], (double)(long long)X, &qlo) && qlo > best_pen) best_pen = qlo;
+      }
+    }
+    if(best_pen > S) return 1;
+  }
+  return 0;
+}
+
+// Section 4: Checked Newton continuation at a surviving lattice leaf (tests ALL tail rows k=n+1..2t-1
+// against the ORIGINAL unpenalized slack S_orig; never adds squares again). Returns 0 if dead, 1 if alive.
+static int pm_lat_leaf_alive(const pm_frame_t *fr, int m, int ia, int dl, double S_orig, const long long *y){
+  pm_leaf_cnt++;
+  int n = fr->n, u = t - n, N = 2*t, kl = (N - 1 > 63) ? 63 : (N - 1), ovf = 0;
+  if(N > 62 || !fr->parent_ok || !fr->ch.mom_ok) return 1;
+  __int128 A[64], S[64], x, acc;
+  A[0] = (__int128)L; S[0] = (__int128)N;
+  for(int j=1; j<n; j++){ A[j] = fr->A_par[j]; S[j] = fr->S_par[j]; }
+  A[n] = fr->ch.A_n; S[n] = fr->ch.S_n;
+  for(int i=0; i<u; i++) A[n + 1 + i] = (__int128)y[i];
+  for(int j=t+1; j<=N; j++) A[j] = A[N - j];
+  double tl = 0.0;
+  for(int k=n+1; k<=kl; k++){
+    if(ipowL_[k] <= 0) break;
+    ovf |= __builtin_mul_overflow((__int128)k, A[k], &x);
+    ovf |= __builtin_mul_overflow(x, ipowL_[k - 1], &acc);
+    for(int i=1; i<k; i++){
+      ovf |= __builtin_mul_overflow(A[i], ipowL_[i - 1], &x);
+      ovf |= __builtin_mul_overflow(x, S[k - i], &x);
+      ovf |= __builtin_add_overflow(acc, x, &acc);
+    }
+    ovf |= __builtin_sub_overflow((__int128)0, acc, &S[k]);
+    if(ovf) break;
+    double wlo = a6_mem_[m].w_lo[k];
+    if(!(wlo > 0.0)) continue;
+    double x2lo = 0.0;
+    if(!pm_x2_lo(k, S[k], dl, ia, &x2lo)) continue;
+    tl = pm_dn(tl + pm_dn(wlo * x2lo));
+    if(tl > S_orig) return 0;
+  }
+  return 1;
+}
+
+// Section 4: Completed-squares integer lattice DFS (returns 1 if a point may survive or budget hit, 0 if PROVEN dead).
+static int pm_lat_dfs(const pm_frame_t *fr, const pm_fac_p_t *fc, int ia, int dl,
+                      double xd, double S_orig, int z, double T_rem, long long *y, int *budget){
+  if(z < 0) return pm_lat_leaf_alive(fr, fc->m, ia, dl, S_orig, y);
+  if(!(T_rem >= 0.0) || !isfinite(T_rem)) return 1;
+  int u = fc->u;
+  piv_t s = piv_add(piv_mul(fc->R[z][u], piv_pt(xd)), fc->R[z][u + 1]);
+  for(int j=z+1; j<u; j++) s = piv_add(s, piv_mul(fc->R[z][j], piv_pt((double)y[j])));
+  if(!piv_ok(s) || !(fc->d[z].lo > 0.0)) return 1;
+  double rad = pm_up(sqrt(pm_up(T_rem / fc->d[z].lo)));
+  if(!isfinite(rad)) return 1;
+  long long bl = (long long)floor(fr->tail_Bhi[z]);
+  long long ylo = 0, yhi = -1;
+  int rbox = pm_int_box(pm_dn(-s.hi - rad), pm_up(-s.lo + rad), -bl, bl, &ylo, &yhi);
+  if(rbox < 0) return 1;
+  if(rbox == 0) return 0;
+  // Trial center affects enumeration order only
+  double xcd = round(-0.5 * (s.lo + s.hi));
+  long long xc = (xcd < (double)ylo) ? ylo : ((xcd > (double)yhi) ? yhi : (long long)xcd);
+  for(long long step = 0; ; step++){
+    long long cands[2]; int nc = 0;
+    if(step == 0){ cands[nc++] = xc; }
+    else {
+      if(xc + step <= yhi) cands[nc++] = xc + step;
+      if(xc - step >= ylo) cands[nc++] = xc - step;
+    }
+    if(nc == 0) break;
+    for(int ci=0; ci<nc; ci++){
+      if(--(*budget) <= 0){ pm_budget_cnt++; return 1; }
+      pm_lat_visit_cnt++;
+      long long yv = cands[ci];
+      piv_t diff = piv_add(piv_pt((double)yv), s);
+      double da = piv_abs_lo(diff);
+      double cost = (da > 0.0) ? pm_dn(fc->d[z].lo * pm_dn(da * da)) : 0.0;
+      if(!(cost >= 0.0)) cost = 0.0;
+      double T_next = pm_up(T_rem - cost);
+      if(T_next < 0.0) continue;
+      y[z] = yv;
+      if(pm_lat_dfs(fr, fc, ia, dl, xd, S_orig, z - 1, T_next, y, budget)) return 1;
+      if(*budget <= 0) return 1;
+    }
+  }
+  return 0;
+}
+
+// Section 4: Fast certified lattice decision for case (ia, dl) at variant v (returns 1 ONLY if PROVEN dead).
+static int pm_lat_case_dead(int n, int v, int ia, int dl){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 2 || n >= PM_MAXN || tp_nm < 1 || v < 0 || v >= 2) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid || ch->E != E_[n] || !ch->mom_ok) return 0;
+  int m = tp_mem_[0];
+  int v_bank = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+  pm_ensure_tp_bank(fr, v_bank);
+  if(m < 0 || m >= ck_nb || !a6_mem_[m].ok || !ch->loss_ok[v_bank][m]) return 0;
+  pm_ensure_q(fr);
+  if(ch->req_dead[ia][dl]) return 1;
+  double U_m = pm_up(a6_mem_[m].c_hi_d[dl][ia] - ch->loss[v_bank][m]);
+  if(!isfinite(U_m)) return 0;
+  double S = pm_up(U_m - ch->req_lo[ia][dl]);
+  if(S < 0.0) return 1;
+  // Check standalone dual first (cached)
+  double pen_d = 0.0;
+  if(pm_dual_pen_lo(n, 0, v, ia, dl, &pen_d) && pen_d > S) return 1;
+  // Ensure completed-square factorization for parent
+  if(!fr->rows_ok) return 0;
+  pm_factor_parent(n, 0, v, ia, dl);
+  pm_fac_p_t *fc = &fr->fac_p[0][v];
+  if(!fc->ok) return 0;
+  __int128 X;
+  if(__builtin_sub_overflow(ch->A_n, fr->tail_x0, &X) || X > ((__int128)1 << 52) || X < -((__int128)1 << 52)) return 0;
+  double xd = (double)(long long)X, q_lo = 0.0;
+  if(!pm_fac_q_lo(fc, xd, &q_lo)) return 0;
+  if(q_lo > S) return 1;
+  // Subtract ONLY q_lo from original slack S (never also deduct pen_d!)
+  double T0 = pm_up(S - q_lo);
+  if(T0 < 0.0) return 1;
+  long long y[TPU];
+  int budget = A6L_BUDGET;
+  return !pm_lat_dfs(fr, fc, ia, dl, xd, S, fc->u - 1, T0, y, &budget);
+}
+
+// Section 7: Convex residual window on parent box using q(X(E)) + W_n (c_n(E) + o_n)^2 vs parent slack S_par.
+// Evaluates f(E) and its E-derivative f'(E) in intervals; returns 1 if f(E)_lo > S_par and side-derivative certifies ray.
+static int pm_res_ray_dead(const pm_frame_t *fr, const pm_fac_p_t *fc, int ia, int dl,
+                           double S_par, long long Eb, int side){
+  int n = fr->n, m = fc->m;
+  if(!(fc->q2.lo >= 0.0)) return 0;                         // require certified convexity
+  __int128 An, Sn; piv_t cn;
+  if(pm_moment_eval(fr, Eb, &An, &Sn, &cn) != 1) return 0;
+  __int128 X;
+  if(__builtin_sub_overflow(An, fr->tail_x0, &X) || X > ((__int128)1 << 52) || X < -((__int128)1 << 52)) return 0;
+  double xd = (double)(long long)X;
+  piv_t x = piv_pt(xd), x2 = piv_sqr(x);
+  piv_t q = piv_add(piv_add(piv_mul(fc->q2, x2), piv_mul(piv_mul(piv_pt(2.0), fc->q1), x)), fc->q0);
+  if(!piv_ok(q)) return 0;
+  double qlo = (q.lo > 0.0) ? q.lo : 0.0;
+  // Add level-n term W_n (c_n(E) + o_n)^2
+  double wn = a6_mem_[m].w_lo[n];
+  double oo = 0.5 * (double)((dl ? ((n & 1) ? -1 : 1) : 0) + ia);
+  piv_t z = piv_add(cn, piv_pt(oo));
+  piv_t z2 = piv_sqr(z);
+  if(!piv_ok(z) || !piv_ok(z2)) return 0;
+  double flo = pm_dn(qlo + pm_dn(wn * z2.lo));
+  if(!(flo > S_par)) return 0;
+  // Outward derivative in E: X'(E) = (-1)^n, c_n'(E) = (-1)^{n+1} n / L
+  piv_t dq_dx = piv_mul(piv_pt(2.0), piv_add(piv_mul(fc->q2, x), fc->q1));
+  piv_t df_q = (n & 1) ? piv_neg(dq_dx) : dq_dx;
+  piv_t sl = piv_div_pos(piv_pt((double)(2 * n)), piv_pt((double)L));
+  piv_t df_n = piv_mul(piv_mul(piv_pt(wn), sl), z);
+  if(!(n & 1)) df_n = piv_neg(df_n);
+  piv_t df = piv_add(df_q, df_n);
+  if(!piv_ok(df)) return 0;
+  // side < 0 kills all E <= Eb when f'(Eb) <= 0; side > 0 kills all E >= Eb when f'(Eb) >= 0
+  return (side < 0) ? (df.hi <= 0.0) : (df.lo >= 0.0);
+}
+
+static int pm_parent_res_window(int n, int tp_nv, const int *tp_vA, const int *tp_vD,
+                                const int *tp_bit, int *mask_io, long long *pEmin, long long *pEmax){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 2 || n >= PM_MAXN || tp_nm < 1 || tp_nv < 1) return 0;
+  long long Emin = *pEmin, Emax = *pEmax;
+  if(Emax < Emin || (Emax - Emin + 1) < 6) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_frame_t *anc = &pm_fr_[n - 1];
+  if(!fr->rows_ok || !pm_prefix_matches(anc, n - 1) || !anc->ch.valid || anc->ch.E != E_[n - 1]) return 0;
+  int m = tp_mem_[0];
+  if(m < 0 || m >= ck_nb || !a6_mem_[m].ok) return 0;
+  long long hull_lo = Emax + 1, hull_hi = Emin - 1;
+  for(int v=0; v<tp_nv; v++){
+    if(mask_io && tp_bit && !(*mask_io & tp_bit[v])) continue;
+    int ia = tp_vA[v], dl = tp_vD[v];
+    int v_bank = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+    if(!anc->ch.loss_ok[v_bank][m]){ hull_lo = Emin; hull_hi = Emax; break; }
+    double U_par = pm_up(a6_mem_[m].c_hi_d[dl][ia] - anc->ch.loss[v_bank][m]);
+    double S_par = pm_up(U_par - pm_req0_lo_[ia][dl]);
+    if(!isfinite(S_par)){ hull_lo = Emin; hull_hi = Emax; break; }
+    if(S_par < 0.0){ if(mask_io && tp_bit) *mask_io &= ~tp_bit[v]; continue; }
+    pm_factor_parent(n, 0, v, ia, dl);
+    pm_fac_p_t *fc = &fr->fac_p[0][v];
+    if(!fc->ok || !(fc->q2.lo >= 0.0)){ hull_lo = Emin; hull_hi = Emax; break; }
+    long long lo_v = Emin, hi_v = Emax;
+    // Trim from left edge Emin if dead with nonpositive derivative
+    if(pm_res_ray_dead(fr, fc, ia, dl, S_par, lo_v, -1)){
+      long long a = lo_v, b = hi_v;
+      if(pm_res_ray_dead(fr, fc, ia, dl, S_par, b, -1)){
+        lo_v = hi_v + 1;
+      } else {
+        while(b - a > 1){
+          long long mid = a + (b - a) / 2;
+          if(pm_res_ray_dead(fr, fc, ia, dl, S_par, mid, -1)) a = mid; else b = mid;
+        }
+        lo_v = a + 1;
+      }
+    }
+    // Trim from right edge Emax if dead with nonnegative derivative
+    if(lo_v <= hi_v && pm_res_ray_dead(fr, fc, ia, dl, S_par, hi_v, +1)){
+      long long a = lo_v, b = hi_v;
+      if(pm_res_ray_dead(fr, fc, ia, dl, S_par, a, +1)){
+        hi_v = lo_v - 1;
+      } else {
+        while(b - a > 1){
+          long long mid = a + (b - a) / 2;
+          if(pm_res_ray_dead(fr, fc, ia, dl, S_par, mid, +1)) b = mid; else a = mid;
+        }
+        hi_v = b - 1;
+      }
+    }
+    if(lo_v > hi_v){
+      if(mask_io && tp_bit) *mask_io &= ~tp_bit[v];
+      continue;
+    }
+    if(lo_v < hull_lo) hull_lo = lo_v;
+    if(hi_v > hull_hi) hull_hi = hi_v;
+  }
+  if(hull_lo > hull_hi){
+    pm_res_window_skipped_cnt += (Emax - Emin + 1);
+    *pEmin = Emax + 1; *pEmax = Emin - 1;
+    return 1;
+  }
+  long long skip = (hull_lo - Emin) + (Emax - hull_hi);
+  if(skip > 0) pm_res_window_skipped_cnt += skip;
+  *pEmin = hull_lo; *pEmax = hull_hi;
+  return 0;
+}
+
+// ---- Section 4: Certified B1 Endpoint-First from the same shared rows ----
+// Unimodular integer coordinate substitution:
+//   m = E_t = A(-1) = 2 sum_{j<t} (-1)^j A_j + (-1)^t A_t = href + (-1)^t b0,
+//   where href = 2 sum_{j<=n} (-1)^j A_j and b0 = A_t + 2 sum_{i=0}^{u-2} (-1)^{u-1-i} y_i.
+// Thus A_t = b0 - 2 sum_{i=0}^{u-2} (-1)^{u-1-i} y_i, and
+//   r = b + g X + sum_{i=0}^{u-2} (G_i - 2 (-1)^{u-1-i} G_{u-1}) y_i + G_{u-1} b0.
+// Eliminating y_0..y_{u-2} in intervals and completing the b0 square last yields the exact inequality
+//   r^T W r >= q_ep(X) + d_b (b0 + r_bx X + r_b1)^2,
+// without any orthogonality assumption on QR, unsafe casts, or double charging.
+static void pm_ep_parent(int n, int q){
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_ep_p_t *ep = &fr->ep_p[q];
+  if(ep->built) return;
+  ep->built = 1; ep->ok = 0;
+  int u = t - n;
+  if(mode != MODE_B1 || !ep_on || u < 2 || u > 4 || q < 0 || q >= tp_nm || !fr->rows_ok || !fr->parent_ok) return;
+  int m = tp_mem_[q];
+  ep->u = u; ep->m = m;
+  if(m < 0 || m >= ck_nb || !a6_mem_[m].ok) return;
+  // Exact checked href0 = 2 sum_{j=0}^{n-1} (-1)^j A_j + 2 (-1)^n x0
+  __int128 href0 = 0, term; int ovf = 0;
+  for(int j=0; j<n; j++){
+    ovf |= __builtin_mul_overflow((__int128)2, fr->A_par[j], &term);
+    if(j & 1) ovf |= __builtin_sub_overflow(href0, term, &href0);
+    else      ovf |= __builtin_add_overflow(href0, term, &href0);
+  }
+  ovf |= __builtin_mul_overflow((__int128)2, fr->tail_x0, &term);
+  if(n & 1) ovf |= __builtin_sub_overflow(href0, term, &href0);
+  else      ovf |= __builtin_add_overflow(href0, term, &href0);
+  if(ovf){ pm_ovf_cnt++; return; }
+  ep->href0 = href0;
+
+  int dim = u + 2;
+  piv_t H[6][6];
+  for(int i=0; i<dim; i++) for(int j=0; j<dim; j++) H[i][j] = piv_pt(0.0);
+  int used_rows = 0;
+  for(int k=n+1; k<=fr->tail_R.kok && k<64; k++){
+    double wlo = a6_mem_[m].w_lo[k];
+    if(!(wlo > 0.0)) continue;
+    piv_t bb, gx, G[TPU], col[6];
+    if(!pm_row_piv(&fr->tail_R, n, k, fr->tail_x0, 0, 1, &bb, &gx, G)) return;
+    for(int i=0; i<u-1; i++){
+      double sgn = ((u - 1 - i) & 1) ? 2.0 : -2.0;
+      col[i] = piv_add(G[i], piv_mul(piv_pt(sgn), G[u - 1]));
+      if(!piv_ok(col[i])) return;
+    }
+    col[u - 1] = G[u - 1];                                  // b0 column (eliminated last!)
+    col[u] = gx;                                            // X column
+    col[u + 1] = bb;                                        // constant column
+    piv_t W = piv_pt(wlo);
+    for(int i=0; i<dim; i++){
+      piv_t wci = piv_mul(W, col[i]);
+      H[i][i] = piv_add(H[i][i], piv_mul(W, piv_sqr(col[i])));
+      for(int j=i+1; j<dim; j++) H[i][j] = piv_add(H[i][j], piv_mul(wci, col[j]));
+    }
+    used_rows++;
+  }
+  if(used_rows < u){ pm_rank_fail_cnt++; return; }
+  for(int i=0; i<dim; i++) for(int j=i; j<dim; j++){ if(!piv_ok(H[i][j])) return; H[j][i] = H[i][j]; }
+  // Eliminate y_0 .. y_{u-2} first, then complete b0 (index u-1) last
+  for(int i=0; i<u; i++){
+    if(!piv_ok(H[i][i]) || !(H[i][i].lo > 0.0)){ pm_rank_fail_cnt++; return; }
+    piv_t di = H[i][i];
+    piv_t row_R[6];
+    for(int j=i+1; j<dim; j++){
+      row_R[j] = piv_div_pos(H[i][j], di);
+      if(!piv_ok(row_R[j])){ pm_rank_fail_cnt++; return; }
+    }
+    if(i == u - 1){
+      ep->d_b = di;
+      ep->r_bx = row_R[u];
+      ep->r_b1 = row_R[u + 1];
+    }
+    for(int j=i+1; j<dim; j++){
+      H[j][j] = piv_sub(H[j][j], piv_div_pos(piv_sqr(H[i][j]), di));
+      if(!piv_ok(H[j][j])){ pm_rank_fail_cnt++; return; }
+      for(int k=j+1; k<dim; k++){
+        H[j][k] = piv_sub(H[j][k], piv_mul(H[i][j], row_R[k]));
+        if(!piv_ok(H[j][k])){ pm_rank_fail_cnt++; return; }
+        H[k][j] = H[j][k];
+      }
+    }
+  }
+  ep->q2 = H[u][u]; ep->q1 = H[u][u + 1]; ep->q0 = H[u + 1][u + 1];
+  if(!piv_ok(ep->q2) || !piv_ok(ep->q1) || !piv_ok(ep->q0)) return;
+  ep->ok = 1;
+}
+
+// Certified B1 endpoint-first check for candidate E at depth n. Returns 1 ONLY if PROVEN dead.
+static int pm_ep_check(int n, long long E){
+  if(!pm_inited_ || !pm_F0_ok_ || mode != MODE_B1 || !ep_on || tp_nm < 1) return 0;
+  int u = t - n;
+  if(u < 2 || u > 4 || n < 2 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!fr->rows_ok || !ch->valid || ch->E != E || !ch->mom_ok) return 0;
+  __int128 X;
+  if(__builtin_sub_overflow(ch->A_n, fr->tail_x0, &X) || X > ((__int128)1 << 52) || X < -((__int128)1 << 52)) return 0;
+  double xd = (double)(long long)X;
+  piv_t x = piv_pt(xd), x2 = piv_sqr(x);
+  // Exact box 1 <= m <= L * 4^t for m = E_t = href + (-1)^t b0
+  __int128 m_max;
+  if(__builtin_mul_overflow((__int128)L, ipow4_[t], &m_max)) return 0;
+  int act_q[4], nact = 0;
+  double q_lo_a[4], Um_a[4];
+  piv_t sb_a[4];
+  long long blo = -(1LL << 52), bhi = (1LL << 52);
+  __int128 href = 0; int have_href = 0;
+  pm_ensure_tp_bank(fr, 1);
+  for(int q=0; q<tp_nm; q++){
+    pm_ep_parent(n, q);
+    pm_ep_p_t *ep = &fr->ep_p[q];
+    if(!ep->ok) continue;
+    if(!have_href){
+      __int128 d2;
+      if(__builtin_mul_overflow((__int128)2, (__int128)(E - fr->tail_E0), &d2) ||
+         __builtin_add_overflow(ep->href0, d2, &href)){ pm_ovf_cnt++; return 0; }
+      __int128 bx_lo = (t & 1) ? (href - m_max) : ((__int128)1 - href);
+      __int128 bx_hi = (t & 1) ? (href - (__int128)1) : (m_max - href);
+      if(bx_lo < -((__int128)1 << 52) || bx_hi > ((__int128)1 << 52)) return 0;
+      if((long long)bx_lo > blo) blo = (long long)bx_lo;
+      if((long long)bx_hi < bhi) bhi = (long long)bx_hi;
+      have_href = 1;
+    }
+    int m = ep->m;
+    if(!ch->loss_ok[1][m]) continue;
+    double U_m = pm_up(a6_mem_[m].c_hi_d[1][0] - ch->loss[1][m]);
+    if(!isfinite(U_m)) continue;
+    double S0 = pm_up(U_m - pm_req0_lo_[0][1]);              // fresh unpenalized slack against R(0)
+    if(S0 < 0.0){ pm_ep_dead_cnt++; return 1; }
+    piv_t qiv = piv_add(piv_add(piv_mul(ep->q2, x2), piv_mul(piv_mul(piv_pt(2.0), ep->q1), x)), ep->q0);
+    piv_t sb = piv_add(piv_mul(ep->r_bx, x), ep->r_b1);
+    if(!piv_ok(qiv) || !piv_ok(sb)) continue;
+    double qlo = (qiv.lo > 0.0) ? qiv.lo : 0.0;
+    double Tb = pm_up(S0 - qlo);
+    if(Tb < 0.0){ pm_ep_dead_cnt++; return 1; }
+    double rad = pm_up(sqrt(pm_up(Tb / ep->d_b.lo)));
+    if(!isfinite(rad)) continue;
+    long long lq = 0, hq = -1;
+    int rbox = pm_int_box(pm_dn(-sb.hi - rad), pm_up(-sb.lo + rad), blo, bhi, &lq, &hq);
+    if(rbox < 0) continue;
+    if(rbox == 0){ pm_ep_dead_cnt++; return 1; }
+    if(lq > blo) blo = lq;
+    if(hq < bhi) bhi = hq;
+    act_q[nact] = q; q_lo_a[nact] = qlo; Um_a[nact] = U_m; sb_a[nact] = sb; nact++;
+  }
+  if(nact == 0) return 0;
+  if(blo > bhi){ pm_ep_dead_cnt++; return 1; }
+  if(bhi - blo > 512) return 0;                             // wide window: skip extra test safely
+  pm_ep_width_cnt += (bhi - blo + 1);
+  __int128 L2 = (__int128)L * (__int128)L;
+  for(long long b0 = blo; b0 <= bhi; b0++){
+    __int128 m128;
+    int ovf = (t & 1) ? __builtin_sub_overflow(href, (__int128)b0, &m128)
+                      : __builtin_add_overflow(href, (__int128)b0, &m128);
+    if(ovf) return 0;
+    if(m128 < 1) continue;
+    int p = (m128 & 1) ? 1 : 2;                             // B1 parity theorem: P(-1) = Q(0) (mod 2), P(-1) != 0
+    __int128 lhs_m, rhs_m;
+    if(!__builtin_mul_overflow(m128, (__int128)pm_f0_num_, &lhs_m) &&
+       !__builtin_mul_overflow((__int128)p, L2, &rhs_m) && lhs_m <= rhs_m) continue;
+    piv_t miv = piv_i128(m128);
+    if(!piv_ok(miv) || !(miv.hi > 0.0)) return 0;
+    double e_lo = pm_dn((double)p / miv.hi);
+    if(!(e_lo > 0.0) || !isfinite(e_lo)) return 0;
+    double Rm = 0.0;
+    int rr = pm_req_lo(0, 1, e_lo, &Rm);
+    if(rr == 2) continue;                                   // F_hi <= p / m: this b0 is impossible
+    if(rr != 1) return 0;                                   // undecided: keep node
+    int dead_b0 = 0;
+    for(int j=0; j<nact; j++){
+      int q = act_q[j];
+      const pm_ep_p_t *ep = &fr->ep_p[q];
+      double Sm = pm_up(Um_a[j] - Rm);                      // fresh slack with R(p/m), no double charging
+      if(Sm < 0.0){ dead_b0 = 1; break; }
+      piv_t diff = piv_add(piv_pt((double)b0), sb_a[j]);
+      double da = piv_abs_lo(diff);
+      double sq = (da > 0.0) ? pm_dn(ep->d_b.lo * pm_dn(da * da)) : 0.0;
+      double cost = pm_dn(q_lo_a[j] + sq);
+      if(cost > Sm){ dead_b0 = 1; break; }
+    }
+    if(!dead_b0) return 0;                                  // this integer b0 survives
+  }
+  pm_ep_dead_cnt++;
+  return 1;
+}
+
+// ========================================================================================================
+// Section 5: Certified B1 consumers (endpoint-dual, Phi_3 forcing, cube-pair) and certified moment replay
+// ========================================================================================================
+
+// Exact long-double interval constant K_const + AMGM_terms for B1 (M = N = 2t, bank member 0),
+// with f in {0, 1} (f = 1 iff Q(1) = 0), charge a = (1+lam)/2 at -1, b/2 at each cube root (b = f + mu/2).
+static int pm_b1_const_iv(int f, double lam, double mu, iv_t *out){
+  if(!a6_F0_ok_ || ck_nb < 1 || ck_M_[0] != 2*t || !a6_mem_[0].ok) return 0;
+  const a6_mem_t *mm = &a6_mem_[0];
+  int N = 2*t, d = N + 3, Np = N - 2*f;
+  if(Np < 1) return 0;
+  long double l = (long double)lam, u = (long double)mu;
+  long double a = 0.5L * (1.0L + l), b = (long double)f + 0.5L * u;
+  long double J = (long double)Np + l + (f ? u : 0.0L);
+  long double T = (long double)Np + a + b;
+  long double S = a*a + 0.5L*b*b;
+  // K_const = kap0 * T^2 - (Np + S) * v0 - (b^2 / 4) * ln(3)
+  iv_t K = iv_sub(iv_mul(mm->kap0_iv, iv_pt(T*T)), iv_mul(iv_pt((long double)Np + S), mm->v0_iv));
+  if(b > 0.0L) K = iv_sub(K, iv_mul(iv_pt(0.25L * b * b), a6_ln3_));
+  // AM-GM: (d + Np) log L + J log(F / J) + lam log(L lam) + cube term
+  iv_t amgm = iv_mul(iv_pt((long double)(d + Np)), a6_logL_);
+  amgm = iv_add(amgm, iv_mul(iv_pt(J), iv_log(iv_div_pos(a6_F0_, iv_pt(J)))));
+  if(l > 0.0L) amgm = iv_add(amgm, iv_mul(iv_pt(l), iv_add(a6_logL_, iv_log_pt(l))));
+  if(u > 0.0L){
+    if(f == 0){
+      amgm = iv_add(amgm, iv_mul(iv_pt(u), a6_logL_));      // full mu * log L (bookends_A7)
+    } else {
+      // mu * log(L * mu * sqrt(3) / 2) = mu * (log L + log mu + 0.5 log 3 - log 2)
+      iv_t lg = iv_sub(iv_add(iv_add(a6_logL_, iv_log_pt(u)), iv_mul(iv_pt(0.5L), a6_ln3_)), a6_ln2_);
+      amgm = iv_add(amgm, iv_mul(iv_pt(u), lg));
+    }
+  }
+  iv_t tot = iv_add(K, amgm);
+  if(!iv_ok(tot)) return 0;
+  *out = tot;
+  return 1;
+}
+
+// Direct long-double interval evaluation of K_f + AMGM_terms at depth n (recomputed on ambiguity or for forcing).
+// Returns 1 ONLY if the upper endpoint is strictly negative (< 0).
+static int pm_b1_direct_ld(int n, int f, double lam, double mu){
+  if(!pm_inited_ || n < 1 || n >= PM_MAXN || ck_nb < 1 || ck_M_[0] != 2*t || !a6_mem_[0].ok) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!fr->parent_ok || !ch->valid || !ch->mom_ok) return 0;
+  iv_t cst;
+  if(!pm_b1_const_iv(f, lam, mu, &cst)) return 0;
+  const a6_mem_t *mm = &a6_mem_[0];
+  long double a = 0.5L * (1.0L + (long double)lam);
+  long double B = 0.5L * (long double)mu - (long double)f;
+  iv_t loss = iv_pt(0.0L);
+  for(int j=1; j<=n; j++){
+    if(mm->w_iv[j].hi == 0.0L) continue;
+    if(ipowL_[j] <= 0) return 0;
+    __int128 Sj = (j < n) ? fr->S_par[j] : ch->S_n;
+    iv_t cj = iv_div_pos(iv_i128(Sj), a6_ipL_[j]);
+    iv_t mj = (j & 1) ? iv_neg(cj) : cj;
+    long double qj = a + B * (long double)cp_cos[j % 6];
+    iv_t sq = iv_sqr(iv_add(mj, iv_pt(qj)));
+    loss = iv_add(loss, iv_mul(mm->w_iv[j], sq));
+  }
+  if(!iv_ok(loss)) return 0;
+  long double lo_loss = (loss.lo > 0.0L) ? loss.lo : 0.0L;
+  long double val_hi = a6_up(cst.hi - lo_loss);
+  return (val_hi < 0.0L);
+}
+
+// Slice setup for certified B1 endpoint-dual and cube-pair tables (once per E_1 slice).
+static void pm_b1_slice_prepare(void){
+  pm_b1_ed_ok_ = 0; pm_b1_cp_ok_ = 0;
+  if(!pm_inited_ || !pm_F0_ok_ || mode != MODE_B1 || trace_k != 2 || !ed_ready ||
+     ck_nb < 1 || ck_M_[0] != 2*t || !a6_mem_[0].ok) return;
+  const a6_mem_t *mm = &a6_mem_[0];
+  int ok_ed = 1;
+  for(size_t i=0; i<ED_COUNT && ok_ed; i++){
+    iv_t cst;
+    if(!pm_b1_const_iv(0, ed_lam[i], 0.0, &cst)){ ok_ed = 0; break; }
+    pm_ed_const_[i] = piv_from_iv(cst);
+    if(!piv_ok(pm_ed_const_[i])){ ok_ed = 0; break; }
+    long double a = 0.5L * (1.0L + (long double)ed_lam[i]);
+    iv_t a2 = iv_pt(a * a), qacc = iv_pt(0.0L);
+    for(int n=1; n<t && n<PM_MAXN; n++){
+      qacc = iv_add(qacc, iv_mul(mm->w_iv[n], a2));
+      pm_ed_qgrid_[i][n] = piv_from_iv(qacc);
+      if(!piv_ok(pm_ed_qgrid_[i][n])){ ok_ed = 0; break; }
+    }
+  }
+  pm_b1_ed_ok_ = ok_ed;
+  if(cp_mode && t >= 13 && t <= 17 && L >= 4 && L <= 7){
+    int ok_cp = 1;
+    for(int f=0; f<2 && ok_cp; f++){
+      for(int i=0; i<4 && ok_cp; i++){
+        double lam = (double)cp_grid[f][i][0], mu = (double)cp_grid[f][i][1];
+        iv_t cst;
+        if(!pm_b1_const_iv(f, lam, mu, &cst)){ ok_cp = 0; break; }
+        pm_cp_const_[f][i] = piv_from_iv(cst);
+        if(!piv_ok(pm_cp_const_[f][i])){ ok_cp = 0; break; }
+        long double a = 0.5L * (1.0L + (long double)lam);
+        long double B = 0.5L * (long double)mu - (long double)f;
+        iv_t qacc = iv_pt(0.0L);
+        for(int n=1; n<t && n<PM_MAXN; n++){
+          long double qn = a + B * (long double)cp_cos[n % 6];
+          qacc = iv_add(qacc, iv_mul(mm->w_iv[n], iv_pt(qn * qn)));
+          pm_cp_qgrid_[f][i][n] = piv_from_iv(qacc);
+          if(!piv_ok(pm_cp_qgrid_[f][i][n])){ ok_cp = 0; break; }
+        }
+      }
+    }
+    pm_b1_cp_ok_ = ok_cp;
+  }
+}
+
+// Section 5: Certified B1 Phi_3 forcing at n == 1 (retains FULL mu * log L).
+static int pm_force_check(void){
+  if(!pm_inited_ || !pm_F0_ok_ || mode != MODE_B1 || trace_k != 2 || !ed_ready ||
+     ck_nb < 1 || ck_M_[0] != 2*t || !a6_mem_[0].ok) return 0;
+  pm_force_calls_cnt++;
+  static const double mus[] = {0.25, 0.5, 1.0, 2.0, 4.0, 6.0, 8.0};
+  for(size_t li=0; li<=ED_COUNT; li++){
+    double lam = (li == 0) ? 0.0 : ed_lam[li - 1];
+    for(size_t mi=0; mi<sizeof(mus)/sizeof(mus[0]); mi++){
+      if(pm_b1_direct_ld(1, 0, lam, mus[mi])){
+        pm_force_q1_ = 1;
+        pm_force_hit_cnt++;
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// Section 5: Certified B1 endpoint-dual check at depth n (ed_mode == 1 count-only, 2 prunes).
+static int pm_ed_check(int n){
+  if(!ed_ready || !pm_b1_ed_ok_ || n < 1 || n >= t || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid) return 0;
+  pm_ensure_b1_sums(fr);
+  if(!ch->b1_sums_ok) return 0;
+  pm_ed_calls_cnt++;
+  for(size_t i=0; i<ED_COUNT; i++){
+    double two_a = 1.0 + ed_lam[i];
+    piv_t loss = piv_add(piv_add(ch->s_mm, piv_mul(piv_pt(two_a), ch->s_m)), pm_ed_qgrid_[i][n]);
+    if(!piv_ok(loss)) continue;
+    double l_lo = (loss.lo > 0.0) ? loss.lo : 0.0;
+    double v_hi = pm_up(pm_ed_const_[i].hi - l_lo);
+    if(v_hi < 0.0){
+      ed_hits[n]++; pm_ed_dead_cnt++;
+      return (ed_mode == 2);
+    }
+    double v_lo = pm_dn(pm_ed_const_[i].lo - loss.hi);
+    if(v_lo < 0.0){                                         // ambiguous: recompute directly in long double
+      pm_ed_ld_cnt++;
+      if(pm_b1_direct_ld(n, 0, ed_lam[i], 0.0)){
+        ed_hits[n]++; pm_ed_dead_cnt++;
+        return (ed_mode == 2);
+      }
+    }
+  }
+  return 0;
+}
+
+// Section 5: Certified B1 cube-pair step at depth n (bit-level confirmation on both f=0,1 grids;
+// propagates only certified removals, keeps count-only mode nonrejecting).
+static int pm_cp_step(int n){
+  if(!cp_mode || !pm_b1_cp_ok_ || n < 1 || n >= t || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!ch->valid) return 0;
+  pm_ensure_b1_sums(fr);
+  if(!ch->b1_sums_ok) return 0;
+  pm_cp_calls_cnt++;
+  int prev = ch->cp_mask;
+  int mask = prev;
+  for(int f=0; f<2; f++){
+    if(!(mask & (1 << f))) continue;
+    for(int i=0; i<4; i++){
+      double lam = (double)cp_grid[f][i][0], mu = (double)cp_grid[f][i][1];
+      double two_a = 1.0 + lam, two_B = mu - 2.0 * (double)f;
+      piv_t loss = piv_add(ch->s_mm, piv_mul(piv_pt(two_a), ch->s_m));
+      if(two_B != 0.0) loss = piv_add(loss, piv_mul(piv_pt(two_B), ch->s_mh));
+      loss = piv_add(loss, pm_cp_qgrid_[f][i][n]);
+      if(!piv_ok(loss)) continue;
+      double l_lo = (loss.lo > 0.0) ? loss.lo : 0.0;
+      double v_hi = pm_up(pm_cp_const_[f][i].hi - l_lo);
+      int dead_f = (v_hi < 0.0);
+      if(!dead_f && pm_dn(pm_cp_const_[f][i].lo - loss.hi) < 0.0){
+        pm_cp_ld_cnt++;
+        dead_f = pm_b1_direct_ld(n, f, lam, mu);
+      }
+      if(dead_f){
+        mask &= ~(1 << f);
+        if(f == 0) pm_cp_bit0_dead_cnt++; else pm_cp_bit1_dead_cnt++;
+        break;
+      }
+    }
+  }
+  ch->cp_mask = mask;
+  cp_mask[n] = mask;
+  if(mask == 0 && prev != 0){ cp_hits[n]++; pm_cp_dead_cnt++; }
+  return (!mask && cp_mode == 2);
+}
+
+// ---- Section 5: Certified Moment Search Replay (pm_am) ----
+// Lower bound on exp(y_lo): take finite positive trial b and accept only if piv_log_pt(b).hi <= y_lo.
+static double pm_exp_lo(double y_lo){
+  if(!isfinite(y_lo)) return 0.0;
+  if(y_lo < -700.0) return 0.0;
+  if(y_lo >  700.0) y_lo = 700.0;
+  double b = exp(y_lo);
+  if(!(b > 0.0) || !(b <= DBL_MAX)) return 0.0;
+  for(int it=0; it<8; it++){
+    piv_t lg = piv_log_pt(b);
+    if(piv_ok(lg) && lg.hi <= y_lo) return b;
+    b = pm_dn(b * (1.0 - 0x1p-48));
+    if(!(b > 0.0)) return 0.0;
+  }
+  return 0.0;
+}
+
+typedef struct {
+  int n, max_m, ia, dl, budget;
+  piv_t M, logA, g0, g1;
+  double w_m1, w_p1;
+  double q0_fl, q4_fl;
+  piv_t c_iv[PM_MAXN];
+  __int128 D_ser[PM_MAXN + 2];
+  int m_ready[PM_MAXN];
+  double nu_lo[PM_MAXN], nu_hi[PM_MAXN];
+  piv_t g[PM_MAXN + 2];
+  piv_t nu[PM_MAXN];
+  double hint[PM_MAXN][PM_MAXN];
+  int has_hint[PM_MAXN];
+} pm_am_ctx_t;
+
+static int pm_am_m_bounds(pm_am_ctx_t *ctx, int m){
+  if(ctx->m_ready[m]) return (ctx->nu_lo[m] <= ctx->nu_hi[m]);
+  ctx->m_ready[m] = 1;
+  double lo = -ctx->M.hi, hi = ctx->M.hi;
+  int K = ctx->n / m;
+  int si_start = (K == 1) ? 3 : ((K == 2) ? 1 : 0);
+  // 1. Fourier minorant over dyadic s grid
+  for(int si=si_start; si<ASTRA_NS; si++){
+    double s = astra_s_vals[si];
+    piv_t se = piv_pt(0.0), so = piv_pt(0.0);
+    int ok = piv_ok(pm_am_base_[si][K]);
+    for(int r=1; r<=K && ok; r++){
+      piv_t term = piv_mul(pm_am_coeff_[si][r], ctx->c_iv[r * m]);
+      if(!piv_ok(term)){ ok = 0; break; }
+      if(r & 1) so = piv_add(so, term); else se = piv_add(se, term);
+    }
+    if(!ok) continue;
+    piv_t hp = piv_add(pm_am_base_[si][K], piv_add(se, so));
+    piv_t hm = piv_add(pm_am_base_[si][K], piv_sub(se, so));
+    double sM_hi = pm_up(s * ctx->M.hi);
+    if(piv_ok(hp)){
+      double b = pm_exp_lo(pm_dn(ctx->logA.lo + hp.lo));
+      double lb = pm_dn(b - sM_hi);
+      if(lb > lo) lo = lb;
+    }
+    if(piv_ok(hm)){
+      double b = pm_exp_lo(pm_dn(ctx->logA.lo + hm.lo));
+      double lb = pm_dn(b - sM_hi);
+      if(-lb < hi) hi = -lb;
+    }
+  }
+  // 2. Endpoint bound at m == 1, s == 1 (using strictly proved integer floors >= 1)
+  if(m == 1){
+    piv_t lq0 = piv_log_pt(ctx->q0_fl), lq4 = piv_log_pt(ctx->q4_fl);
+    if(piv_ok(lq0)){
+      piv_t hp = piv_sub(piv_div_pos(piv_sub(lq0, pm_logL_), piv_pt((double)t)), pm_ln2_);
+      if(piv_ok(hp)){
+        double lb = pm_dn(pm_exp_lo(pm_dn(ctx->logA.lo + hp.lo)) - ctx->M.hi);
+        if(lb > lo) lo = lb;
+      }
+    }
+    if(piv_ok(lq4)){
+      piv_t hm = piv_sub(piv_div_pos(piv_sub(lq4, pm_logL_), piv_pt((double)t)), pm_ln2_);
+      if(piv_ok(hm)){
+        double lb = pm_dn(pm_exp_lo(pm_dn(ctx->logA.lo + hm.lo)) - ctx->M.hi);
+        if(-lb < hi) hi = -lb;
+      }
+    }
+  }
+  // 3. Chord bound at trial s > 1 (float optimizer hint)
+  {
+    double A_lo_est = pm_exp_lo(ctx->logA.lo);
+    if(A_lo_est > 0.0 && ctx->M.hi > A_lo_est){
+      double eps = (ctx->M.hi - A_lo_est) / ctx->M.hi;
+      if(eps > 1e-12 && eps < 0.05){
+        double u = 0.5 * (ctx->c_iv[m].lo + ctx->c_iv[m].hi) / (double)(2 * t);
+        if(u < -1.0) u = -1.0; else if(u > 1.0) u = 1.0;
+        double s_opt = 1.0 + sqrt(fmax(1e-12, (1.0 - eps) * (1.0 - u*u) / (2.0 * eps)));
+        if(s_opt > 1.01 && s_opt < 1e9 && isfinite(s_opt)){
+          piv_t l_sp1 = piv_log_pt(pm_dn(s_opt + 1.0)), l_sm1 = piv_log_pt(pm_dn(s_opt - 1.0));
+          piv_t v_iv = piv_div_pos(ctx->c_iv[m], piv_pt((double)(2 * t)));
+          if(piv_ok(l_sp1) && piv_ok(l_sm1) && piv_ok(v_iv)){
+            if(v_iv.lo < -1.0) v_iv.lo = -1.0;
+            if(v_iv.hi >  1.0) v_iv.hi =  1.0;
+            double sM_hi = pm_up(s_opt * ctx->M.hi);
+            for(int sig=1; sig>=-1; sig-=2){
+              piv_t vs = (sig > 0) ? v_iv : piv_neg(v_iv);
+              piv_t op = piv_add(piv_pt(1.0), vs), om = piv_sub(piv_pt(1.0), vs);
+              if(op.lo < 0.0) op.lo = 0.0;
+              if(om.lo < 0.0) om.lo = 0.0;
+              piv_t h = piv_mul(piv_pt(0.5), piv_add(piv_mul(op, l_sp1), piv_mul(om, l_sm1)));
+              if(piv_ok(h)){
+                double lb = pm_dn(pm_exp_lo(pm_dn(ctx->logA.lo + h.lo)) - sM_hi);
+                if(sig > 0){ if(lb > lo) lo = lb; }
+                else       { if(-lb < hi) hi = -lb; }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  ctx->nu_lo[m] = lo;
+  ctx->nu_hi[m] = hi;
+  return (lo <= hi);
+}
+
+static int pm_am_dfs(pm_am_ctx_t *ctx, int m){
+  if(m > ctx->max_m) return 1;                              // a full path survived!
+  if(ctx->budget <= 0){ pm_budget_cnt++; return 1; }
+  ctx->budget--;
+  pm_am_visit_cnt++;
+  if(!pm_am_m_bounds(ctx, m)) return 0;
+  double lo = ctx->nu_lo[m], hi = ctx->nu_hi[m];
+  // Reduced-measure PSD Gram block window (section 3 applied to M, nu_1..nu_{m-1})
+  double p[PM_MAXN];
+  if(m == 1){ p[0] = 1.0; }
+  else if(ctx->has_hint[m - 1]){
+    for(int i=0; i<m-1; i++) p[i] = ctx->hint[m - 1][i];
+    p[m - 1] = 1.0;
+  } else {
+    for(int i=0; i<m-1; i++) p[i] = 0.0;
+    p[m - 1] = 1.0;
+  }
+  double Bhi = 0.0; piv_t C0;
+  int have_psd = pm_tz_pair_eval(m, p, ctx->nu, &Bhi, &C0);
+  if(have_psd){
+    if(Bhi < 0.0) return 0;
+    double plo = pm_dn(-Bhi - C0.hi), phi = pm_up(Bhi - C0.lo);
+    if(plo > lo) lo = plo;
+    if(phi < hi) hi = phi;
+    if(lo > hi) return 0;
+  }
+  // Map nu_m -> g_{m+1} = nu_m + w_off + [m==1]/L
+  piv_t w_off = piv_add(piv_pt((m & 1) ? -ctx->w_m1 : ctx->w_m1), piv_pt(ctx->w_p1));
+  piv_t shift = (m == 1) ? piv_div_pos(piv_pt(1.0), piv_pt((double)L)) : piv_pt(0.0);
+  piv_t g_allow = piv_add(piv_add(piv_mk(lo, hi), w_off), shift);
+  if(!piv_ok(g_allow)) return 1;
+  // b = sum_{i=0}^m g_i * D_ser[m + 2 - i]
+  piv_t b = piv_pt(0.0);
+  for(int i=0; i<=m; i++){
+    b = piv_add(b, piv_mul(ctx->g[i], piv_i128(ctx->D_ser[m + 2 - i])));
+    if(!piv_ok(b)) return 1;
+  }
+  piv_t c_iv = piv_sub(b, piv_mul(piv_pt((double)L), g_allow));
+  long long c_lo = 0, c_hi = -1;
+  int rbox = piv_ok(c_iv) ? pm_int_box(c_iv.lo, c_iv.hi, -(1LL << 50), (1LL << 50), &c_lo, &c_hi) : -1;
+  if(rbox < 0) return 1;                                    // unbounded/guard -> keep
+  if(rbox == 0) return 0;                                   // no integer c fits -> dead
+  long long c_mid = c_lo + (c_hi - c_lo) / 2;
+  long long span = c_hi - c_lo;
+  for(long long step = 0; step <= span; step++){
+    long long c;
+    if(step == 0) c = c_mid;
+    else {
+      long long dlt = (step + 1) / 2;
+      c = (step & 1) ? (c_mid + dlt) : (c_mid - dlt);
+      if(c < c_lo || c > c_hi){
+        c = (step & 1) ? (c_mid - dlt) : (c_mid + dlt);
+        if(c < c_lo || c > c_hi) continue;
+      }
+    }
+    piv_t gm1 = piv_div_pos(piv_sub(b, piv_pt((double)c)), piv_pt((double)L));
+    if(!piv_ok(gm1)) return 1;
+    // Intersect with allowed g_{m+1} interval
+    double gl = (gm1.lo > g_allow.lo) ? gm1.lo : g_allow.lo;
+    double gh = (gm1.hi < g_allow.hi) ? gm1.hi : g_allow.hi;
+    if(gl > gh) continue;
+    piv_t g_use = piv_mk(gl, gh);
+    piv_t nu_m = piv_sub(piv_sub(g_use, shift), w_off);
+    if(!piv_ok(nu_m)) return 1;
+    if(nu_m.lo < lo) nu_m.lo = lo;
+    if(nu_m.hi > hi) nu_m.hi = hi;
+    if(nu_m.lo > nu_m.hi) continue;
+    ctx->g[m + 1] = g_use;
+    ctx->nu[m] = nu_m;
+    // Update trial predictor hint for level m + 1
+    ctx->has_hint[m] = 0;
+    if(have_psd && Bhi > 0.0){
+      piv_t C = piv_add(C0, nu_m);
+      if(piv_ok(C)){
+        double a = piv_abs_lo(C);
+        if(a > Bhi) continue;                               // PSD-infeasible child
+        double r = (0.5 * (C.lo + C.hi)) / Bhi;
+        if(isfinite(r) && fabs(r) < 1.0){
+          double *dst = ctx->hint[m];
+          dst[0] = 0.0;
+          for(int i=0; i<m; i++) dst[i + 1] = p[i];
+          int okh = 1;
+          for(int i=0; i<m; i++){ dst[i] -= r * p[m - 1 - i]; if(!isfinite(dst[i])) okh = 0; }
+          dst[m] = 1.0;
+          if(okh) ctx->has_hint[m] = 1;
+        }
+      }
+    }
+    if(pm_am_dfs(ctx, m + 1)) return 1;
+    if(ctx->budget <= 0) return 1;
+  }
+  return 0;
+}
+
+static int pm_am_replay(int n, int ia, int dl){
+  if(!pm_inited_ || !pm_F0_ok_ || n < 2 || n >= PM_MAXN) return 0;
+  pm_frame_t *fr = &pm_fr_[n];
+  pm_child_t *ch = &fr->ch;
+  if(!fr->parent_ok || !ch->valid || ch->E != E_[n] || !ch->mom_ok) return 0;
+  // Ensure best proved logD_hi (energy + Toeplitz) is populated; if that already kills, done!
+  if(pm_toep_case_dead(n, ia, dl)) return 1;
+  if(!ch->has_logD[ia][dl]) return 0;
+  pm_ensure_q(fr);
+  double w_m1 = (dl && ch->hq0) ? pm_dn((ia ? 0.5 : 1.0) / ch->q0_hi) : 0.0;
+  double w_p1 = (ia && ch->hq4) ? pm_dn((dl ? 0.5 : 1.0) / ch->q4_hi) : 0.0;
+  if(!(w_m1 >= 0.0)) w_m1 = 0.0;
+  if(!(w_p1 >= 0.0)) w_p1 = 0.0;
+  piv_t M = piv_sub(pm_F0_, piv_add(piv_pt(w_m1), piv_pt(w_p1)));
+  if(!piv_ok(M)) return 0;
+  if(M.hi <= 0.0) return 1;
+  if(!(M.lo > 0.0)) return 0;
+  int N = 2*t, d = N + dl + (ia ? 3 : 2);
+  piv_t logN = piv_log_pt((double)N);
+  piv_t logA = piv_add(logN, piv_div_pos(piv_sub(piv_neg(piv_mul(piv_pt((double)(d + N)), pm_logL_)),
+                                                 piv_pt(ch->logD_hi[ia][dl])), piv_pt((double)N)));
+  if(!piv_ok(logA)) return 0;
+  piv_t logMhi = piv_log_pt(M.hi);
+  if(piv_ok(logMhi) && logA.lo > logMhi.hi) return 1;       // direct AM-GM death
+
+  pm_am_ctx_t ctx;
+  ctx.n = n; ctx.max_m = n - 1; ctx.ia = ia; ctx.dl = dl;
+  ctx.budget = (astra_budget > 64) ? astra_budget : 64;
+  ctx.M = M; ctx.logA = logA;
+  ctx.w_m1 = w_m1; ctx.w_p1 = w_p1;
+  // Strictly proved integer floors on |Q(0)| and |Q(4)| (default 1; 2 for B0 parity; F0-coupled if proved)
+  ctx.q0_fl = (!ia && !dl) ? 2.0 : 1.0;
+  ctx.q4_fl = (!ia && !dl) ? 2.0 : 1.0;
+  if(dl){
+    double c = (ia ? 0.5 : 1.0);
+    double fl = floor(c / pm_F0_.hi) + 1.0;
+    if(fl > ctx.q0_fl && fl < 1e12 && pm_dn(c / (fl - 1.0)) >= pm_F0_.hi) ctx.q0_fl = fl;
+  }
+  if(ia){
+    double c = (dl ? 0.5 : 1.0);
+    double fl = floor(c / pm_F0_.hi) + 1.0;
+    if(fl > ctx.q4_fl && fl < 1e12 && pm_dn(c / (fl - 1.0)) >= pm_F0_.hi) ctx.q4_fl = fl;
+  }
+  for(int j=1; j<n; j++) ctx.c_iv[j] = fr->c_par[j];
+  ctx.c_iv[n] = ch->c_n;
+  for(int j=0; j<=n; j++) ctx.m_ready[j] = 0;
+  // Exact denominator series coefficients D_ser[j+1] = ia*Ap[j-1] - Ap[j], Ap[j] = A_j + dl*A_{j-1}
+  __int128 Ap[PM_MAXN + 1];
+  for(int j=0; j<=n; j++){
+    __int128 Aj = (j < n) ? fr->A_par[j] : ch->A_n;
+    __int128 Aj1 = (j >= 1) ? fr->A_par[j - 1] : 0;
+    if(dl && j >= 1){ if(__builtin_add_overflow(Aj, Aj1, &Ap[j])){ pm_ovf_cnt++; return 0; } }
+    else Ap[j] = Aj;
+  }
+  for(int j=0; j<=n; j++){
+    __int128 prev = (ia && j >= 1) ? Ap[j - 1] : 0;
+    if(__builtin_sub_overflow(prev, Ap[j], &ctx.D_ser[j + 1])){ pm_ovf_cnt++; return 0; }
+  }
+  ctx.g[0] = piv_neg(piv_div_pos(piv_pt(1.0), piv_pt((double)L)));
+  ctx.g[1] = piv_mul(piv_pt(0.5), piv_add(pm_F0_, piv_pt(1.0)));
+  if(!piv_ok(ctx.g[0]) || !piv_ok(ctx.g[1])) return 0;
+  ctx.nu[0] = M;
+  ctx.has_hint[0] = 0;
+  if(!pm_am_dfs(&ctx, 1)){
+    pm_am_dead_cnt++;
+    return 1;
+  }
+  return 0;
+}
+
+static int pm_am_confirm(int n, int ia, int dl){
+  pm_proposed_cnt++;
+  if(pm_am_replay(n, ia, dl)){ pm_fast_dead_cnt++; return 1; }
+  pm_exact_called_cnt++;
+  if(am_confirm(n, ia, dl)){ pm_exact_dead_cnt++; return 1; }
+  pm_keep_cnt++;
+  return 0;
+}
+
+static void pm_print_counters(FILE *f){
+  fprintf(f,
+    " pm_cp_bypass=%lld pm_ed_bypass=%lld pm_force_bypass=%lld"
+    " pm_tail_resets=%lld pm_tail_builds=%lld pm_tail_parts=%lld pm_tail_parts_ok=%lld"
+    " pm_parent=%lld pm_child=%lld pm_reset=%lld pm_stale=%lld pm_unset=%lld"
+    " pm_ovf=%lld pm_fp_bad=%lld pm_power_missing=%lld"
+    " pm_proposed=%lld pm_fast_dead=%lld pm_exact_called=%lld pm_exact_dead=%lld"
+    " pm_keep=%lld pm_guard=%lld pm_budget=%lld pm_restored_bits=%lld pm_restored_integers=%lld"
+    " pm_reference_gap=%lld"
+    " pm_pair_build=%lld pm_pair_build_plain=%lld pm_pair_build_aug=%lld pm_pair_use=%lld"
+    " pm_reflect_stop=%lld pm_direct=%lld pm_split=%lld pm_aug=%lld pm_joint=%lld"
+    " pm_window_skipped=%lld pm_res_window_skipped=%lld"
+    " pm_row_build=%lld pm_dual=%lld pm_factor=%lld pm_rank_fail=%lld"
+    " pm_lat_visit=%lld pm_leaf=%lld pm_old_walk=%lld"
+    " pm_ep_width=%lld pm_ep_dead=%lld pm_am_visit=%lld pm_am_dead=%lld"
+    " pm_ed_calls=%lld pm_ed_dead=%lld pm_ed_ld=%lld"
+    " pm_force_calls=%lld pm_force_hit=%lld"
+    " pm_cp_calls=%lld pm_cp_bit0_dead=%lld pm_cp_bit1_dead=%lld pm_cp_dead=%lld pm_cp_ld=%lld",
+    pm_cp_bypass, pm_ed_bypass, pm_force_bypass_cnt,
+    pm_tail_resets, pm_tail_builds, pm_tail_parts, pm_tail_parts_ok,
+    pm_parent_cnt, pm_child_cnt, pm_reset_cnt, pm_stale_cnt, pm_unset_cnt,
+    pm_ovf_cnt, pm_fp_bad_cnt, pm_power_missing_cnt,
+    pm_proposed_cnt, pm_fast_dead_cnt, pm_exact_called_cnt, pm_exact_dead_cnt,
+    pm_keep_cnt, pm_guard_cnt, pm_budget_cnt, pm_restored_bits_cnt, pm_restored_integers_cnt,
+    pm_reference_gap_cnt,
+    pm_pair_build_plain_cnt + pm_pair_build_aug_cnt, pm_pair_build_plain_cnt, pm_pair_build_aug_cnt, pm_pair_use_cnt,
+    pm_reflect_stop_cnt, pm_direct_cnt, pm_split_cnt, pm_aug_cnt, pm_joint_cnt,
+    pm_window_skipped_cnt, pm_res_window_skipped_cnt,
+    pm_row_build_cnt, pm_dual_cnt, pm_factor_cnt, pm_rank_fail_cnt,
+    pm_lat_visit_cnt, pm_leaf_cnt, pm_old_walk_cnt,
+    pm_ep_width_cnt, pm_ep_dead_cnt, pm_am_visit_cnt, pm_am_dead_cnt,
+    pm_ed_calls_cnt, pm_ed_dead_cnt, pm_ed_ld_cnt,
+    pm_force_calls_cnt, pm_force_hit_cnt,
+    pm_cp_calls_cnt, pm_cp_bit0_dead_cnt, pm_cp_bit1_dead_cnt, pm_cp_dead_cnt, pm_cp_ld_cnt);
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
+
 // Per-node preparation: for each tail member and variant, the certified penalty as a function of
 // X = A_n - x0:  P(X) >= ( |n0 + n1 X + n2 X^2| - (e0 + e1|X| + e2 X^2) )_+^2 / ((d0 + 2 d1 X + d2 X^2)(1+gam)).
 static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
@@ -3073,7 +5903,7 @@ static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
   lat_ready_[n]=0;
   for(int v=0;v<2;v++) lat_cf_[n][v].ok=0;
   for(int q=0;q<4;q++) ep_cf_[n][q].ok=0;
-  if(__builtin_expect(a6_tail_on,0)) a6t_reset(n);
+  if(__builtin_expect(a6_tail_on && !pm_on,0)) a6t_reset(n);
   long double gb[64], gx[64], G[64][TPU];
   int u = t-n, R = tp_build(n, x0, gb, gx, G);
   if(R <= u) return;
@@ -3560,7 +6390,22 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     if(S >= lat_slack){ dead = 0; break; }
     int xia = 0, xdl = 0;
     if(__builtin_expect(lat_exact_on,0)) a6_vcase(vv, &xia, &xdl);
-    if(S < 0.0){                                             // already dead
+    if(__builtin_expect(pm_on,0)){
+      // Section 6 speed path: try certified completed-squares elimination & DFS before float lat_dfs.
+      if(pm_lat_case_dead(n, v, xia, xdl)){
+        pm_proposed_cnt++; pm_fast_dead_cnt++;
+        if(mask_io) cm &= ~tp_bit[v];
+        continue;
+      }
+      if(S < 0.0){
+        pm_proposed_cnt++; pm_exact_called_cnt++;
+        if(!lat_confirm(n, v, xia, xdl)){ pm_keep_cnt++; dead = 0; break; }
+        pm_exact_dead_cnt++;
+        if(mask_io) cm &= ~tp_bit[v];
+        continue;
+      }
+      pm_old_walk_cnt++;
+    } else if(S < 0.0){                                      // already dead
       if(__builtin_expect(lat_exact_on,0) && !lat_confirm(n, v, xia, xdl)){ dead = 0; break; }
       if(mask_io) cm &= ~tp_bit[v];
       continue;
@@ -3580,7 +6425,11 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     ctx.quad_killed = 0;
     for(int z=0;z<lc->u;z++) ctx.y[z] = lc->y0[z] + lc->y1[z] * (double)X;
     if(lat_dfs(&ctx, lc->u - 1, S)){ dead = 0; break; }
-    if(__builtin_expect(lat_exact_on,0) && !lat_confirm(n, v, xia, xdl)){ dead = 0; break; }
+    if(__builtin_expect(pm_on,0)){
+      pm_proposed_cnt++; pm_exact_called_cnt++;
+      if(!lat_confirm(n, v, xia, xdl)){ pm_keep_cnt++; dead = 0; break; }
+      pm_exact_dead_cnt++;
+    } else if(__builtin_expect(lat_exact_on,0) && !lat_confirm(n, v, xia, xdl)){ dead = 0; break; }
     if(mask_io) cm &= ~tp_bit[v];
     if(ctx.quad_killed) any_quad = 1;
   }
@@ -5148,6 +7997,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
   }
   int n=k+1;
   if(a14x_on) a14x_level_reset(n, roots);                      // a new prefix: no certificate of a sibling survives
+  if(__builtin_expect(pm_on && mode != MODE_RAW && vb_on, 0)) pm_parent_begin(n);
   int node_mask = alive_mask;
   double node_q0_floor = cur_q0_floor, node_q4_floor = cur_q4_floor;
   int node_par_B0 = par_B0;
@@ -5341,6 +8191,12 @@ void rec(int k,double *g,double *roots,int alive_mask){
     if(Emax < Emin) return;
   }
 
+  // Section 7: parent-level determinant threshold window (b_*) ahead of sibling loop
+  if(__builtin_expect(pm_on && mode != MODE_RAW && vb_use && !smode, 0)){
+    if(pm_parent_det_window(n, a1b0_alive_on ? &node_mask : NULL, &Emin, &Emax)) return;
+    if(a1b0_alive_on && node_mask == 0) return;
+  }
+
   // v0.5: per-node tail-penalty preparation (A_n = azb + (-1)^n E, centred at E = Emin)
   long long tp_E0 = Emin; int tp_nv = 0, tp_vars[2], tp_vA[2], tp_vD[2], tp_bit[2] = {0, 0};
   double tp_req[2] = {-1e300, -1e300};
@@ -5362,6 +8218,12 @@ void rec(int k,double *g,double *roots,int alive_mask){
     for(int v=0;v<tp_nv;v++){
       tp_req[v] = -1e300;
       for(int a=0;a<ci_nalt;a++) if(ci_v_[a][0]==tp_vars[v]) tp_req[v] = ci_req_[a][0];
+    }
+    if(__builtin_expect(pm_on && tp_ready_[n], 0)){
+      pm_rows_ensure(n, tp_E0, x0);
+      if(pm_parent_res_window(n, tp_nv, tp_vA, tp_vD, a1b0_alive_on ? tp_bit : NULL,
+                              a1b0_alive_on ? &node_mask : NULL, &Emin, &Emax)) return;
+      if(a1b0_alive_on && node_mask == 0) return;
     }
   }
 
@@ -5412,6 +8274,10 @@ void rec(int k,double *g,double *roots,int alive_mask){
       }
     } else if(n==t && node_par_B0 && (E&1)) continue;
     E_[n]=E;
+    if(__builtin_expect(pm_on && mode != MODE_RAW && vb_on, 0)){
+      pm_child_begin(n, E);
+      if(pm_fr_[n].ch.mom_dead) continue;
+    }
     double c=((n%2==0)?1.0:-1.0)*((double)E/L);
     double Ewn=0.0;
 
@@ -5439,17 +8305,25 @@ void rec(int k,double *g,double *roots,int alive_mask){
             if(bnd < tp_req[v] - 1e-6*(1.0 + fabs(bnd))) vdead = 1;
           }
         }
-        if(vdead && __builtin_expect(en_exact_on,0) && !en_tail_ok(n, v, tp_vA[v], tp_vD[v])) vdead = 0;
+        if(vdead && __builtin_expect(en_exact_on,0)){
+          if(__builtin_expect(pm_on,0)){
+            pm_proposed_cnt++;
+            if(pm_tail_case_dead(n, v, tp_vA[v], tp_vD[v], 0)){ pm_fast_dead_cnt++; }
+            else { pm_exact_called_cnt++; if(en_tail_ok(n, v, tp_vA[v], tp_vD[v])) pm_exact_dead_cnt++; else { pm_keep_cnt++; vdead = 0; } }
+          } else if(!en_tail_ok(n, v, tp_vA[v], tp_vD[v])) vdead = 0;
+        }
         if(vdead){ if(a1b0_alive_on) cm &= ~tp_bit[v]; }
         else dead = 0;
       }
       tp_has_p = 1;
       if(dead){ tp_prunes++; continue; }
       // Astra Round-2.5 endpoint-first 1D integer + B1 parity-penalty cut (u = t-n in {2,3,4})
-      // ENUM_Q_LAT_EXACT=1 skips it before its window is computed: the window's casts and its signed
-      // difference have no proven finite bounds, and no joint inequality is certified for the cut
-      // (A6_fix_first_astra_review.md, High 2). lat_exact_ep_refuse counts the skipped nodes.
-      if(ep_ready_[n] && __builtin_expect(lat_exact_on,0)) lat_exact_ep_refuse++;
+      // Under ENUM_Q_ELBOWROOM_MARGINS=1 (pm_on), run the certified substitution + completed-squares check.
+      // Under legacy ENUM_Q_LAT_EXACT=1 alone, skip and count lat_exact_ep_refuse.
+      if(ep_ready_[n] && __builtin_expect(pm_on,0)){
+        if(pm_ep_check(n, E)){ ep_prunes++; continue; }
+      }
+      else if(ep_ready_[n] && __builtin_expect(lat_exact_on,0)) lat_exact_ep_refuse++;
       else if(ep_ready_[n]){
         double x = cn + ck_offt_[1][n], x2 = x*x;
         double F = cur_F0 * (1.0 + 1e-6), N = 2.0 * (double)t;
@@ -5596,7 +8470,13 @@ void rec(int k,double *g,double *roots,int alive_mask){
                 if(lD_pen < cur_reqA_[ia][dl] - 1e-11 ||
                    vb_whole_lb(ia, dl, lD_pen, Q0_max, Q4_max) > cur_F0*(1.0+1e-6)) vdead = 1;
               }
-              if(vdead && __builtin_expect(en_exact_on,0) && !en_tail_ok(n, v, ia, dl)) vdead = 0;
+              if(vdead && __builtin_expect(en_exact_on,0)){
+                if(__builtin_expect(pm_on,0)){
+                  pm_proposed_cnt++;
+                  if(pm_tail_case_dead(n, v, ia, dl, 1)){ pm_fast_dead_cnt++; }
+                  else { pm_exact_called_cnt++; if(en_tail_ok(n, v, ia, dl)) pm_exact_dead_cnt++; else { pm_keep_cnt++; vdead = 0; } }
+                } else if(!en_tail_ok(n, v, ia, dl)) vdead = 0;
+              }
               if(vdead) cm &= ~tp_bit[v];
               else dead = 0;
             }
@@ -5624,7 +8504,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(cpa_on && cpa_cut(n)) continue;
           if(cp_mode){
             double sh_t0 = (samp_on && samp_pass==0 && (samp_shadow_mask>>SH_CUBE & 1)) ? mono_now() : 0.0;
-            int cp_dead = cp_cut(n);
+            int cp_dead = __builtin_expect(pm_on,0) ? pm_cp_step(n) : cp_cut(n);
             if(sh_t0){
               samp_eval_ns[SH_CUBE] += (long long)((mono_now()-sh_t0)*1e9);
               samp_eval_calls[SH_CUBE]++;
@@ -5635,7 +8515,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(ed_mode){
             double sh_t0 = (samp_on && samp_pass==0 && (samp_shadow_mask>>SH_ED & 1)) ? mono_now() : 0.0;
             long long ed_before = ed_hits[n];
-            int ed_dead = ed_cut(n);
+            int ed_dead = __builtin_expect(pm_on,0) ? pm_ed_check(n) : ed_cut(n);
             if(sh_t0){
               samp_eval_ns[SH_ED] += (long long)((mono_now()-sh_t0)*1e9);
               samp_eval_calls[SH_ED]++;
@@ -5655,7 +8535,13 @@ void rec(int k,double *g,double *roots,int alive_mask){
                 if(lD_pen < cur_reqA_[ia][dl] - 1e-11 ||
                    vb_whole_lb(ia, dl, lD_pen, Q0_max, Q4_max) > cur_F0*(1.0+1e-6)) vdead = 1;
               }
-              if(vdead && __builtin_expect(en_exact_on,0) && !en_tail_ok(n, v, ia, dl)) vdead = 0;
+              if(vdead && __builtin_expect(en_exact_on,0)){
+                if(__builtin_expect(pm_on,0)){
+                  pm_proposed_cnt++;
+                  if(pm_tail_case_dead(n, v, ia, dl, 1)){ pm_fast_dead_cnt++; }
+                  else { pm_exact_called_cnt++; if(en_tail_ok(n, v, ia, dl)) pm_exact_dead_cnt++; else { pm_keep_cnt++; vdead = 0; } }
+                } else if(!en_tail_ok(n, v, ia, dl)) vdead = 0;
+              }
               if(!vdead) dead = 0;
             }
             if(dead){ tp_prunes++; continue; }
@@ -5932,6 +8818,7 @@ void rec(int k,double *g,double *roots,int alive_mask){
           if(cm == ALIVE_B0) a1b0_drop_a1++;
           else if(cm == ALIVE_A1) a1b0_drop_b0++;
         }
+        if(__builtin_expect(pm_on && mode != MODE_RAW && vb_on, 0)) pm_on_descent(n);
         rec(n,gnew,rr,cm);
       }
     }
@@ -5980,13 +8867,205 @@ static int eq_selftest(void){
   for(int i=0;i<400;i++){ st ^= st<<13; st ^= st>>7; st ^= st<<17;
     long double p = ldexpl((long double)(st | 0x8000000000000000ULL), (int)(st % 200) - 263);
     iv_t r = iv_log_pt(p); printf("LOG %La %La %La\n", p, r.lo, r.hi); }
-  return bad != 0;
+  // Binary64 step & log selftest (pm_step_d vs nextafter, piv_log_pt enclosures)
+  long long bad_d = 0;
+  uint64_t dex[] = {0,1,2,3,0x3ff,0x400,0x7fd,0x7fe,0x7ff};
+  uint64_t dms[] = {0,1,2,0x000ffffffffffffeULL,0x000fffffffffffffULL,0x0008000000000000ULL};
+  for(long i=0; i<200000 + 108; i++){
+    uint64_t bits = 0;
+    if(i < 108){
+      int sg = (int)(i / 54), e = (int)((i % 54) / 6), k = (int)(i % 6);
+      bits = ((uint64_t)sg << 63) | (dex[e] << 52) | dms[k];
+    } else {
+      st ^= st<<13; st ^= st>>7; st ^= st<<17;
+      uint64_t e = (i & 1) ? ((st >> 40) % 0x7ffULL) : ((st >> 40) % 4ULL);
+      bits = ((st >> 63) << 63) | (e << 52) | (st & 0x000fffffffffffffULL);
+    }
+    if(((bits >> 52) & 0x7ffULL) == 0x7ffULL && (bits & 0x000fffffffffffffULL) != 0) continue; // NaN
+    double x; memcpy(&x, &bits, sizeof x);
+    for(int up=0; up<2; up++){
+      double a = pm_step_d(x, up), b = nextafter(x, up ? HUGE_VAL : -HUGE_VAL);
+      if(!(a == b) || (a == 0.0 && signbit(a) != signbit(b))) bad_d++;
+    }
+  }
+  printf("PM_STEP_BAD=%lld\n", bad_d);
+  double dargs[] = {1.0, 2.0, 0.5, 3.0, 7.0, 1.0/3.0, 1.0078125, 1.015625, 1.9921875, 1.99999999,
+                    1e-300, 1e300, DBL_MAX, DBL_MIN, DBL_TRUE_MIN, 123456789.0};
+  for(int i=0;i<(int)(sizeof dargs/sizeof dargs[0]);i++){ piv_t r = piv_log_pt(dargs[i]); printf("PLOG %a %a %a\n", dargs[i], r.lo, r.hi); }
+  for(int j=0;j<128;j++){ double p = 1.0 + (double)j/128.0;
+    double q[3] = {pm_dn(p), p, pm_up(p)};
+    for(int k=0;k<3;k++){ if(!(q[k] > 0.0)) continue; piv_t r = piv_log_pt(q[k]); printf("PLOG %a %a %a\n", q[k], r.lo, r.hi); } }
+  return (bad != 0) || (bad_d != 0);
+}
+
+static int eq_selftest_pm(void){
+  t = 4; L = 3; mode = MODE_B1; trace_k = 2; vb_on = 1;
+  for(int i=0;i<64;i++){ ibinom_[i][0]=ibinom_[i][i]=1; for(int j=1;j<i;j++) ibinom_[i][j]=ibinom_[i-1][j-1]+ibinom_[i-1][j]; }
+  ipowL_[0]=1; for(int i=1;i<64;i++) ipowL_[i] = ipowL_[i-1] * (__int128)L;
+  ipow4_[0]=1; for(int i=1;i<60;i++) ipow4_[i] = ipow4_[i-1] * 4;
+  ck_nb = 0;
+  if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+  // 1. Fixture: n=1, p=(1), m0=4, m1=+-3 -> B=4, b=7/4
+  {
+    double p[1] = {1.0}, Bhi = 0.0;
+    piv_t m[1] = {piv_pt(4.0)}, C0;
+    int ok = pm_tz_pair_eval(1, p, m, &Bhi, &C0);
+    piv_t Cp = piv_add(C0, piv_pt(3.0)), Cm = piv_add(C0, piv_pt(-3.0));
+    double ap = piv_abs_lo(Cp), am = piv_abs_lo(Cm);
+    double bp = pm_up(Bhi - pm_dn(pm_dn(ap*ap) / Bhi));
+    double bm = pm_up(Bhi - pm_dn(pm_dn(am*am) / Bhi));
+    printf("TZ1 ok=%d Bhi=%a C0lo=%a C0hi=%a bp=%a bm=%a\n", ok, Bhi, C0.lo, C0.hi, bp, bm);
+  }
+  // 2. Fixture: n=2, p=(2,1), m=(6,1,-2) -> B=34, C0=28, C=26
+  {
+    double p[2] = {2.0, 1.0}, Bhi = 0.0;
+    piv_t m[2] = {piv_pt(6.0), piv_pt(1.0)}, C0;
+    int ok = pm_tz_pair_eval(2, p, m, &Bhi, &C0);
+    piv_t C = piv_add(C0, piv_pt(-2.0));
+    printf("TZ2 ok=%d Bhi=%a C0lo=%a C0hi=%a Clo=%a Chi=%a\n", ok, Bhi, C0.lo, C0.hi, C.lo, C.hi);
+  }
+  // 3. Fixture: C straddling zero -> lower square 0
+  {
+    piv_t C = piv_mk(-1e-6, 2e-6);
+    double a = piv_abs_lo(C);
+    piv_t sq = piv_sqr(C);
+    printf("TZ_STRADDLE a=%a sqlo=%a\n", a, sq.lo);
+  }
+  // 4. Fixture: m=(4,4), +-1 ulp strict PSD test (equality must NOT kill, +1 ulp MUST kill)
+  {
+    double p[1] = {1.0}, Bhi = 0.0;
+    piv_t m[1] = {piv_pt(4.0)}, C0;
+    pm_tz_pair_eval(1, p, m, &Bhi, &C0);
+    double vals[3] = {pm_dn(Bhi), Bhi, pm_up(Bhi)};
+    int dead[3];
+    for(int i=0; i<3; i++){
+      dead[i] = (Bhi < 0.0 || vals[i] > Bhi);
+    }
+    printf("TZ_STRICT dn=%d eq=%d up=%d\n", dead[0], dead[1], dead[2]);
+  }
+  // 5. Fixture: A(z) = z^{2t} + 1 -> c_0 = N = 8, c_1..c_4 = 0 -> Delta = N^N = 8^8 = 16777216
+  {
+    int N = 2*t;
+    pm_norm_t P = pm_norm_d((double)N);
+    double p[PM_MAXN] = {0};
+    piv_t m[PM_MAXN]; m[0] = piv_pt((double)N); for(int i=1;i<PM_MAXN;i++) m[i] = piv_pt(0.0);
+    double bp = (double)N;
+    for(int j=1; j<=4; j++){
+      for(int i=0;i<j-1;i++) p[i] = 0.0;
+      p[j-1] = 1.0;
+      double Bhi = 0.0; piv_t C0;
+      pm_tz_pair_eval(j, p, m, &Bhi, &C0);
+      double a = piv_abs_lo(piv_add(C0, m[j]));
+      double bn = pm_up(Bhi - pm_dn(pm_dn(a*a) / Bhi));
+      if(bn > bp) bn = bp;
+      P = pm_norm_mul_up(P, pm_norm_d(bn)); bp = bn;
+    }
+    pm_norm_t det = pm_norm_mul_up(P, pm_norm_pow_up(pm_norm_d(bp), N - 4 - 1));
+    double det_d = ldexp(det.m, det.e);
+    printf("TZ_UNITY det=%a exact=%a\n", det_d, (double)(1LL << 24));
+  }
+  // 6. Fixture: Augmented vs plain determinant on asymmetric Q(y) = (y-1)(y-2)(2y-7) = 2y^3 - 13y^2 + 25y - 14
+  //    (t=3, L=2, E1=13, E2=25, E3=14): U/L = 7, V/L = 3 (distinct -> detects odd-sign flip and factor 4!)
+  {
+    t = 3; L = 2; mode = MODE_A1B0; trace_k = 0; vb_on = 1; ck_nb = 0;
+    ipowL_[0] = 1; for(int i=1;i<64;i++) ipowL_[i] = (i < 40) ? ipowL_[i-1] * (__int128)L : 0;
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    a6x_slice(100);
+    pm_slice_begin(100);
+    E_[0] = 2; E_[1] = 13; E_[2] = 25; E_[3] = 14;
+    double b1_save[4] = {-1.0, -1.0, -1.0, -1.0};
+    for(int d=1; d<=3; d++){
+      pm_parent_begin(d);
+      pm_child_begin(d, E_[d]);
+      for(int meas=0; meas<4; meas++) pm_tz_child(d, meas);
+      if(d == 1) for(int meas=0; meas<4; meas++) b1_save[meas] = pm_fr_[1].ch.tz_b[meas];
+      if(d < 3) pm_on_descent(d);
+    }
+    pm_child_t *ch = &pm_fr_[3].ch;
+    for(int meas=0; meas<4; meas++){
+      double det_d = ch->tz_det[meas].ok ? ldexp(ch->tz_det[meas].m, ch->tz_det[meas].e) : -1.0;
+      printf("TZ_AUG meas=%d dead=%d b1=%a det=%a\n", meas, ch->tz_dead[meas], b1_save[meas], det_d);
+    }
+  }
+  // 7. Fixture: Tail dual r = 1 + y with y in [-1, 1] -> zero possible loss (column correction mandatory!)
+  //    and completed squares on r = (1+y, 1-y), unit weights -> q0 = 2, d0 = 2, R = 0;
+  //    and duplicate columns -> rank fail (never divide through zero).
+  {
+    // Build synthetic 1-variable dual: N0 = 1, E0 = 1, Bhi = 1, D0 = 1 -> a = max(0, |1| - |1|*1) = 0
+    piv_t N0 = piv_pt(1.0), E0 = piv_pt(1.0);
+    double a_col = pm_dn(piv_abs_lo(N0) - pm_up(piv_abs_hi(E0) * 1.0));
+    double pen = (a_col > 0.0) ? pm_dn(pm_dn(a_col * a_col) / 1.0) : 0.0;
+    printf("TAIL_DUAL_BOX a=%a pen=%a\n", a_col, pen);
+    // Completed squares on r = (1+y, 1-y), unit weights -> H = [[2, 0, 0], [0, 0, 0], [0, 0, 2]]
+    piv_t H[3][3];
+    for(int i=0;i<3;i++) for(int j=0;j<3;j++) H[i][j] = piv_pt(0.0);
+    double Gv[2] = {1.0, -1.0}, bv[2] = {1.0, 1.0};
+    for(int r=0; r<2; r++){
+      piv_t col[3] = {piv_pt(Gv[r]), piv_pt(0.0), piv_pt(bv[r])};
+      for(int i=0;i<3;i++){
+        H[i][i] = piv_add(H[i][i], piv_sqr(col[i]));
+        for(int j=i+1;j<3;j++){ H[i][j] = piv_add(H[i][j], piv_mul(col[i], col[j])); H[j][i] = H[i][j]; }
+      }
+    }
+    piv_t d0 = H[0][0];
+    piv_t r02 = piv_div_pos(H[0][2], d0);
+    piv_t q0 = piv_sub(H[2][2], piv_div_pos(piv_sqr(H[0][2]), d0));
+    printf("TAIL_FAC_MIN2 d0lo=%a d0hi=%a r02lo=%a r02hi=%a q0lo=%a q0hi=%a\n",
+           d0.lo, d0.hi, r02.lo, r02.hi, q0.lo, q0.hi);
+    // Duplicate columns G = [[1, 1], [2, 2]] -> pivot 1 is zero (must rank fail, never divide by zero!)
+    piv_t Hd[4][4];
+    for(int i=0;i<4;i++) for(int j=0;j<4;j++) Hd[i][j] = piv_pt(0.0);
+    double Gd[2][2] = {{1.0, 1.0}, {2.0, 2.0}};
+    for(int r=0; r<2; r++){
+      piv_t col[4] = {piv_pt(Gd[r][0]), piv_pt(Gd[r][1]), piv_pt(0.0), piv_pt(1.0)};
+      for(int i=0;i<4;i++){
+        Hd[i][i] = piv_add(Hd[i][i], piv_sqr(col[i]));
+        for(int j=i+1;j<4;j++){ Hd[i][j] = piv_add(Hd[i][j], piv_mul(col[i], col[j])); Hd[j][i] = Hd[i][j]; }
+      }
+    }
+    piv_t dd0 = Hd[0][0];
+    piv_t h11 = piv_sub(Hd[1][1], piv_div_pos(piv_sqr(Hd[0][1]), dd0));
+    printf("TAIL_RANK_FAIL h11lo=%a pos=%d\n", h11.lo, (piv_ok(h11) && h11.lo > 0.0) ? 1 : 0);
+  }
+  // 8. Fixture: B1 forcing (full mu log L) and B1 cube-pair (f=0, 1) direct long-double evaluation
+  {
+    t = 13; L = 4; mode = MODE_B1; trace_k = 2; vb_on = 1;
+    for(int i=0;i<64;i++){
+      long double nx = (i==0) ? 1.0L : (long double)ipowL_[i-1]*(long double)L;
+      ipowL_[i] = (i==0) ? 1 : ((ipowL_[i-1]!=0 && nx < 1e34L) ? ipowL_[i-1]*(__int128)L : 0);
+    }
+    ck_nb = 1; ck_M_[0] = 2*t;
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    // E1 = 72 at t=13, L=4 (one of the bookends_A7 slices: shipped 0.5*mu forced, corrected full mu does NOT!)
+    long long E1 = 72;
+    long long a1 = 2LL*t*L - E1 + L;
+    long long f0num = 2*a1 - 2LL*trace_k*L - (long long)L*L;
+    a6x_slice(f0num);
+    pm_slice_begin(f0num);
+    E_[0] = L; E_[1] = E1;
+    ed_ready = 1;
+    pm_parent_begin(1);
+    pm_child_begin(1, E1);
+    int force_72 = pm_force_check();
+    // E1 = 71 at t=13, L=4 (smaller E1 -> larger F0 -> even less forced; E1 = 74 -> smaller F0 -> forced!)
+    E1 = 74; a1 = 2LL*t*L - E1 + L; f0num = 2*a1 - 2LL*trace_k*L - (long long)L*L;
+    a6x_slice(f0num); pm_slice_begin(f0num); E_[1] = E1;
+    pm_parent_begin(1); pm_child_begin(1, E1);
+    int force_74 = pm_force_check();
+    iv_t c0, c1;
+    pm_b1_const_iv(0, 10.0, 28.0, &c0);
+    pm_b1_const_iv(1, 12.0, 20.0, &c1);
+    printf("B1_FORCE f72=%d f74=%d c0lo=%La c0hi=%La c1lo=%La c1hi=%La\n",
+           force_72, force_74, c0.lo, c0.hi, c1.lo, c1.hi);
+  }
+  return 0;
 }
 #endif
 int main(int argc,char**argv){
   setvbuf(stdout, NULL, _IOFBF, 1 << 20);
 #ifdef EQ_SELFTEST
   if(argc == 2 && strcmp(argv[1], "selftest") == 0) return eq_selftest();
+  if(argc == 2 && strcmp(argv[1], "selftest_pm") == 0) return eq_selftest_pm();
 #endif
   leaf_disc_init();
   // B7: validate argv before dereferencing / indexing fixed [64] arrays.
@@ -6029,13 +9108,15 @@ int main(int argc,char**argv){
     for(int j=k+1;j<=npre && j<=t;j++) if(elo[j] > 1) own_lvl[k] = 0;
   }
   { const char *mv=getenv("ENUM_Q_MODE");
+    int mv_unknown = 0;
     if(mv && mv[0]){
       if(strcmp(mv,"A0")==0) mode=MODE_A0;
       else if(strcmp(mv,"A1")==0) mode=MODE_A1;
       else if(strcmp(mv,"B0")==0) mode=MODE_B0;
       else if(strcmp(mv,"B1")==0) mode=MODE_B1;
       else if(strcmp(mv,"A1B0")==0) mode=MODE_A1B0;
-      else mode=MODE_RAW;
+      else if(strcmp(mv,"RAW")==0) mode=MODE_RAW;
+      else { mode=MODE_RAW; mv_unknown=1; }
     }
     const char *tk=getenv("ENUM_Q_TRACE");
     if(tk && tk[0]) trace_k = atoi(tk);
@@ -6083,14 +9164,18 @@ int main(int argc,char**argv){
       const char *a14a=getenv("ENUM_Q_BACKBONE_MARGINS_LOG_ALL");
       if(a14a && a14a[0]=='1' && a14a[1]==0) a14x_log_all = 1;
     }
-    // One switch for the whole elbowroom layer: the four A.6 confirm modes plus the M3 bypass.
+    // One switch for the whole elbowroom layer: shared parent-proof engine + certified cube-pair & bookends.
     const char *emg=getenv("ENUM_Q_ELBOWROOM_MARGINS");          // research switch: on only for exact "1"
     if(emg && emg[0]=='1' && emg[1]==0){
-      if(t > 17 || L > 120){        // the design's limit; outside it the switch refuses
+      if(t < 1 || t > 17 || L < 1 || L > 120){        // the design's limit; outside it the switch refuses
         fprintf(stderr, "enum_q: ENUM_Q_ELBOWROOM_MARGINS is only valid for t <= 17 and L <= 120 (got t=%d L=%d)\n", t, L);
         return 2;
       }
-      em_bypass = 1; en_exact_on = 1;
+      if(mv_unknown){
+        fprintf(stderr, "enum_q: ENUM_Q_ELBOWROOM_MARGINS refuses unknown ENUM_Q_MODE=%s\n", mv);
+        return 2;
+      }
+      pm_on = 1; en_exact_on = 1;
     }
     const char *enx=getenv("ENUM_Q_EN_EXACT");
     if(enx && strcmp(enx,"1")==0) en_exact_on = 1;
@@ -6177,6 +9262,13 @@ int main(int argc,char**argv){
         if(!f){ fprintf(stderr,"ENUM_Q_S must be a subset of ENUM_Q_F\n"); return 2; } }
       const char *qf=getenv("ENUM_Q_QF"); if(qf && qf[0]) sm_qF = atof(qf);
       sm_isA = (mode==MODE_A0 || mode==MODE_A1); sm_delta = (mode==MODE_A1 || mode==MODE_B1);
+    }
+    if(pm_on){
+      if(smode){ fprintf(stderr,"enum_q: ENUM_Q_ELBOWROOM_MARGINS does not cover S-mode; unset it\n"); return 2; }
+      if(mode != MODE_RAW && !lf_exact_on){
+        fprintf(stderr,"enum_q: ENUM_Q_ELBOWROOM_MARGINS requires last-look exact guard (ENUM_Q_LASTLOOK_EXACT=1)\n");
+        return 2;
+      }
     }
     par_B0 = (mode==MODE_B0 && !(smode && sm_nS>0));
     if(mode==MODE_A1B0){
@@ -6433,6 +9525,12 @@ int main(int argc,char**argv){
     }
     for(int j=0;j<64;j++) tp_B_[j] = (j <= 2*t) ? (long double)L*(long double)binom_[2*t][j] : 0.0L;
   }
+  if(pm_on){
+    if(!pm_init()){
+      fprintf(stderr,"enum_q: ENUM_Q_ELBOWROOM_MARGINS initialization / FP environment check failed\n");
+      return 2;
+    }
+  }
 
   // Elementary AM-GM lower bound on E1: sum y_j >= t * (q_floor / L)^(1/t)
   double base_q_floor = par_B0 ? 2.0 : 1.0;
@@ -6462,7 +9560,11 @@ int main(int argc,char**argv){
                            : (2LL*t*L - E1 + (delta ? L : 0));
       cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
       if(cur_F0 <= 0.0) continue;
-      if(__builtin_expect(a6x_on,0)) a6x_slice(2*a1 - 2LL*(trace_k + is_A)*L - (long long)L*L);
+      if(__builtin_expect(a6x_on,0)){
+        long long f0num = 2*a1 - 2LL*(trace_k + is_A)*L - (long long)L*L;
+        a6x_slice(f0num);
+        if(__builtin_expect(pm_on,0)) pm_slice_begin(f0num);
+      }
       // Exact F0-coupled integer floors on |Q(0)| and |Q(4)| from extra_min < F0:
       if(smode){
         // residue at -1 is 1/(cm1 |Q_rem(0)|) < F0, residue at +1 is 1/(cp1 |Q_rem(4)|) < F0
@@ -6514,6 +9616,11 @@ int main(int argc,char**argv){
       __int128 azb, sb;
       if(vb_prepare(1, E1, &azb, &sb)){
         vb_set_moment(1, E1, azb, sb);
+        if(__builtin_expect(pm_on,0)){
+          pm_parent_begin(1);
+          pm_child_begin(1, E1);
+          if(pm_fr_[1].ch.mom_dead) continue;
+        }
         if(vb_levinson(1)){ vb_infeasible++; continue; }
         // minimal log D needed (extra >= 0 relaxation):  lb_pairs <= F0 (1+1e-6)
         int dead, rm_l1 = root_mask;
@@ -6566,19 +9673,23 @@ int main(int argc,char**argv){
         if(ed_mode){
           ed_prepare(cur_F0);
           if(smode){ cp_mode=0; cpp_on=0; } else { cp_prepare(cur_F0); cpp_prepare(cur_F0); }
+          if(__builtin_expect(pm_on,0)) pm_b1_slice_prepare();
           if(cpp_on) cpp_step(1);
           { long long ed_before = ed_hits[1];
-            if(cp_mode && cp_cut(1)) continue;
+            if(cp_mode && (__builtin_expect(pm_on,0) ? pm_cp_step(1) : cp_cut(1))) continue;
             if(samp_on && cp_mode && cp_mask[1]==0) samp_root_hits |= 1<<SH_CUBE;
-            if(ed_cut(1)) continue;
+            if(__builtin_expect(pm_on,0) ? pm_ed_check(1) : ed_cut(1)) continue;
             if(samp_on && ed_hits[1] > ed_before) samp_root_hits |= 1<<SH_ED;
           }
-          // The forcing test is a float decision outside A.6 that can fix E_t; no certified form exists,
-          // so the switches turn it off (A6_fix_first_astra_review.md, High 3 warning).
-          if(__builtin_expect(a6x_on,0)){ if(ed_ready && mode==MODE_B1 && trace_k==2) en_exact_phi3_off++; }
+          // Under ENUM_Q_ELBOWROOM_MARGINS=1 (pm_on), Phi_3 forcing runs certified (full mu log L).
+          // Under legacy ENUM_Q_EN_EXACT=1 alone, forcing stays off and counts en_exact_phi3_off.
+          if(__builtin_expect(pm_on,0)){
+            if(pm_force_check()){ force_q1_zero = 1; phi3_forced_e1++; }
+          } else if(__builtin_expect(a6x_on,0)){ if(ed_ready && mode==MODE_B1 && trace_k==2) en_exact_phi3_off++; }
           else if(phi3_forces_q1_zero((double)vb_c_[1], cur_F0)){ force_q1_zero = 1; phi3_forced_e1++; }
         }
         if(t >= 4) hz_extend(1);
+        if(__builtin_expect(pm_on,0)) pm_on_descent(1);
       } else { vb_ok_[1] = 0; tz_ok_[1] = 0; cpp_on = 0; cpa_on = 0; }
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};
@@ -6630,7 +9741,8 @@ int main(int argc,char**argv){
   if(tzp_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tzp_exact=1 tzp_exact_calls=%lld tzp_exact_confirm=%lld tzp_exact_refuse=%lld tzp_exact_guard=%lld tzp_exact_energy=%lld tzp_exact_split=%lld tzp_exact_joint=%lld",tzp_exact_calls,tzp_exact_confirm,tzp_exact_refuse,tzp_exact_guard,tzp_by_energy,tzp_by_split,tzp_by_joint);
   if(lat_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," lat_exact=1 lat_exact_calls=%lld lat_exact_confirm=%lld lat_exact_refuse=%lld lat_exact_guard=%lld lat_exact_budget=%lld lat_exact_tail=%lld lat_exact_ep_refuse=%lld lat_exact_gram_max_ppm=%lld", lat_exact_calls, lat_exact_confirm, lat_exact_refuse, lat_exact_guard, lat_exact_budget, lat_exact_tail, lat_exact_ep_refuse, (long long)ceil(fmin(lat_exact_gram_max, 9.0e12) * 1.0e6));
   if(rec_sat_hits) fprintf(stderr," rec_sat_hits=%lld", rec_sat_hits);
-  if(em_bypass) fprintf(stderr," pm_cp_bypass=%lld pm_ed_bypass=%lld pm_tail_resets=%lld pm_tail_builds=%lld pm_tail_parts=%lld pm_tail_parts_ok=%lld", pm_cp_bypass, pm_ed_bypass, pm_tail_resets, pm_tail_builds, pm_tail_parts, pm_tail_parts_ok);
+  if(pm_on) pm_print_counters(stderr);
+  else if(em_bypass) fprintf(stderr," pm_cp_bypass=%lld pm_ed_bypass=%lld pm_tail_resets=%lld pm_tail_builds=%lld pm_tail_parts=%lld pm_tail_parts_ok=%lld", pm_cp_bypass, pm_ed_bypass, pm_tail_resets, pm_tail_builds, pm_tail_parts, pm_tail_parts_ok);
   if(am_exact_on && astra_on && vb_on && mode!=MODE_RAW) fprintf(stderr," am_exact=1 am_exact_calls=%lld am_exact_confirm=%lld am_exact_refuse=%lld am_exact_guard=%lld", am_exact_calls, am_exact_confirm, am_exact_refuse, am_exact_guard);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);

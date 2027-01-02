@@ -160,7 +160,7 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|en_exact(?:_(?:(?:pt_|rng_|tail_)?(?:calls|confirm)|refuse|guard|phi3_off))?'
     r'|tzp_exact(?:_(?:calls|confirm|refuse|guard|energy|split|joint))?'
     r'|lat_exact(?:_(?:calls|confirm|refuse|guard|budget|tail|ep_refuse|gram_max_ppm))?'
-    r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits|pm_(?:cp|ed)_bypass|pm_tail_(?:resets|builds|parts|parts_ok)'
+    r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits|pm_[a-z0-9_]+'
     r'|a14x(?:_[a-z0-9_]+)?)=(\d+)(?!\S)')
 
 
