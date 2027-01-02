@@ -378,6 +378,7 @@ def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'eta.js')).read()  # the ETA tab moved to eta.js
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js')).read()  # so did beat timing
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'certactions.js')).read()  # so did the certificate/action merges
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
     assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
@@ -478,8 +479,8 @@ def test_dashboard_contract():
     funcs = []
     for name in ('mergeCertificateByT', 'certificateState',
                  'certifiedRowsMap', 'undecidedRowsMap', 'mergeActionCounts'):
-        m = re.search(r'function %s\(.*?^\}\n' % name, html, re.S | re.M)
-        assert m, f'{name} not found in dashboard.html'
+        m = re.search(r'function %s\(.*?^\}\n' % name, shipped, re.S | re.M)
+        assert m, f'{name} not found in the shipped page'
         funcs.append(m.group(0))
     script = (JS_TEST.replace('__DEFS__', defs.group(0))
               .replace('__FUNCS__', '\n'.join(funcs))
@@ -606,6 +607,8 @@ def test_event_key_lists_only_what_each_kind_of_run_can_emit():
     happened" and never "none can". RUN_ACTIONS in docs/dashboard.html is read against the emit sites
     of each checker run."""
     html = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read()
+    with open(os.path.join(REPO, 'docs', 'dashboard', 'certactions.js'), encoding='utf-8') as f:
+        html += f.read()  # RUN_ACTIONS moved out; the page loads both
     block = re.search(r'const RUN_ACTIONS = \{(.*?)\};', html, re.S).group(1)
     table = {k: set(re.findall(r"'([a-z]+)'", v)) for k, v in re.findall(r'(\w+): \[(.*?)\]', block)}
     assert set(table) == set(_RUNNERS), table
