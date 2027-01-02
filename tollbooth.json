@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T05:42:08Z",
+ "generated_at": "2027-01-02T05:46:09Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,66 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/proven-margins-backbone",
-   "conclusion": "success",
-   "created": "2027-01-01T10:40:38Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53126969858,
-   "jobs": 21,
-   "longest_job": 99.0,
-   "longest_job_name": "analysis (analysis-3, 4)",
-   "pr": 1012,
-   "slowest_checkout": 6.0,
-   "start_spread": 129.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     78.8,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     68.2,
-     60.0
-    ],
-    [
-     "analysis.test_certsearch_claims [1/3]",
-     63.9,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     63.9,
-     60.0
-    ],
-    [
-     "analysis/test_a14_backbone_margins.py",
-     63.4,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_replay_job.py",
-     62.6,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 62.7,
-    "changes": 5.0,
-    "checks": 4.7,
-    "cluster": 14.7,
-    "enum": 3.5,
-    "fleet": 6.7,
-    "gap": 10.0,
-    "rust": 21.7,
-    "turnstile": 5.0,
-    "wait": 3.0
-   },
-   "wall": 138.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/940-step-4b-a-14-exact-re-check",
    "conclusion": "success",
@@ -1336,6 +1276,61 @@
    },
    "wall": 172.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/dashboard-billing-extract",
+   "conclusion": "success",
+   "created": "2027-01-02T05:43:53Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53255763457,
+   "jobs": 21,
+   "longest_job": 104.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 1039,
+   "slowest_checkout": 8.0,
+   "start_spread": 112.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     91.6,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     84.9,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     78.9,
+     60.0
+    ],
+    [
+     "analysis.test_certsearch_claims [1/3]",
+     72.5,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     66.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 46.3,
+    "changes": 2.0,
+    "checks": 7.6,
+    "cluster": 18.3,
+    "enum": 2.0,
+    "fleet": 5.6,
+    "gap": 1.0,
+    "rust": 29.3,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 117.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
