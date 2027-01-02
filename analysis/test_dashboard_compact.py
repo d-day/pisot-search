@@ -52,7 +52,8 @@ def test_no_provider_cards():
     assert 'svc-card' not in html and 'svcGrid' not in html, 'provider cards removed'
     # Chart sits in the Nodes slot above the grid; opening Nodes swaps it out at the same height.
     assert html.index('id="nodesSlot"') < html.index('id="sparkCard"') < html.index('id="heatGrid"')
-    assert 'const SPARK_H = 153;' in html and 'syncNodesSlot' in html
+    shipped = html + open(os.path.join(tr.REPO, 'docs', 'dashboard', 'spark.js'), encoding='utf-8').read()
+    assert 'const SPARK_H = 153;' in shipped and 'syncNodesSlot' in html
     order = [html.index(f'id="sw{p}"') for p in ('Gcp', 'Aws', 'Ora', 'Local')]
     assert order == sorted(order), 'provider switches out of order'
     assert '/status_orchestrator.json' in html
