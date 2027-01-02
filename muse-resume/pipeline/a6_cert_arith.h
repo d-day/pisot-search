@@ -32,7 +32,8 @@
  *   guard/NaN failure).
  *
  * Scoped pragma note: #pragma GCC optimize("fp-contract=off") prevents FMA fusion by blocking
- * inlining under GCC 15.2.0. Never mark these helpers always_inline.
+ * inlining under GCC 15.2.0. Never mark the helpers that do arithmetic always_inline; only the
+ * arithmetic-free one-step rounding functions and wrappers (outside that region) are.
  */
 /* Guarded certificate outcome (mirrors backbone A.14 pattern). */
 typedef enum {
@@ -89,6 +90,145 @@ static inline int a6_cert_fpenv_ok(void) {
 #else
   return 0;
 #endif
+}
+
+/*
+ * Inline one-step outward rounding. Same result, bit for bit, as nextafter / nextafterl toward
+ * +-inf: a normal value whose neighbour is also normal is stepped by incrementing or decrementing
+ * its encoding (IEEE binary64; x87 80-bit with explicit integer bit); every other input is passed
+ * to libm. These functions and their wrappers do no floating-point arithmetic, so they sit outside
+ * the fp-contract=off region below, which is what lets them be inlined.
+ * A6C_PROF: a6c_calls_dir / a6c_calls_dirl count every step (a6c_dd_calls / a6c_nextafterl_calls
+ * then count only the steps that fell back to libm).
+ */
+#define A6_STEP_INLINE static inline __attribute__((always_inline))
+#ifdef A6C_PROF
+static long long a6c_calls_dir, a6c_calls_dirl; /* diagnostic only */
+#define A6_COUNT_DIR(c) ((c)++)
+#else
+#define A6_COUNT_DIR(c) ((void)0)
+#endif
+
+typedef union {
+  long double v;
+  struct { uint64_t m; uint16_t se; } p;
+} a6_ld_bits_t;
+
+A6_STEP_INLINE double a6_step_up(double x) {
+  uint64_t b;
+  memcpy(&b, &x, sizeof b);
+  A6_COUNT_DIR(a6c_calls_dir);
+  uint64_t mag = b & 0x7fffffffffffffffULL;
+  uint64_t e = mag >> 52;
+  if (e == 0 || e == 0x7ff) return nextafter(x, INFINITY); /* zero, subnormal, inf, NaN */
+  if ((b >> 63) == 0) { /* away from zero */
+    if (mag == 0x7fefffffffffffffULL) return nextafter(x, INFINITY); /* DBL_MAX */
+    b++;
+  } else {
+    if (mag == 0x0010000000000000ULL) return nextafter(x, INFINITY); /* result subnormal */
+    b--;
+  }
+  double r;
+  memcpy(&r, &b, sizeof r);
+  return r;
+}
+
+A6_STEP_INLINE long double a6_stepl_up(long double x) {
+  a6_ld_bits_t u;
+  u.v = x;
+  A6_COUNT_DIR(a6c_calls_dirl);
+  unsigned int e = u.p.se & 0x7fffu;
+  /* zero, subnormal, inf, NaN, and unnormal encodings (integer bit clear) */
+  if (e == 0 || e == 0x7fffu || (u.p.m >> 63) == 0) return nextafterl(x, HUGE_VALL);
+  if ((u.p.se & 0x8000u) == 0) { /* away from zero */
+    if (u.p.m != UINT64_MAX) {
+      u.p.m++;
+    } else {
+      if (e == 0x7ffeu) return nextafterl(x, HUGE_VALL); /* LDBL_MAX */
+      u.p.m = 0x8000000000000000ULL;
+      u.p.se++;
+    }
+  } else {
+    if (u.p.m != 0x8000000000000000ULL) {
+      u.p.m--;
+    } else {
+      if (e == 1) return nextafterl(x, HUGE_VALL); /* result subnormal */
+      u.p.m = UINT64_MAX;
+      u.p.se--;
+    }
+  }
+  return u.v;
+}
+
+A6_STEP_INLINE double a6_step_dn(double x) {
+  uint64_t b;
+  memcpy(&b, &x, sizeof b);
+  A6_COUNT_DIR(a6c_calls_dir);
+  uint64_t mag = b & 0x7fffffffffffffffULL;
+  uint64_t e = mag >> 52;
+  if (e == 0 || e == 0x7ff) return nextafter(x, -INFINITY); /* zero, subnormal, inf, NaN */
+  if ((b >> 63) != 0) { /* away from zero */
+    if (mag == 0x7fefffffffffffffULL) return nextafter(x, -INFINITY); /* DBL_MAX */
+    b++;
+  } else {
+    if (mag == 0x0010000000000000ULL) return nextafter(x, -INFINITY); /* result subnormal */
+    b--;
+  }
+  double r;
+  memcpy(&r, &b, sizeof r);
+  return r;
+}
+
+A6_STEP_INLINE long double a6_stepl_dn(long double x) {
+  a6_ld_bits_t u;
+  u.v = x;
+  A6_COUNT_DIR(a6c_calls_dirl);
+  unsigned int e = u.p.se & 0x7fffu;
+  /* zero, subnormal, inf, NaN, and unnormal encodings (integer bit clear) */
+  if (e == 0 || e == 0x7fffu || (u.p.m >> 63) == 0) return nextafterl(x, -HUGE_VALL);
+  if ((u.p.se & 0x8000u) != 0) { /* away from zero */
+    if (u.p.m != UINT64_MAX) {
+      u.p.m++;
+    } else {
+      if (e == 0x7ffeu) return nextafterl(x, -HUGE_VALL); /* LDBL_MAX */
+      u.p.m = 0x8000000000000000ULL;
+      u.p.se++;
+    }
+  } else {
+    if (u.p.m != 0x8000000000000000ULL) {
+      u.p.m--;
+    } else {
+      if (e == 1) return nextafterl(x, -HUGE_VALL); /* result subnormal */
+      u.p.m = UINT64_MAX;
+      u.p.se--;
+    }
+  }
+  return u.v;
+}
+
+/* Explicit outward rounding for a single correctly rounded binary64 result. */
+A6_STEP_INLINE double a6_cert_out_up(double x) {
+  if (!isfinite(x)) return NAN;
+  double r = a6_step_up(x);
+  return isfinite(r) ? r : NAN;
+}
+
+A6_STEP_INLINE double a6_cert_out_dn(double x) {
+  if (!isfinite(x)) return NAN;
+  double r = a6_step_dn(x);
+  return isfinite(r) ? r : NAN;
+}
+
+A6_STEP_INLINE long double a6_ld_dn(long double x) {
+  if (!isfinite(x)) return NAN;
+  long double r = a6_stepl_dn(x);
+  return isfinite(r) ? r : NAN;
+}
+
+A6_STEP_INLINE long double a6_ld_up(long double x) {
+  if (!isfinite(x)) return NAN;
+  long double r = a6_stepl_up(x);
+  return isfinite(r) ? r : NAN;
 }
 
 #pragma GCC push_options
@@ -159,26 +299,13 @@ static inline double a6_cert_dn_k(double A, int k) {
   return (isfinite(r) && r >= 0.0) ? r : 0.0;
 }
 
-/* Explicit outward rounding for a single correctly rounded binary64 result. */
-static inline double a6_cert_out_up(double x) {
-  if (!isfinite(x)) return NAN;
-  double r = nextafter(x, INFINITY);
-  return isfinite(r) ? r : NAN;
-}
-
-static inline double a6_cert_out_dn(double x) {
-  if (!isfinite(x)) return NAN;
-  double r = nextafter(x, -INFINITY);
-  return isfinite(r) ? r : NAN;
-}
-
 /* Outward binary64 square roots (non-strict at 0.0). */
 static inline double a6_cert_sqrt_lo(double x) {
   if (!isfinite(x) || x < 0.0) return NAN;
   if (x == 0.0) return 0.0;
   double r = sqrt(x);
   if (!isfinite(r) || r <= 0.0) return 0.0;
-  double lo = nextafter(r, -INFINITY);
+  double lo = a6_step_dn(r);
   return lo > 0.0 ? lo : 0.0;
 }
 
@@ -187,7 +314,7 @@ static inline double a6_cert_sqrt_hi(double x) {
   if (x == 0.0) return 0.0;
   double r = sqrt(x);
   if (!isfinite(r)) return NAN;
-  double hi = nextafter(r, INFINITY);
+  double hi = a6_step_up(r);
   return isfinite(hi) ? hi : NAN;
 }
 
@@ -306,23 +433,11 @@ static inline double a6_cert_dot_err_hi(
 }
 
 /*
- * Cold-path 80-bit x87 outward intervals (nextafterl; zero hand-rolled bit-packing).
+ * Cold-path 80-bit x87 outward intervals (one-step outward rounding: see a6_stepl_up/dn above).
  */
 typedef struct {
   long double lo, hi;
 } a6_iv_t;
-
-static inline long double a6_ld_dn(long double x) {
-  if (!isfinite(x)) return NAN;
-  long double r = nextafterl(x, -HUGE_VALL);
-  return isfinite(r) ? r : NAN;
-}
-
-static inline long double a6_ld_up(long double x) {
-  if (!isfinite(x)) return NAN;
-  long double r = nextafterl(x, HUGE_VALL);
-  return isfinite(r) ? r : NAN;
-}
 
 static inline a6_iv_t a6_iv_bad(void) {
   a6_iv_t r = {NAN, NAN};
