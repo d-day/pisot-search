@@ -131,10 +131,11 @@ def test_heartbeat_js():
         return
     shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js'), encoding='utf-8').read()
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'pills.js'), encoding='utf-8').read()  # the liveness helpers moved out; the page loads both
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'renderall.js'), encoding='utf-8').read()  # so did the conductor; the page loads all three
     tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', shipped, re.S | re.M)
     beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', shipped, re.S | re.M)
     assert tick and beat, 'heartbeat functions not found in dashboard.html'
-    assert 'beatHeartbeat([...svcs, orch].filter(Boolean))' in HTML, 'renderAll must pass the orchestrator to the heartbeat'
+    assert 'beatHeartbeat([...svcs, orch].filter(Boolean))' in shipped, 'renderAll must pass the orchestrator to the heartbeat'
     assert "withPulse(lastFull.orch, pulseOf(feedIdOf(DEFAULT_ORCH)))" in HTML, 'render must lay the relay pulse over the orchestrator file'
     assert 'local, orch]));' in HTML, 'the relay address may come from the orchestrator file'
     live = ''.join(re.search(r'^function %s\(.*?^\}\n' % name, shipped, re.S | re.M).group(0)

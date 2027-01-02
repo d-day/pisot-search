@@ -201,7 +201,7 @@ def test_page_source_wiring():
     for width in ('768px', '640px'):
         assert f'{width})' in html, width
     assert 'min-height: 40px; min-width: 40px' in html, 'touch targets'
-    assert 'innerHTML' not in mod[mod.index('function flexShapeShort'):] + html[html.index('const FLEET_FETCH_MS'):html.index('function renderAll(')], 'rows are built as escaped strings'
+    assert 'innerHTML' not in mod[mod.index('function flexShapeShort'):] + html[html.index('const FLEET_FETCH_MS'):html.index('const HEAT_ASTRA_EXCL')], 'rows are built as escaped strings'
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids)), 'duplicate id'
 
