@@ -28,13 +28,17 @@
 const EVENT_RE = /data-action="(\w+)"[^>]*><span class="emo">[^<]*<\/span>[^<]*<b>(\d+)<\/b>/g;
 const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 // The page loads docs/dashboard/*.js before its main block; run the same files here, in the
-// same order, so the harness never drifts from the page. Both paths are tried because the
-// working directory is the repository root under make and CI, but analysis/ for a direct run.
-const ETA_JS = ['docs/dashboard/eta.js', '../docs/dashboard/eta.js']
-  .map(p => { try { return require('fs').readFileSync(p, 'utf8'); } catch (e) { return null; } })
-  .find(s => s != null);
-if (ETA_JS == null) throw new Error('dashboard harness: docs/dashboard/eta.js not found');
-const script = ETA_JS + '\n' + /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+// same order, so the harness never drifts from the page. A new module needs one line in
+// PAGE_MODULES and one <script src> on the page. Both paths are tried because the working
+// directory is the repository root under make and CI, but analysis/ for a direct run.
+const PAGE_MODULES = ['docs/dashboard/eta.js', 'docs/dashboard/jobs_timeline.js'];
+const moduleSrc = PAGE_MODULES.map(name => {
+  for (const p of [name, '../' + name]) {
+    try { return require('fs').readFileSync(p, 'utf8'); } catch (e) {}
+  }
+  throw new Error('dashboard harness: ' + name + ' not found');
+});
+const script = moduleSrc.join('\n') + '\n' + /<script>([\s\S]*?)<\/script>/.exec(html)[1];
 
 const els = new Map();
 function el(id) {

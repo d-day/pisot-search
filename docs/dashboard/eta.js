@@ -3,7 +3,7 @@
 // two never drift. Definitions only: nothing here runs at load except the state below,
 // which takes no inputs. Everything this file reads from the main script (ETA_ROWS,
 // fmtNodes, patchHtml, $, proposedKeep, proposedRange, searchDone, render) resolves when
-// the functions run, after both scripts have loaded.
+// the functions run, after every script has loaded.
 let etaFleet = 1, etaCull = false, etaSpeed = 56.0, etaBurn = 2.64, etaCovMap = new Map();
 let proposedExclusions = false;
 function fmtDays(d) {
