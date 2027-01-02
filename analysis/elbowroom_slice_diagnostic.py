@@ -23,9 +23,9 @@ SOURCES = {
                  '31f53fe4e9e74dae3f336c349cbf3b0f99f9f381af75754d00c3b925f7b7748f'),
     'candidate': ('a4e2b733088db12c423e58a543bca38125049e8f',
                   '08e492c3b771b396128655688cb0bba68057576231d20d93517ae28f97a4e866'),
-    # PR #1080: the candidate plus compile-time per-check timers (built with -DA6C_PROF).
-    'prof': ('c2e1fbe6b70111c7e10e1ec167e96cac0fa42f74',
-             'e4de239f0faadfd9efe0566aadf7cea72f19e5f66085608205c5f164090d2180'),
+    # PR #1083: the candidate plus exact integer entry and compile-time per-check timers (built with -DA6C_PROF).
+    'prof': ('3a14b5ff73739fa89089f3f2205fc25c4aeebc0c',
+             '56ade69076f224441a429db7a7ce8f05d858a2fc19698f03f439f24a88dcec57'),
 }
 SLICES = (
     ('startup', ('A', 11, 0, 5), (77, 77, 1, 77, 1, 0)),
