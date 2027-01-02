@@ -30,8 +30,9 @@ def test_static_wiring():
     assert "['pill' + p.prefix]" in HTML + PILLS
     # A switch hides, it does not subtract: no feed is skipped or dropped.
     assert not re.search(r"providerOn\('\w+'\)\s*\?\s*(await\s+)?(fetchOpt|merge|gcp\b|local\b)", HTML)
+    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js')).read()  # render moved out; the page loads both
     for merged in ('renderAll(gcp,', 'mergeAwsFeeds(awsRes),', 'mergeOraFeeds(oraRes),'):
-        assert merged in HTML, merged
+        assert merged in shipped, merged
     # Persistence + URL override.
     assert 'pisotDisabledProviders' in HTML
     assert "params.get('disable')" in HTML

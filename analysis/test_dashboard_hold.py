@@ -114,12 +114,14 @@ def test_a_hung_poll_does_not_freeze_the_page():
 def test_the_gate_is_in_one_place():
     with open(PAGE, encoding='utf-8') as f:
         html = f.read()
-    assert len(re.findall(r'^const HOLD_MAX_MS = 8000;', html, re.M)) == 1
-    uses = re.findall(r'holdRender\(\)', html)
+    with open(os.path.join(os.path.dirname(PAGE), 'dashboard', 'bootloop.js'), encoding='utf-8') as f:
+        shipped = html + f.read()  # the hold gate moved out; the page loads both
+    assert len(re.findall(r'^const HOLD_MAX_MS = 8000;', shipped, re.M)) == 1
+    uses = re.findall(r'holdRender\(\)', shipped)
     assert len(uses) == 3, 'holdRender() is read by uiTick (1) and scheduleRender (2) and nowhere else: %d' % len(uses)
-    assert len(re.findall(r'^const holdRender = ', html, re.M)) == 1, 'and defined once'
+    assert len(re.findall(r'^const holdRender = ', shipped, re.M)) == 1, 'and defined once'
     assert 'resuming = true; uiTick();' in html, 'coming back from the background starts the hold'
-    assert 'drawn = true; resuming = false' in html, 'a finished poll (even a failed one) ends the hold'
+    assert 'drawn = true; resuming = false' in shipped, 'a finished poll (even a failed one) ends the hold'
     print('[ok] hold: one gate, read by uiTick and scheduleRender; ended by the poll finishing')
 
 

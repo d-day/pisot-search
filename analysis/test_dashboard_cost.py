@@ -21,16 +21,17 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read
 def test_static_wiring():
     shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'orchbar.js'), encoding='utf-8').read()  # the spent span moved out; the page loads both
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'renderall.js'), encoding='utf-8').read()  # so did the conductor; the page loads all three
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # so did the poll loop
     # The KPI is labelled modelled, not "Total Run Cost".
     assert 'Modelled Run Cost' in shipped
     assert 'Total Run Cost' not in shipped
     assert 'modelled, not billed' in shipped
     # Billed figures come only from the cost ledger's summary.
-    assert "fetchOpt(COST_SUMMARY)" in HTML and 'status_cost.json' in HTML
+    assert "fetchOpt(COST_SUMMARY)" in shipped and 'status_cost.json' in HTML
     assert 'cost_reconciliation' not in HTML
     assert 'costSummary(' in shipped and 'feedHourlyUsd' in shipped
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
-    assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
+    assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in shipped
     assert "'Total Billed Cost'" in shipped and 'billedSummary(' in shipped
     # watch_status publishes the rate; the pulse carries it too.
     ws = open(os.path.join(REPO, 'muse-resume', 'pipeline',

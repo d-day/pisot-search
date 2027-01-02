@@ -98,7 +98,8 @@ def test_ora_starts_on_when_an_oracle_node_exists():
 
 def test_the_page_reads_the_live_node_list_and_not_fleet_json():
     html = open(HTML, encoding='utf-8').read()
-    poll = html.split('async function pollFull()', 1)[1].split('\nconst pulses', 1)[0]
+    shipped = html + open(os.path.join(os.path.dirname(HTML), 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the pollers moved out; the page loads both
+    poll = shipped.split('async function pollFull()', 1)[1].split('\nconst pulses', 1)[0]
     assert 'fetchOpt(FLEET_FEED)' in poll and 'applyConfiguredOracle(fleet);' in poll
     assert "'fleet.json'" not in html, 'the hand-kept list is not read by the page'
     assert "applyFrozenDisks(await fetchOpt('disks.json'))" in poll

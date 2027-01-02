@@ -90,8 +90,9 @@ def test_ticks():
 
 def test_marks_and_pace():
     shipped = PAGE + open(os.path.join(REPO, 'docs', 'dashboard', 'certactions.js'), encoding='utf-8').read()  # the event key moved out; the page loads both
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # so did the render gap; the page loads both
     assert 'data-tick="${mode}|${name}"' in shipped and '`test:${run.id}`)}</div>' in shipped
-    assert re.search(r'RENDER_GAP_MS = 900;', PAGE)
+    assert re.search(r'RENDER_GAP_MS = 900;', shipped)
     run_sh = open(os.path.join(REPO, 'cluster', 'node', 'run.sh'), encoding='utf-8').read()
     assert '-i "${PISOT_STATUS_INTERVAL:-1}"' in run_sh
     print('[ok] nodes send every 1 s and the page redraws fast enough to show it')

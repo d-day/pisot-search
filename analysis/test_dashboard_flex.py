@@ -271,6 +271,7 @@ def test_a_parked_flex_node_keeps_the_reason():
 
 def test_fleet_file_never_blocks_the_other_feeds():
     src = open(HTML, encoding='utf-8').read()
+    src += open(os.path.join(os.path.dirname(HTML), 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the pollers moved out; the page loads both
     body = src[src.index('async function pollFull'):]
     body = body[:body.index('\n}\n')]
     assert 'await fetchOpt(FLEET_FEED' not in body and 'await Promise.race' not in body, 'not awaited by itself'
