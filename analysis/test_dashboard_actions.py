@@ -497,6 +497,7 @@ def test_queued_dashboard_decisions():
     no burn-down."""
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'format.js')).read()  # formatters moved out
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'found.js')).read()  # so did the found banner
     # 4: coverage-by-t deleted entirely.
     assert 'covList' not in html and 'Coverage by Half-Degree' not in html
     # 1: shared-ledger totals take max, never sum across feeds.
@@ -547,7 +548,7 @@ def test_queued_dashboard_decisions():
         print('[skip] node unavailable; found-state JS checks skipped')
         return
     funcs = []
-    m = re.search(r'const EXPECTED_WITNESS = \{.*?\};', html, re.S)
+    m = re.search(r'const EXPECTED_WITNESS = \{.*?\};', shipped, re.S)
     assert m; funcs.append(m.group(0))
     for name in ('isExpectedWitness', 'foundState', 'fmtCount'):
         m = re.search(r'function %s\(.*?^\}\n' % name, shipped, re.S | re.M)
