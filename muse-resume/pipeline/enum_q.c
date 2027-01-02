@@ -109,7 +109,8 @@ static int a6c_on = 0;
 static a6_cert_logtab_t a6c_logtab;
 static long long a6c_vb_prep = 0, a6c_tp_prep = 0, a6c_lat_calls = 0;
 static long long a6c_a8_calls = 0, a6c_a8_g1_ok = 0, a6c_a8_g1_ovf = 0;
-static long long a6c_a8_horner_ok = 0, a6c_a8_horner_ovf = 0;
+static long long a6c_a8_horner_ok = 0, a6c_a8_horner_ovf = 0, a6c_a8_horner_mismatch = 0;
+static long long a6c_lat_rem_alive = 0, a6c_lat_rem_dead = 0, a6c_lat_rem_und = 0;
 int a1b0_alive_on=0;
 double cur_qfA=1.0, cur_q_lb_A1=0.0, cur_q_lb_B0=0.0;
 long long a1b0_drop_a1=0, a1b0_drop_b0=0, a1b0_par_b0_cuts=0;
@@ -1406,6 +1407,10 @@ typedef struct {
   double phi[64][64], beta[64];
   int psd_ok[64];
   int budget;
+  int a6c_horner_ok;
+  __int128 G_i128[64];
+  __int128 D_i128[64];
+  __int128 Lpow_i128[64];
 } astra_ctx_t;
 
 static inline int astra_compute_m_bounds(astra_ctx_t *ctx, int m){
@@ -1477,6 +1482,20 @@ static int astra_dfs(astra_ctx_t *ctx, int m){
 
   double base = 0.0;
   for(int i=0; i<=m; i++) base += ctx->g[i] * ctx->D[m + 2 - i];
+  int a6c_h_ok = 0;
+  __int128 a6c_H = 0;
+  if(__builtin_expect(a6c_on,0) && ctx->a6c_horner_ok){
+    if(a6_cert_a8_horner(m, ctx->G_i128, ctx->D_i128, (__int128)L, &a6c_H)
+       && ctx->Lpow_i128[m + 1] > 0){
+      a6c_h_ok = 1;
+      a6c_a8_horner_ok++;
+      double base_exact = (double)a6c_H / (double)ctx->Lpow_i128[m + 1];
+      if(fabs(base) <= 1e10 && fabs(base_exact - base) > 1e-5 * (1.0 + fabs(base)))
+        a6c_a8_horner_mismatch++;
+    } else {
+      a6c_a8_horner_ovf++;
+    }
+  }
   if(fabs(base) > 1e10) return 1;
   double shift = (m == 1) ? (1.0 / (double)L) : 0.0;
   double cf_lo = base - (double)L * (hi + shift);
@@ -1503,6 +1522,21 @@ static int astra_dfs(astra_ctx_t *ctx, int m){
     double mut_m = mu_m - w_off;
     ctx->g[m + 1] = gm1;
     ctx->mut[m] = mut_m;
+    int a6c_saved_ok = ctx->a6c_horner_ok;
+    if(__builtin_expect(a6c_on,0)){
+      if(a6c_h_ok){
+        __int128 cL = 0, nextG = 0;
+        if(!__builtin_mul_overflow((__int128)c, ctx->Lpow_i128[m + 1], &cL)
+           && !__builtin_sub_overflow(a6c_H, cL, &nextG)){
+          ctx->G_i128[m + 1] = nextG;
+          ctx->a6c_horner_ok = 1;
+        } else {
+          ctx->a6c_horner_ok = 0;
+        }
+      } else {
+        ctx->a6c_horner_ok = 0;
+      }
+    }
 
     if(ctx->psd_ok[k]){
       double num = pred + mut_m;
@@ -1522,7 +1556,9 @@ static int astra_dfs(astra_ctx_t *ctx, int m){
       ctx->psd_ok[m] = 0;
     }
 
-    if(astra_dfs(ctx, m + 1)) return 1;
+    int a6c_found = astra_dfs(ctx, m + 1);
+    ctx->a6c_horner_ok = a6c_saved_ok;
+    if(a6c_found) return 1;
     if(ctx->budget <= 0) return 1;
   }
   return 0;
@@ -1576,6 +1612,39 @@ static int astra_branch_feasible(int n, int is_A, int delta, double logD, double
   ctx.phi[0][0] = 1.0;
   ctx.beta[0] = M_tilde;
   ctx.psd_ok[0] = (M_tilde > ctx.eps_psd);
+  ctx.a6c_horner_ok = 0;
+  if(__builtin_expect(a6c_on,0)){
+    int hok = 1;
+    ctx.Lpow_i128[0] = 1;
+    for(int j=1; j<=max_m+2; j++){
+      __int128 p = 0;
+      if(__builtin_mul_overflow(ctx.Lpow_i128[j-1], (__int128)L, &p)){ hok = 0; break; }
+      ctx.Lpow_i128[j] = p;
+    }
+    __int128 Ap_i[64];
+    for(int j=0; j<=n && hok; j++){
+      __int128 v = AZ_[j];
+      if(delta && j >= 1 && __builtin_add_overflow(v, AZ_[j-1], &v)) hok = 0;
+      Ap_i[j] = v;
+    }
+    for(int j=0; j<=n && hok; j++){
+      __int128 Hj = 0;
+      if(is_A){
+        __int128 prev = (j >= 1) ? Ap_i[j-1] : 0;
+        if(__builtin_sub_overflow(prev, Ap_i[j], &Hj)) hok = 0;
+      } else {
+        if(__builtin_sub_overflow((__int128)0, Ap_i[j], &Hj)) hok = 0;
+      }
+      ctx.D_i128[j + 1] = Hj;
+    }
+    __int128 g1 = 0;
+    int64_t a1_i = (int64_t)(2LL*t*L - E_[1] + (delta ? (long long)L : 0LL));
+    if(hok && a6_cert_a8_g1(a1_i, (int64_t)trace_k, is_A, (int64_t)L, &g1)){
+      ctx.G_i128[0] = -1;
+      ctx.G_i128[1] = g1;
+      ctx.a6c_horner_ok = 1;
+    }
+  }
 
   return astra_dfs(&ctx, 1);
 }
@@ -2346,6 +2415,19 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     double bnd = bnd_no_tp - tp_p[0][v];
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
     if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
+    if(__builtin_expect(a6c_on,0)){
+      double m_probe = bnd_no_tp - tp_req[v];
+      double pen_probe = tp_p[0][v];
+      if(isfinite(m_probe) && isfinite(pen_probe) && m_probe >= 0.0 && pen_probe >= 0.0){
+        double rem_hi = 0.0;
+        a6_cert_outcome_t st = a6_cert_lat_rem_hi(1.0, m_probe, pen_probe, &rem_hi);
+        if(st == A6_CERT_ALIVE) a6c_lat_rem_alive++;
+        else if(st == A6_CERT_DEAD) a6c_lat_rem_dead++;
+        else a6c_lat_rem_und++;
+      } else {
+        a6c_lat_rem_und++;
+      }
+    }
     if(S >= lat_slack){ dead = 0; break; }
     if(S < 0.0){ if(mask_io) cm &= ~tp_bit[v]; continue; }  // already dead
     if(!ctx_inited){
@@ -4503,7 +4585,7 @@ int main(int argc,char**argv){
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
-  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf);
+  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(lf_exact_on && mode!=MODE_RAW && (smode || lf_on)) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());
