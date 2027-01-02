@@ -6,7 +6,7 @@ trace, and replays every window's trace in exact arithmetic. Checked here on one
 
 - it finishes, every window replays clean, and its totals equal the sum over the window files;
 - windows are the same on a second call (a fixed order, no randomness) and a restart skips them;
-- a cell label outside the A1B0 and A0 trees is refused;
+- supported A1B0, A0 and B1 labels are accepted and invalid labels are refused;
 - a window whose replay fails makes the whole run fail, and the driver says which window;
 - the independent second evaluator (second_eval.py) runs on every A1B0 window, agrees with the
   exact replay, can be turned off, and a window it rejects fails the run;
@@ -167,7 +167,8 @@ class ReplayJob(unittest.TestCase):
     def test_cell_labels(self):
         self.assertEqual(replay_job.parse_cell('A13.1.4'), (13, 1, 4, 'A1B0'))
         self.assertEqual(replay_job.parse_cell('A13.0.5'), (13, 0, 5, 'A0'))
-        for bad in ('B13.1.4', 'A13.2.4', 'A13.1', 'a13.1.4', 'A13.1.4x'):
+        self.assertEqual(replay_job.parse_cell('B13.1.4'), (13, 1, 4, 'B1'))
+        for bad in ('B13.0.4', 'A13.2.4', 'A13.1', 'a13.1.4', 'A13.1.4x'):
             with self.assertRaises(SystemExit, msg=bad):
                 replay_job.parse_cell(bad)
 
@@ -295,7 +296,8 @@ class CellFeed(unittest.TestCase):
                 f.write('x\n')
             return 5, 0, 0.1, 'eof'
 
-        def replayed(trace):
+        def replayed(trace, b1_trace=False):
+            self.assertIs(b1_trace, False)
             return 0, dict(lines=5, unconfirmed_kills=int(bool(bad) and os.path.basename(trace).startswith(bad))), ''
 
         def second(_trace):
