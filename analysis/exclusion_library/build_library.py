@@ -21,8 +21,8 @@ of the repository, never typed in here:
     root-coordinate certificates         analysis/root_coordinate_cuts/certs/summary.json
     cells the claims check closed        analysis/root_coordinate_cuts/certs/claims-t14-8/claims_report.txt
     the sweep branches' target squares   analysis/exclusion_library/sweep_snapshot.json
-    the intro's cost figures             docs/dashboard.html (ETA_ROWS, ROOT_CAP_KEEP, COORD_CAP_KEEP, etaSpeed,
-                                         etaBurn)
+    the intro's cost figures             docs/dashboard.html (ETA_ROWS, ROOT_CAP_KEEP, COORD_CAP_KEEP)
+                                         + docs/dashboard/eta.js (etaSpeed, etaBurn)
     the intro's first-design figure      muse-resume/pipeline/README.md (the pilot's extrapolation)
     the intro's degrees 16, 38, 72 ...   README.md (the table of k and degree)
 
@@ -379,7 +379,8 @@ def story():
 
     Nothing here is typed in: if one of those files changes shape, this raises and says which.
     """
-    page = read('docs/dashboard.html')
+    # The tab's code moved to eta.js; the figures live across both files.
+    page = read('docs/dashboard.html') + read('docs/dashboard/eta.js')
     # What the dashboard's Bench & ETA tab says each row costs today (nodes), after the root-bound caps and
     # the root-coordinate closures.
     keep_src = re.search(r'const ROOT_CAP_KEEP = \{(.*?)\};', page, re.S)
@@ -387,7 +388,7 @@ def story():
     coord_src = re.search(r'const COORD_CAP_KEEP = \{(.*?)\};', page, re.S)
     fleet_src = re.search(r'etaSpeed = ([\d.]+), etaBurn = ([\d.]+)', page)
     if not (keep_src and coord_src and rows_src and fleet_src):
-        raise SystemExit('dashboard.html no longer has ROOT_CAP_KEEP, COORD_CAP_KEEP, ETA_ROWS and etaSpeed/etaBurn in the shape intro.html reads')
+        raise SystemExit('dashboard.html + dashboard/eta.js no longer have ROOT_CAP_KEEP, COORD_CAP_KEEP, ETA_ROWS and etaSpeed/etaBurn in the shape intro.html reads')
     keep = {int(t): (_num(a), _num(b)) for t, a, b in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]', keep_src.group(1))}
     coord = {int(t): (_num(a), _num(b)) for t, a, b in re.findall(r'(\d+): \[([\d.]+), ([\d.]+)\]', coord_src.group(1))}
     today, raw, kept = {}, {}, {}

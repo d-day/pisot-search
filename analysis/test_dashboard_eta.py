@@ -83,12 +83,14 @@ def test_finished_unfinished_and_not_started():
 def test_proposed_toggle_present_and_off_by_default():
     with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
         page = f.read()
+    with open(os.path.join(REPO, 'docs', 'dashboard', 'eta.js'), encoding='utf-8') as f:
+        shipped = page + f.read()  # the tab's code moved to eta.js; the default must stay off
     assert 'id="propToggle"' in page and 'aria-pressed="false"' in page
     assert 'Proposed exclusions: off' in page
     # was PROPOSED_T14_NODES = [0.37e12, 1.7e12]: those closures are in the proof universe now
     assert 'PROPOSED_T14_NODES' not in page
     assert 'const COORD_CAP_KEEP = { 14: [0.24, 0.41], 15: [0.62, 0.62] };' in page
-    assert 'proposedExclusions = false' in page  # workers skip nothing by default
+    assert 'proposedExclusions = false' in shipped  # workers skip nothing by default
     print('[ok] proposed-exclusions toggle present and off by default')
 
 
