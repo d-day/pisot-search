@@ -140,6 +140,23 @@ SECRET_KEY_RE = re.compile(
 SECRET_VAL_RE = re.compile(r'(?:-----BEGIN|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b)')
 
 DEFAULT_SECRETS_FILE = os.path.expanduser('~/.config/pisot/cluster_secrets.env')
+DEFAULT_CACHE_DIR = os.path.expanduser('~/.config/pisot/clusters')
+DEFAULT_JOBS_URI_FILE = os.path.expanduser('~/.config/pisot/jobs_uri')
+
+
+def default_bucket_from_jobs_uri(path=None, environ=None):
+    """Extract the S3 bucket name from PISOT_JOBS or ~/.config/pisot/jobs_uri."""
+    environ = os.environ if environ is None else environ
+    uri = environ.get('PISOT_JOBS', '').strip()
+    if not uri:
+        p = path or DEFAULT_JOBS_URI_FILE
+        try:
+            with open(p, encoding='utf-8') as f:
+                uri = f.read().strip()
+        except OSError:
+            return None
+    m = re.match(r'^s3://([^/]+)(?:/|$)', uri)
+    return m.group(1) if m else None
 
 
 class ConfigError(ValueError):
@@ -318,7 +335,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
     for name in ('verify-privacy', 'push', 'pull', 'diff'):
         p = sub.add_parser(name)
-        p.add_argument('--bucket', required=True)
+        p.add_argument('--bucket', default=None)
         p.add_argument('--region', default='us-east-2')
         if name in ('push', 'diff'):
             p.add_argument('--clusters-dir', default=None)
@@ -329,6 +346,10 @@ def main(argv=None):
             p.add_argument('--secrets', default=DEFAULT_SECRETS_FILE)
             p.add_argument('--force', action='store_true')
     a = ap.parse_args(argv)
+    if not a.bucket:
+        a.bucket = default_bucket_from_jobs_uri()
+    if not a.bucket:
+        sys.exit('missing --bucket (and no s3:// URI found in PISOT_JOBS or ~/.config/pisot/jobs_uri)')
     if a.cmd == 'verify-privacy':
         check_prefix_private(_probe_url(a.bucket, a.region))
         print(f'ok: {_probe_url(a.bucket, a.region)} returned HTTP 403')
@@ -349,7 +370,7 @@ def main(argv=None):
                 print(f'pushed config/{cluster}.json ({len(rec["config"])} keys, omitted {len(rec["omitted_secret_keys"])} secrets)')
         return 0
     if a.cmd == 'pull':
-        out_dir = a.out_dir or default_clusters_dir()
+        out_dir = a.out_dir or DEFAULT_CACHE_DIR
         os.makedirs(out_dir, exist_ok=True)
         g_sec, c_sec = parse_secrets(a.secrets)
         for cluster in _s3_list_configs(a.bucket):

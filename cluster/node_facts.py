@@ -6,11 +6,14 @@ Nothing secret is read out: only the settings in `_from_settings` leave a cluste
 """
 import os
 import re
+import subprocess
+import sys
 
 OPS = os.environ.get('PISOT_OPS_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ops')
 NO = ('0', 'no', 'false', 'off')
 # The machine that runs the orchestrator. It takes no jobs, and that must hold on a computer with no cluster files too.
 ORCHESTRATOR_HOST = 'oci-free-micro'
+_AUTOPULL_TRIED = set()
 
 
 def _has_env_files(d):
@@ -20,14 +23,35 @@ def _has_env_files(d):
         return False
 
 
+def _autopull_configs(home, ops_dir, cache_dir):
+    """Best-effort pull from s3://<bucket>/config/*.json into cache_dir once per process."""
+    if cache_dir in _AUTOPULL_TRIED:
+        return
+    jobs_uri = os.path.join(home, '.config', 'pisot', 'jobs_uri')
+    if not os.path.isfile(jobs_uri):
+        return
+    script = os.path.join(ops_dir, 'config_store.py')
+    if not os.path.isfile(script):
+        return
+    _AUTOPULL_TRIED.add(cache_dir)
+    try:
+        subprocess.run([sys.executable, script, 'pull', '--out-dir', cache_dir],
+                       capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def clusters_dir(home=None, ops_dir=None, environ=None):
     """Where the real cluster files are. The first of these that holds a `*.env` file wins:
     PISOT_CLUSTERS_DIR; `clusters/` beside this checkout; the path in ~/.config/pisot/clusters_dir;
-    the WSL ops clone ~/pisot-ops-main. The Windows checkout holds only `.example` files, so without
-    the last two a run from there would see no nodes. Falls back to `clusters/` beside the checkout."""
+    the S3 cache ~/.config/pisot/clusters; the WSL ops clone ~/pisot-ops-main.
+    If none holds `*.env` and ~/.config/pisot/jobs_uri exists, tries config_store.py pull once into
+    ~/.config/pisot/clusters (disable with PISOT_CONFIG_AUTOPULL=0). Falls back to `clusters/` beside the checkout."""
     environ = os.environ if environ is None else environ
     home = home or os.path.expanduser('~')
-    here = os.path.join(ops_dir or OPS, 'clusters')
+    ops = ops_dir or OPS
+    here = os.path.join(ops, 'clusters')
+    cache_dir = os.path.join(home, '.config', 'pisot', 'clusters')
     picked = []
     if environ.get('PISOT_CLUSTERS_DIR'):
         picked.append(environ['PISOT_CLUSTERS_DIR'])
@@ -37,10 +61,15 @@ def clusters_dir(home=None, ops_dir=None, environ=None):
             picked.append(os.path.expanduser(f.read().strip()))
     except OSError:
         pass
+    picked.append(cache_dir)
     picked.append(os.path.join(home, 'pisot-ops-main', 'cluster', 'ops', 'clusters'))
     for d in picked:
         if d and _has_env_files(d):
             return d
+    if environ.get('PISOT_CONFIG_AUTOPULL', '1') != '0':
+        _autopull_configs(home, ops, cache_dir)
+        if _has_env_files(cache_dir):
+            return cache_dir
     return here
 
 
