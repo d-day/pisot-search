@@ -26,7 +26,8 @@ def test_static_wiring():
     # Billed figures come only from the cost ledger's summary.
     assert "fetchOpt(COST_SUMMARY)" in HTML and 'status_cost.json' in HTML
     assert 'cost_reconciliation' not in HTML
-    assert 'costSummary(' in HTML and 'feedHourlyUsd' in HTML
+    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'orchbar.js'), encoding='utf-8').read()  # the spent span moved out; the page loads both
+    assert 'costSummary(' in HTML and 'feedHourlyUsd' in shipped
     # What the clouds billed comes from cost.py sync's summary, and falls back to the model.
     assert 'status_billed.json' in HTML and 'fetchOpt(BILLED_SUMMARY)' in HTML
     assert "'Total Billed Cost'" in HTML and 'billedSummary(' in HTML
