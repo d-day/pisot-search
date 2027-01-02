@@ -58,7 +58,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 - **NODE-PLACEMENT:** The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing) and run with `--wake auto` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (`job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
 - **LINE-UP:** Queue a known, approved series before waking its node when later jobs can safely run without checking earlier results. Check node eligibility, priority, and tie-breaking; leave dependent jobs unqueued until their prerequisite is checked. See [docs/JOBS.md](docs/JOBS.md#queue-jobs-ahead).
-- **PROPOSE-FIRST:** Before running, show Drew the `--pick-only` placement and what the result shows (plus the `APPROVAL-GATE` / `CARDS-IN-HAND` details). Offer to expedite.
+- **PROPOSE-FIRST:** Before running, show the user the `--pick-only` placement and what the result shows (plus the `APPROVAL-GATE` / `CARDS-IN-HAND` details). Offer both the slow option (`--pick-only`) and the fast option (`--pick-only --expedite`).
 - **NO-PROPOSAL:** `make check`, CI runs and node test runs under $0.10 need no proposal. Scripts that do not run over the grid need none either; they run on the laptop unless heavy (`HEAVY-COMPUTE`). Test runs follow `TEN-SECOND-RULE`.
 
 ### Timing and records
