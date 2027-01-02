@@ -22,7 +22,7 @@ import time
 
 CASES = [("A", 0), ("A", 1), ("B", 0), ("B", 1)]
 FEED_SEC = 10  # a checkpoint file older than 15 minutes counts as idle, so refresh well inside that
-# The marks a program run shows (docs/dashboard.html, SHOWS_KEYS); the same as rust/certsearch/suite.py.
+# The marks a program run shows (docs/dashboard/checkpoint.js, SHOWS_KEYS); the same as rust/certsearch/suite.py.
 SHOWS = {"action_marks": False, "event_key": False, "frozen_mark": False, "peak_band": False,
          "survivor_marks": False, "counts_steps": True}
 

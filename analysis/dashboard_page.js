@@ -31,7 +31,7 @@ const { html, steps } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 // same order, so the harness never drifts from the page. A new module needs one line in
 // PAGE_MODULES and one <script src> on the page. Both paths are tried because the working
 // directory is the repository root under make and CI, but analysis/ for a direct run.
-const PAGE_MODULES = ['docs/dashboard/eta.js', 'docs/dashboard/jobs_timeline.js', 'docs/dashboard/spark.js', 'docs/dashboard/billing.js', 'docs/dashboard/ddb_cap.js', 'docs/dashboard/heartbeat.js', 'docs/dashboard/format.js', 'docs/dashboard/found.js'];
+const PAGE_MODULES = ['docs/dashboard/eta.js', 'docs/dashboard/jobs_timeline.js', 'docs/dashboard/spark.js', 'docs/dashboard/billing.js', 'docs/dashboard/ddb_cap.js', 'docs/dashboard/heartbeat.js', 'docs/dashboard/format.js', 'docs/dashboard/found.js', 'docs/dashboard/checkpoint.js'];
 const moduleSrc = PAGE_MODULES.map(name => {
   for (const p of [name, '../' + name]) {
     try { return require('fs').readFileSync(p, 'utf8'); } catch (e) {}

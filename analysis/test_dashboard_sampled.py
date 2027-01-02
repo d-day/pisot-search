@@ -88,6 +88,8 @@ def test_active_cell_of_a_sampled_run_is_marked_sampled():
 def test_page_and_feed_agree_on_the_flag():
     with open(sim.PAGE, encoding='utf-8') as f:
         html = f.read()
+    with open(os.path.join(REPO, 'docs', 'dashboard', 'checkpoint.js'), encoding='utf-8') as f:
+        html += f.read()  # the flag moved out; the page loads both
     assert re.search(r'isSampledRun = run => !!\(run && run\.stages && run\.stages\.sampled === true\)', html)
     assert '.hquad.sampled{' in html and '.hquad.sampled[class*="active-"]{' in html
     import tempfile

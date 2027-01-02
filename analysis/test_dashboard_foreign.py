@@ -14,6 +14,8 @@ import tempfile
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
     HTML = f.read()
+with open(os.path.join(REPO, 'docs', 'dashboard', 'checkpoint.js'), encoding='utf-8') as f:
+    HTML += f.read()  # the stage boxes moved out; the page loads both
 
 JS_TEST = r"""
 const assert = require('assert');
