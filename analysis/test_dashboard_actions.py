@@ -380,12 +380,13 @@ def test_dashboard_contract():
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js')).read()  # so did beat timing
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'certactions.js')).read()  # so did the certificate/action merges
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'playback.js')).read()  # so did heat action playback
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heatmap.js')).read()  # so did the heat grid renderer
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
-    assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
+    assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in shipped
     # Partial live ledger must not understate the committed count:
     # per-cell max of live vs committed undecided evidence.
-    assert 'committedCells.get(k) || 0' in html
+    assert 'committedCells.get(k) || 0' in shipped
     # Heartbeat: ping ring plus age counter, beats only on a fresh
     # publish timestamp, and no poll label.
     assert 'id="heartbeat" class="ping-ring"' in html
@@ -410,21 +411,21 @@ def test_dashboard_contract():
         assert tip in html, tip
     assert 'Calibrated nodes ÷ live speed/burn' in shipped  # the ETA verdict title, now in eta.js
     # Cell tooltip: exact per-quadrant undecided, live vs committed max.
-    assert 'quadUndecided' in html
-    assert '⏱️ ${budget}' in html
-    assert 'Math.max(live?.undecided || 0, committed?.undecided || 0)' in html
+    assert 'quadUndecided' in shipped
+    assert '⏱️ ${budget}' in shipped
+    assert 'Math.max(live?.undecided || 0, committed?.undecided || 0)' in shipped
     # Any-row undecided spots/count; ⏱️ hardspot distinction.
-    assert "cls = und.budget >= und.und ? 'hardspot' : 'undspot'" in html
+    assert "cls = und.budget >= und.und ? 'hardspot' : 'undspot'" in shipped
     assert '.hquad.hardspot{background:#134e4a' in html
     assert 'rgba(251,191,36,.55)' in html
     assert '⏱️' in html
-    assert 'const undecided = undecidedCount > 0' in html
-    assert 'cap from L=${ex}' in html
+    assert 'const undecided = undecidedCount > 0' in shipped
+    assert 'cap from L=${ex}' in shipped
     assert 'subtasks' in html and 'pending' in html
     # Row/green-box/% titles carry the breakdown and done/total.
-    assert 'undBreakdown' in html
-    assert "${undecidedCount.toLocaleString('en-US')} undecided: ${undBreakdown}" in html
-    assert '${covRow.done}/${covRow.total} tasks' in html
+    assert 'undBreakdown' in shipped
+    assert "${undecidedCount.toLocaleString('en-US')} undecided: ${undBreakdown}" in shipped
+    assert '${covRow.done}/${covRow.total} tasks' in shipped
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
     assert 'heatActionPop' in html and "span.classList.add('fade')" in shipped
@@ -441,30 +442,30 @@ def test_dashboard_contract():
     # One renderer draws proof and test cells; only the view differs, so a
     # test row cannot drift from a normal one. Its undecided spots are the
     # run's own (analysis/test_test_runs.py renders both and compares).
-    assert 'cellHtml(mode, t, L, rowState, marks.peakBand)' in html  # a program run's box only drops the peak band
-    assert 'const und = view.undecided(t, L, quads[qi]);' in html
+    assert 'cellHtml(mode, t, L, rowState, marks.peakBand)' in shipped  # a program run's box only drops the peak band
+    assert 'const und = view.undecided(t, L, quads[qi]);' in shipped
     assert 'heatTestDoneCells' not in html
-    assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in html
+    assert "cls = (L + qi) % 3 === 0 ? 'cert2' : 'cert';" in shipped
     # Test-active takes the working node's color from the feed it
     # arrived on, never a guessed cluster.
-    assert 'HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag' in html
+    assert 'HEAT_CLUSTER[a.svcTag] ? a.svcTag : feed.tag' in shipped
     for cls in ('active-gcp', 'active-aws1', 'active-aws2', 'active-aws3'):
         assert f'.hquad.{cls}' in html, cls
     # Test row label: t= aligned left, TEST aligned right in the label
     # column, slots stay fixed-width (Drew, 2026-12-22).
     assert ('<span class="test-label"><span>t=${t}</span>'
-            '<span class="test-tag">${run.name}${differ ? \'!\' : \'\'}</span></span>') in html
+            '<span class="test-tag">${run.name}${differ ? \'!\' : \'\'}</span></span>') in shipped
     assert '.rowlabel .test-label{display:flex;justify-content:space-between' in html
     # Exclusions stay in on the test row, taken from the run's own cell list
     # (behaviour checked in analysis/test_test_runs.py).
-    assert 'testCellState(run.rows.get(t), L, q)' in html
-    assert "excl===4?'<span class=\"x\">✕</span>':''" in html
+    assert 'testCellState(run.rows.get(t), L, q)' in shipped
+    assert "excl===4?'<span class=\"x\">✕</span>':''" in shipped
     # Test row keeps the right-side % marker: the run's done / total tasks (and running cells),
     # like a normal row.
-    assert 'rowPct(testRow.done, testRow.total, prog)' in html
+    assert 'rowPct(testRow.done, testRow.total, prog)' in shipped
     # Always the same green as a full row (Drew, 2026-12-22).
     # (A program run counts its cells instead: "2/3".)
-    assert '<span class="pct full">${marks.countsSteps ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>' in html
+    assert '<span class="pct full">${marks.countsSteps ? `${testRow.done}/${testRow.total}` : `${testPct}%`}</span>' in shipped
     # Compact key/counter sits below the chart caption.
     assert html.index('peak-caption') < html.index('id="heatEventKey"')
     # Existing details remain.
@@ -501,6 +502,7 @@ def test_queued_dashboard_decisions():
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'format.js')).read()  # formatters moved out
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'found.js')).read()  # so did the found banner
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'feeds.js')).read()  # so did the feed merges
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heatmap.js')).read()  # so did the heat grid renderer
     # 4: coverage-by-t deleted entirely.
     assert 'covList' not in html and 'Coverage by Half-Degree' not in html
     # 1: shared-ledger totals take max, never sum across feeds.
@@ -510,19 +512,19 @@ def test_queued_dashboard_decisions():
     # 2: provider cards removed entirely (stale-throughput claim went with them).
     assert 'svc-card' not in html and 'svcGrid' not in html
     # 3: event counts carry the counting window.
-    assert 'since watcher start' in html and 'since_ts' in html
+    assert 'since watcher start' in shipped and 'since_ts' in shipped
     # 7+12: frontier default, deep link, copy ID.
-    assert 'Frontier default' in html
-    assert "searchParams.set('t', t)" in html
-    assert 'copy-cell' in html and 'data-copy' in html
+    assert 'Frontier default' in shipped
+    assert "searchParams.set('t', t)" in shipped
+    assert 'copy-cell' in shipped and 'data-copy' in shipped
     # 11: cap bar went with the provider cards; no cap invented in the page.
     assert 'CapBar' not in html
     # Expected-witness marker A+D: gold quadrant, row star, legend.
     assert '.hquad.expected{background:#3b2f0b' in html
     assert '★ witness A17δ1' in html
     assert 'Expected witness A17 δ1 L=1 · degree 38' in html  # full detail in tooltip
-    assert 'expected β here' in html and 'exp-star' in html
-    assert "cls = expectedFound ? 'cert' : 'expected'" in html
+    assert 'expected β here' in shipped and 'exp-star' in shipped
+    assert "cls = expectedFound ? 'cert' : 'expected'" in shipped
     # Number space: undecided counts abbreviate past 999 (<=4 chars, exact
     # in tooltip), so the done column shrinks and the grid gains the width.
     assert 'repeat(14,minmax(0,1fr)) 46px' in html
@@ -537,7 +539,7 @@ def test_queued_dashboard_decisions():
     for short in ('>E1</span>', '>E2</span>', '>W2</span>', '>excluded</span>'):
         assert short in html, short
     assert 'function fmtCount(n)' in shipped
-    assert '${fmtCount(undecidedCount)}' in html
+    assert '${fmtCount(undecidedCount)}' in shipped
     assert 'fmtShort(totSurv)' in html and 'fmtShort(totDead)' in html
     # Skipped decisions stay out.
     assert '>OPEN<' not in html and 'proof-status strip' not in html
