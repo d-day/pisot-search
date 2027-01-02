@@ -105,9 +105,10 @@ def test_dashboard_js():
         print('[skip] node unavailable; JS checks skipped')
         return
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+    shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'format.js'), encoding='utf-8').read()
     funcs = []
     for name in ('frozenMinsFor', 'fmtCheckpointPct', 'classifyCheckpoint'):
-        m = re.search(r'function %s\(.*?\n\}\n' % name, html, re.S)
+        m = re.search(r'function %s\(.*?\n\}\n' % name, shipped, re.S)
         assert m, f'{name} not found in dashboard.html'
         funcs.append(m.group(0))
     script = JS_TEST.replace('__FUNCS__', '\n'.join(funcs))
