@@ -23,7 +23,8 @@ def test_static_wiring():
     assert 'liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length' in HTML
     assert 'unmanaged: mergeUnmanaged(live.map(x => x.data))' in HTML
     # the activity chart's legend never says "unmanaged" (it shows the CPU or throughput figure only)
-    leg = re.search(r'function sparkLegendText\(n, pts\) \{.*?\n\}', HTML, re.S).group(0)
+    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'spark.js'), encoding='utf-8').read()
+    leg = re.search(r'function sparkLegendText\(n, pts\) \{.*?\n\}', shipped, re.S).group(0)
     assert not re.search(r"[`'\"][^`'\"\n]*unmanaged", leg), 'the chart legend names no node as unmanaged'
     assert 'unmanaged' in HTML
     print('[ok] the page reads the feed\'s unmanaged field in every place that said idle')
