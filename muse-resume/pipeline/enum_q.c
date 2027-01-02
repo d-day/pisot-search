@@ -82,6 +82,18 @@
 #include <stdint.h>
 #include <string.h>
 
+/*
+ * Failure conventions (NEVER reject on !(x >= 0) — NaN fails >= and must mean keep/undecided):
+ * - double helpers (up_k, dn_k, out_up, out_dn, sqrt_lo, sqrt_hi, bank_u_hi, dot_err_hi,
+ *   neg_log1m_lo): return NAN on invalid domain/arguments; verify isfinite() before comparing.
+ * - pen_div_lo: returns NAN on bad domain (negative nl_lo, nonpositive/nonfinite den_hi),
+ *   and 0.0 (safe lower bound) when underflow/guard prevents a nonzero lower bound.
+ * - log_init, log_bounds, exp_lo, a8_g1, a8_horner: return 1 on success, 0 on failure/overflow.
+ * - lat_rem_hi: returns a6_cert_outcome_t (A6_CERT_UND on any guard failure).
+ *
+ * Scoped pragma note: #pragma GCC optimize("fp-contract=off") prevents FMA fusion by blocking
+ * inlining under GCC 15.2.0. Never mark these helpers always_inline.
+ */
 /* Guarded certificate outcome (mirrors backbone A.14 pattern). */
 typedef enum {
   A6_CERT_UND = 0,
@@ -112,9 +124,10 @@ typedef enum {
 #define A6_CERT_MAX_ARG 0x1p900
 
 /*
- * Independently certified split of ln(2) = LN2_HI + LN2_LO + eps, where LN2_HI has
- * 32 significant bits (so k * LN2_HI is exact for |k| <= 900) and |eps| < 2^-85.
- * Certified at runtime against 80-bit long double bounds in a6_cert_log_init().
+ * Independently derived split of ln(2) = LN2_HI + LN2_LO + eps, where LN2_HI has
+ * 32 significant bits (so k * LN2_HI is exact for |k| <= 900) and eps ~ +2^-86.3.
+ * Proof of the split accuracy rests on the offline high-precision expansion of ln(2);
+ * the 2^-62 check in a6_cert_log_init() is a runtime sanity check, not a formal enclosure.
  */
 #define A6_CERT_LN2_HI 0x1.62e42fee00000p-1
 #define A6_CERT_LN2_LO 0x1.a39ef35793c76p-33
@@ -304,8 +317,9 @@ static inline double a6_cert_dot_err_hi(
 
 /*
  * Lemma F2: 128-anchor table for binary64 log_lo / log_up.
- * Anchors loga[j] = ln(1 + j/128) are certified against 80-bit long double Taylor
- * series at startup (absolute error <= 2 * u53).
+ * Correctness of ln2_d and loga_d[j] = ln(1 + j/128) (within 0.489u) rests on offline
+ * high-precision evaluation; the runtime checks in a6_cert_log_init() are sanity checks
+ * against gross constant or environment errors, not independent formal enclosures.
  */
 typedef struct {
   int ok;
@@ -327,15 +341,15 @@ static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
   memset(tab, 0, sizeof(*tab));
   if (!a6_cert_fe64_ok()) return 0;
 
-  /* ln(2) = 2 * atanh(1/3), z = 1/3, error < 2 * (1/3)^49 / (49 * 8/9) < 2^-79. */
+  /* 23-term x87 atanh(1/3) approximation (worst-case rounding ~2^-60.5; series tail < 2^-79).
+   * Runtime comparisons below are sanity checks, NOT formal enclosures of ln(2) or anchors:
+   * exact split residual is ~+2^-86.3 and exact anchor error is <= 0.489u (offline proof). */
   long double ln2_ld = 2.0L * a6_cert_atanh_ld(1.0L / 3.0L);
-  long double ln2_lo = ln2_ld - 0x1p-62L;
-  long double ln2_hi = ln2_ld + 0x1p-62L;
+  long double ln2_lo = ln2_ld - 0x1p-60L;
+  long double ln2_hi = ln2_ld + 0x1p-60L;
 
-  /* Verify LN2_HI + LN2_LO split agrees with the 80-bit approximation within 2^-62
-   * (exact split error is ~2^-86.15; runtime check catches gross constant errors). */
   long double split_ld = (long double)A6_CERT_LN2_HI + (long double)A6_CERT_LN2_LO;
-  if (!(fabsl(split_ld - ln2_ld) < 0x1p-62L)) return 0;
+  if (!(fabsl(split_ld - ln2_ld) < 0x1p-60L)) return 0;
 
   double ln2_d = (double)ln2_ld;
   if (!(fabsl((long double)ln2_d - ln2_lo) <= 2.0L * (long double)A6_CERT_U53
@@ -349,7 +363,6 @@ static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
     long double lj = 2.0L * a6_cert_atanh_ld(z);
     double ld = (double)lj;
     if (!isfinite(ld)) return 0;
-    /* Sanity check against 80-bit approximation (exact anchors are within 0.489u). */
     if (fabsl((long double)ld - lj) > 2.0L * (long double)A6_CERT_U53) return 0;
     tab->loga_d[j] = ld;
   }
@@ -489,6 +502,7 @@ static inline a6_cert_outcome_t a6_cert_lat_rem_hi(
 /*
  * M1 (weigh-in A.8, exact scaled-integer twist):
  * G_1 = L^2 * g_1 = a_1 - (trace_k + is_A) * L (exact integer, no factor of 2).
+ * Callers must compute a1 without silent int64_t truncation (e.g. in __int128 first).
  * Returns 1 on success, 0 on overflow.
  */
 static inline int a6_cert_a8_g1(
@@ -573,7 +587,7 @@ static a6_cert_logtab_t a6c_logtab;
 static long long a6c_vb_prep = 0, a6c_tp_prep = 0, a6c_lat_calls = 0;
 static long long a6c_a8_calls = 0, a6c_a8_g1_ok = 0, a6c_a8_g1_ovf = 0;
 static long long a6c_a8_horner_ok = 0, a6c_a8_horner_ovf = 0, a6c_a8_horner_mismatch = 0;
-static long long a6c_lat_rem_alive = 0, a6c_lat_rem_dead = 0, a6c_lat_rem_und = 0;
+static long long a6c_lat_rem_alive = 0, a6c_lat_rem_dead = 0, a6c_lat_rem_preneg = 0, a6c_lat_rem_und = 0;
 int a1b0_alive_on=0;
 double cur_qfA=1.0, cur_q_lb_A1=0.0, cur_q_lb_B0=0.0;
 long long a1b0_drop_a1=0, a1b0_drop_b0=0, a1b0_par_b0_cuts=0;
@@ -1948,7 +1962,8 @@ static int astra_dfs(astra_ctx_t *ctx, int m){
   int a6c_h_ok = 0;
   __int128 a6c_H = 0;
   if(__builtin_expect(a6c_on,0) && ctx->a6c_horner_ok){
-    if(a6_cert_a8_horner(m, ctx->G_i128, ctx->D_i128, (__int128)L, &a6c_H)
+    if(m >= 1 && m <= 60 && m + 2 <= ctx->n_cur + 1
+       && a6_cert_a8_horner(m, ctx->G_i128, ctx->D_i128, (__int128)L, &a6c_H)
        && ctx->Lpow_i128[m + 1] > 0){
       a6c_h_ok = 1;
       a6c_a8_horner_ok++;
@@ -2077,12 +2092,17 @@ static int astra_branch_feasible(int n, int is_A, int delta, double logD, double
   ctx.psd_ok[0] = (M_tilde > ctx.eps_psd);
   ctx.a6c_horner_ok = 0;
   if(__builtin_expect(a6c_on,0)){
-    int hok = 1;
-    ctx.Lpow_i128[0] = 1;
-    for(int j=1; j<=max_m+2; j++){
-      __int128 p = 0;
-      if(__builtin_mul_overflow(ctx.Lpow_i128[j-1], (__int128)L, &p)){ hok = 0; break; }
-      ctx.Lpow_i128[j] = p;
+    int hok = (n >= 1 && n <= 62 && max_m >= 1 && max_m <= n - 1 && max_m <= 61);
+    if(hok){
+      memset(ctx.Lpow_i128, 0, sizeof(ctx.Lpow_i128));
+      memset(ctx.D_i128, 0, sizeof(ctx.D_i128));
+      memset(ctx.G_i128, 0, sizeof(ctx.G_i128));
+      ctx.Lpow_i128[0] = 1;
+      for(int j=1; j<=max_m+2; j++){
+        __int128 p = 0;
+        if(__builtin_mul_overflow(ctx.Lpow_i128[j-1], (__int128)L, &p)){ hok = 0; break; }
+        ctx.Lpow_i128[j] = p;
+      }
     }
     __int128 Ap_i[64];
     for(int j=0; j<=n && hok; j++){
@@ -2100,9 +2120,13 @@ static int astra_branch_feasible(int n, int is_A, int delta, double logD, double
       }
       ctx.D_i128[j + 1] = Hj;
     }
-    __int128 g1 = 0;
-    int64_t a1_i = (int64_t)(2LL*t*L - E_[1] + (delta ? (long long)L : 0LL));
-    if(hok && a6_cert_a8_g1(a1_i, (int64_t)trace_k, is_A, (int64_t)L, &g1)){
+    __int128 a1_i128 = 0, tmp1 = 0, tmp2 = 0, g1 = 0;
+    if(hok
+       && !__builtin_mul_overflow((__int128)2 * (__int128)t, (__int128)L, &tmp1)
+       && !__builtin_sub_overflow(tmp1, (__int128)E_[1], &tmp2)
+       && !__builtin_add_overflow(tmp2, delta ? (__int128)L : (__int128)0, &a1_i128)
+       && a1_i128 >= INT64_MIN && a1_i128 <= INT64_MAX
+       && a6_cert_a8_g1((int64_t)a1_i128, (int64_t)trace_k, is_A, (int64_t)L, &g1)){
       ctx.G_i128[0] = -1;
       ctx.G_i128[1] = g1;
       ctx.a6c_horner_ok = 1;
@@ -2113,10 +2137,15 @@ static int astra_branch_feasible(int n, int is_A, int delta, double logD, double
 }
 
 static inline void a6c_a8_shadow_g1(int is_A, int delta){
-  int64_t a1 = (int64_t)(2LL * t * L - E_[1] + (long long)delta * L);
-  __int128 g1 = 0;
-  if(a6_cert_a8_g1(a1, (int64_t)trace_k, is_A, (int64_t)L, &g1)) a6c_a8_g1_ok++;
-  else a6c_a8_g1_ovf++;
+  __int128 tmp1 = 0, tmp2 = 0, a1_i128 = 0, g1 = 0;
+  if(!__builtin_mul_overflow((__int128)2 * (__int128)t, (__int128)L, &tmp1)
+     && !__builtin_sub_overflow(tmp1, (__int128)E_[1], &tmp2)
+     && !__builtin_add_overflow(tmp2, delta ? (__int128)L : (__int128)0, &a1_i128)
+     && a1_i128 >= INT64_MIN && a1_i128 <= INT64_MAX
+     && a6_cert_a8_g1((int64_t)a1_i128, (int64_t)trace_k, is_A, (int64_t)L, &g1))
+    a6c_a8_g1_ok++;
+  else
+    a6c_a8_g1_ovf++;
 }
 
 static inline int astra_mode_prune(int n, double Q0_max, double Q4_max, double ck0, double ck1, int *mask_io){
@@ -2879,16 +2908,20 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     double S = bnd - tp_req[v] + 1e-5*(1.0 + fabs(bnd)) + 1e-4;
     if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
     if(__builtin_expect(a6c_on,0)){
+      /* Legacy-input shadow probe ONLY — DO NOT promote a6c_lat_rem_dead to a reject
+       * until bnd_no_tp, tp_req, and tp_p are outward-certified (Fable finding 1). */
       double m_probe = bnd_no_tp - tp_req[v];
       double pen_probe = tp_p[0][v];
-      if(isfinite(m_probe) && isfinite(pen_probe) && m_probe >= 0.0 && pen_probe >= 0.0){
+      if(!isfinite(m_probe) || !isfinite(pen_probe) || pen_probe < 0.0){
+        a6c_lat_rem_und++;
+      } else if(m_probe < 0.0){
+        a6c_lat_rem_preneg++;
+      } else {
         double rem_hi = 0.0;
         a6_cert_outcome_t st = a6_cert_lat_rem_hi(1.0, m_probe, pen_probe, &rem_hi);
         if(st == A6_CERT_ALIVE) a6c_lat_rem_alive++;
         else if(st == A6_CERT_DEAD) a6c_lat_rem_dead++;
         else a6c_lat_rem_und++;
-      } else {
-        a6c_lat_rem_und++;
       }
     }
     if(S >= lat_slack){ dead = 0; break; }
@@ -5048,7 +5081,7 @@ int main(int argc,char**argv){
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
-  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch);
+  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(lf_exact_on && mode!=MODE_RAW && (smode || lf_on)) fprintf(stderr," lf_exact=1 lf_exact_proposed=%lld lf_exact_confirmed=%lld lf_exact_refused=%lld lf_exact_undecided=%lld lf_exact_guard=%lld lf_exact_table_diff=%d",lfx_proposed,lfx_confirmed,lfx_refused,lfx_undecided,lfx_guard,lfx_table_diff());

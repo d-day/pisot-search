@@ -15,6 +15,18 @@
 #include <stdint.h>
 #include <string.h>
 
+/*
+ * Failure conventions (NEVER reject on !(x >= 0) — NaN fails >= and must mean keep/undecided):
+ * - double helpers (up_k, dn_k, out_up, out_dn, sqrt_lo, sqrt_hi, bank_u_hi, dot_err_hi,
+ *   neg_log1m_lo): return NAN on invalid domain/arguments; verify isfinite() before comparing.
+ * - pen_div_lo: returns NAN on bad domain (negative nl_lo, nonpositive/nonfinite den_hi),
+ *   and 0.0 (safe lower bound) when underflow/guard prevents a nonzero lower bound.
+ * - log_init, log_bounds, exp_lo, a8_g1, a8_horner: return 1 on success, 0 on failure/overflow.
+ * - lat_rem_hi: returns a6_cert_outcome_t (A6_CERT_UND on any guard failure).
+ *
+ * Scoped pragma note: #pragma GCC optimize("fp-contract=off") prevents FMA fusion by blocking
+ * inlining under GCC 15.2.0. Never mark these helpers always_inline.
+ */
 /* Guarded certificate outcome (mirrors backbone A.14 pattern). */
 typedef enum {
   A6_CERT_UND = 0,
@@ -45,9 +57,10 @@ typedef enum {
 #define A6_CERT_MAX_ARG 0x1p900
 
 /*
- * Independently certified split of ln(2) = LN2_HI + LN2_LO + eps, where LN2_HI has
- * 32 significant bits (so k * LN2_HI is exact for |k| <= 900) and |eps| < 2^-85.
- * Certified at runtime against 80-bit long double bounds in a6_cert_log_init().
+ * Independently derived split of ln(2) = LN2_HI + LN2_LO + eps, where LN2_HI has
+ * 32 significant bits (so k * LN2_HI is exact for |k| <= 900) and eps ~ +2^-86.3.
+ * Proof of the split accuracy rests on the offline high-precision expansion of ln(2);
+ * the 2^-62 check in a6_cert_log_init() is a runtime sanity check, not a formal enclosure.
  */
 #define A6_CERT_LN2_HI 0x1.62e42fee00000p-1
 #define A6_CERT_LN2_LO 0x1.a39ef35793c76p-33
@@ -237,8 +250,9 @@ static inline double a6_cert_dot_err_hi(
 
 /*
  * Lemma F2: 128-anchor table for binary64 log_lo / log_up.
- * Anchors loga[j] = ln(1 + j/128) are certified against 80-bit long double Taylor
- * series at startup (absolute error <= 2 * u53).
+ * Correctness of ln2_d and loga_d[j] = ln(1 + j/128) (within 0.489u) rests on offline
+ * high-precision evaluation; the runtime checks in a6_cert_log_init() are sanity checks
+ * against gross constant or environment errors, not independent formal enclosures.
  */
 typedef struct {
   int ok;
@@ -260,15 +274,15 @@ static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
   memset(tab, 0, sizeof(*tab));
   if (!a6_cert_fe64_ok()) return 0;
 
-  /* ln(2) = 2 * atanh(1/3), z = 1/3, error < 2 * (1/3)^49 / (49 * 8/9) < 2^-79. */
+  /* 23-term x87 atanh(1/3) approximation (worst-case rounding ~2^-60.5; series tail < 2^-79).
+   * Runtime comparisons below are sanity checks, NOT formal enclosures of ln(2) or anchors:
+   * exact split residual is ~+2^-86.3 and exact anchor error is <= 0.489u (offline proof). */
   long double ln2_ld = 2.0L * a6_cert_atanh_ld(1.0L / 3.0L);
-  long double ln2_lo = ln2_ld - 0x1p-62L;
-  long double ln2_hi = ln2_ld + 0x1p-62L;
+  long double ln2_lo = ln2_ld - 0x1p-60L;
+  long double ln2_hi = ln2_ld + 0x1p-60L;
 
-  /* Verify LN2_HI + LN2_LO split agrees with the 80-bit approximation within 2^-62
-   * (exact split error is ~2^-86.15; runtime check catches gross constant errors). */
   long double split_ld = (long double)A6_CERT_LN2_HI + (long double)A6_CERT_LN2_LO;
-  if (!(fabsl(split_ld - ln2_ld) < 0x1p-62L)) return 0;
+  if (!(fabsl(split_ld - ln2_ld) < 0x1p-60L)) return 0;
 
   double ln2_d = (double)ln2_ld;
   if (!(fabsl((long double)ln2_d - ln2_lo) <= 2.0L * (long double)A6_CERT_U53
@@ -282,7 +296,6 @@ static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
     long double lj = 2.0L * a6_cert_atanh_ld(z);
     double ld = (double)lj;
     if (!isfinite(ld)) return 0;
-    /* Sanity check against 80-bit approximation (exact anchors are within 0.489u). */
     if (fabsl((long double)ld - lj) > 2.0L * (long double)A6_CERT_U53) return 0;
     tab->loga_d[j] = ld;
   }
@@ -422,6 +435,7 @@ static inline a6_cert_outcome_t a6_cert_lat_rem_hi(
 /*
  * M1 (weigh-in A.8, exact scaled-integer twist):
  * G_1 = L^2 * g_1 = a_1 - (trace_k + is_A) * L (exact integer, no factor of 2).
+ * Callers must compute a1 without silent int64_t truncation (e.g. in __int128 first).
  * Returns 1 on success, 0 on overflow.
  */
 static inline int a6_cert_a8_g1(
