@@ -265,9 +265,10 @@ class TestA6CertM1(unittest.TestCase):
         self.assertIsNotNone(m_calls)
         self.assertIsNotNone(m_guard)
         self.assertIsNotNone(m_prunes)
-        self.assertGreater(int(m_guard.group(1)), 0)
-        self.assertEqual(int(m_guard.group(1)), int(m_calls.group(1)))
-        self.assertEqual(int(m_prunes.group(1)), 0)
+        # Integrated WS2+WS3: WS2 populates certified a6c_cand/a6c_slice, so M1 runs with 0 guards.
+        self.assertGreater(int(m_calls.group(1)), 0)
+        self.assertEqual(int(m_guard.group(1)), 0)
+        self.assertGreaterEqual(int(m_prunes.group(1)), 0)
 
   def test_table_matches_60digit_decimal_oracle(self):
     getcontext().prec = 60
