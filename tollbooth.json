@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T09:26:31Z",
+ "generated_at": "2027-01-02T09:28:44Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,51 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "main",
-   "conclusion": "success",
-   "created": "2027-01-02T07:52:09Z",
-   "event": "push",
-   "failed_jobs": [],
-   "id": 53268622565,
-   "jobs": 21,
-   "longest_job": 93.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1056,
-   "slowest_checkout": 8.0,
-   "start_spread": 183.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     83.1,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     64.7,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     64.7,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 99.1,
-    "changes": 2.5,
-    "checks": 7.1,
-    "cluster": 22.6,
-    "enum": 1.8,
-    "fleet": 13.6,
-    "gap": 3.0,
-    "rust": 33.1,
-    "turnstile": 4.0,
-    "wait": 3.0
-   },
-   "wall": 190.0,
-   "warn_sec": 320.0
-  },
   {
    "branch": "t3/dashboard-certs-extract",
    "conclusion": "failure",
@@ -1387,6 +1342,42 @@
    },
    "wall": 146.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/orchestrator-crash-queue-review",
+   "conclusion": "failure",
+   "created": "2027-01-02T09:26:30Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "cluster (cluster-jobs, 8)",
+    "turnstile"
+   ],
+   "id": 53278283877,
+   "jobs": 19,
+   "longest_job": 81.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 1076,
+   "slowest_checkout": 4.0,
+   "start_spread": 109.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     60.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 43.7,
+    "changes": 8.0,
+    "checks": 10.0,
+    "cluster": 25.7,
+    "fleet": 11.7,
+    "gap": 10.0,
+    "turnstile": 4.0,
+    "wait": 2.0
+   },
+   "wall": 115.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
