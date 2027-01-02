@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T09:29:34Z",
+ "generated_at": "2027-01-02T09:31:57Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,41 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-certs-extract",
-   "conclusion": "success",
-   "created": "2027-01-02T08:05:02Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53269898559,
-   "jobs": 21,
-   "longest_job": 83.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 1058,
-   "slowest_checkout": 5.0,
-   "start_spread": 115.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     69.2,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 33.6,
-    "changes": 2.5,
-    "checks": 5.8,
-    "cluster": 19.6,
-    "enum": 1.7,
-    "fleet": 8.3,
-    "gap": 22.0,
-    "rust": 21.6,
-    "turnstile": 4.0,
-    "wait": 3.0
-   },
-   "wall": 122.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/dashboard-testruns-extract",
    "conclusion": "success",
@@ -1370,6 +1335,70 @@
     "wait": 2.0
    },
    "wall": 110.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/em-wave3-harness",
+   "conclusion": "failure",
+   "created": "2027-01-02T09:29:13Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-6, 4)",
+    "turnstile"
+   ],
+   "id": 53278549721,
+   "jobs": 15,
+   "longest_job": 137.0,
+   "longest_job_name": "analysis (analysis-3, 4)",
+   "pr": 1078,
+   "slowest_checkout": 5.0,
+   "start_spread": 146.0,
+   "suites": [
+    [
+     "analysis/test_a14_backbone_margins.py",
+     95.7,
+     60.0
+    ],
+    [
+     "analysis/test_elbowroom_margins.py",
+     94.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     79.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [3/3]",
+     71.6,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     71.1,
+     60.0
+    ],
+    [
+     "analysis/test_sampler.py",
+     65.6,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     60.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 135.5,
+    "changes": 2.5,
+    "checks": 6.0,
+    "gap": 2.0,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 151.0,
    "warn_sec": 200.0
   }
  ],
