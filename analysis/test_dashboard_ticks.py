@@ -59,8 +59,9 @@ console.log(JSON.stringify(out));
 
 def _source():
     """The page's own playback code, from its first constant to the end of ingestHeatActions."""
-    state = '\n'.join(re.findall(r'^const heatAction\w+ = new \w+\(\);$', PAGE, re.M))
-    slot = PAGE[PAGE.index('function updateHeatActionSlot(key) {'):PAGE.index('const htmlWrites = ')]
+    play = open(os.path.join(REPO, 'docs', 'dashboard', 'playback.js'), encoding='utf-8').read()  # playback moved out; the page loads both
+    state = '\n'.join(re.findall(r'^const heatAction\w+ = new \w+\(\);$', play, re.M))
+    slot = play[play.index('function updateHeatActionSlot(key) {'):play.index('// Node unit tests')]
     assert 'heatActionSeen' in state and 'heatActionActive' in state, state
     return state + '\n' + slot
 
@@ -76,7 +77,7 @@ def test_ticks():
     r = subprocess.run([node, '-'], input=js, capture_output=True, text=True, encoding='utf-8', timeout=60)
     assert r.returncode == 0, r.stderr[-2000:]
     out = json.loads(r.stdout)
-    behind = int(re.search(r'TICK_BEHIND_MS = (\d+)', PAGE).group(1)) + 80   # plus the 80 ms the pulse took
+    behind = int(re.search(r'TICK_BEHIND_MS = (\d+)', _source()).group(1)) + 80   # plus the 80 ms the pulse took
     n1, n2 = 'proof|12|0', 'proof|12|1'
     assert out['spaced'] == [['a', 10 + behind, n1], ['b', 130 + behind, n1], ['p', 135 + behind, n2],
                              ['c', 137 + behind, n1], ['d', 420 + behind, n1], ['e', 700 + behind, n1]], out['spaced']

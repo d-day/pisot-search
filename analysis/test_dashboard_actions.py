@@ -379,6 +379,7 @@ def test_dashboard_contract():
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'eta.js')).read()  # the ETA tab moved to eta.js
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js')).read()  # so did beat timing
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'certactions.js')).read()  # so did the certificate/action merges
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'playback.js')).read()  # so did heat action playback
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
     assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
@@ -426,7 +427,7 @@ def test_dashboard_contract():
     assert '${covRow.done}/${covRow.total} tasks' in html
     assert '❔' not in html and '❓' not in html
     assert '.hquad.undspot{background:#0f766e' in html
-    assert 'heatActionPop' in html and "span.classList.add('fade')" in html
+    assert 'heatActionPop' in html and "span.classList.add('fade')" in shipped
     assert '.heat-row.certified::before' in html
     assert '.heat-row.test-row::before' in html
     assert '.heat-row.idle .hcell{opacity:.68' in html
