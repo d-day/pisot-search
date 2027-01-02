@@ -2,7 +2,7 @@
 
 Run: python3 analysis/test_dashboard_marks.py
 
-docs/dashboard.html decides which of a search's marks a run shows from one table, RUN_MARKS, keyed by the
+The dashboard decides which of a search's marks a run shows from one table, RUN_MARKS, keyed by the
 `work` a run writes into its run.json (docs/TEST_RUNS.md, "The shared visuals"). A kind of run that writes a
 `work` the table does not list would be drawn as a search, silently. This fails until it has an entry.
 """
@@ -19,7 +19,10 @@ HISTORICAL = {'foreign'}
 
 def page():
     with open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8') as f:
-        return f.read()
+        html = f.read()
+    with open(os.path.join(REPO, 'docs', 'dashboard', 'checkpoint.js'), encoding='utf-8') as f:
+        html += f.read()  # RUN_MARKS moved out; the page loads both
+    return html
 
 
 def table(html):
@@ -52,7 +55,7 @@ def test_every_kind_of_run_has_an_entry_and_every_entry_a_kind():
     written = emitted()
     expected = set(written) | HISTORICAL
     assert set(keys) == expected, (
-        'RUN_MARKS in docs/dashboard.html and the work values the drivers write differ: only in the table %s, '
+        'RUN_MARKS in the dashboard and the work values the drivers write differ: only in the table %s, '
         'only written by a driver %s' % (sorted(set(keys) - expected), {k: sorted(v) for k, v in written.items() if k not in keys}))
     print('[ok] dashboard: RUN_MARKS has an entry for each work value a driver writes (%s)' % ', '.join(sorted(keys)))
 
