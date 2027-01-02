@@ -411,6 +411,17 @@ int main(int argc, char **argv) {
     printf("%d %.17a %.17a\n", a6_iv_ok(r), a6_iv_to_d_lo(r), a6_iv_to_d_hi(r));
     return 0;
   }
+  if (strcmp(cmd, "i128") == 0) {
+    /* argv: pairs of hex words (hi, lo) of the two's-complement value. */
+    for (int i = 2; i + 1 < argc; i += 2) {
+      unsigned __int128 u = ((unsigned __int128)strtoull(argv[i], NULL, 16) << 64)
+                            | (unsigned __int128)strtoull(argv[i + 1], NULL, 16);
+      a6_iv_t r = a6_iv_i128((__int128)u);
+      printf("%d %.21La %.21La\n", a6_iv_ok(r), r.lo, r.hi);
+    }
+    printf("%lld\n", a6c_calls_i128);
+    return 0;
+  }
   if (strcmp(cmd, "iv_misc") == 0) {
     a6_iv_t ln2, pi;
     if (!call_consts_probe(&ln2, &pi)) return 3;
@@ -926,6 +937,33 @@ class TestA6CertArith(unittest.TestCase):
         self.assertGreaterEqual(_dec_from_float(float.fromhex(misc[9])), decimal.Decimal(3).ln())
         self.assertLessEqual(_dec_from_float(float.fromhex(misc[10])), decimal.Decimal(2).ln())
         self.assertGreaterEqual(_dec_from_float(float.fromhex(misc[11])), decimal.Decimal(4).ln())
+
+  def test_i128_enclosure_edges(self):
+    top = 1 << 127
+    mags = [0, 1, (1 << 32) - 1, 1 << 32, 1 << 63, (1 << 64) - 1, 1 << 64, (1 << 64) + 1,
+            (1 << 65) + 3, (1 << 100) + (1 << 20) + 1, (1 << 126) - 1,
+            0x0123456789ABCDEF_FEDCBA9876543211]
+    values = sorted({s * m for m in mags for s in (1, -1)} | {top - 1, -top})
+    args = []
+    for v in values:
+      u = v % (1 << 128)
+      args += [f"{u >> 64:x}", f"{u & ((1 << 64) - 1):x}"]
+    for label, exe in self.exes:
+      with self.subTest(build=label):
+        lines = self._run(exe, "i128", *args).split("\n")
+        self.assertEqual(lines[len(values)].strip(), str(len(values)))
+        for v, line in zip(values, lines):
+          ok, lo_s, hi_s = line.split()
+          self.assertEqual(ok, "1", v)
+          lo, hi = _frac_from_hex_ld(lo_s), _frac_from_hex_ld(hi_s)
+          self.assertLessEqual(lo, v)
+          self.assertGreaterEqual(hi, v)
+          if abs(v) < (1 << 64):
+            self.assertEqual((lo, hi), (v, v))
+          else:
+            # One widening: one long double step each side of the nearest value. A step is
+            # 2^(bits-64), doubled above when |v| rounds up to the next power of two.
+            self.assertLessEqual(hi - lo, 3 << (abs(v).bit_length() - 64))
 
   def test_ws1_newton_hi(self):
     cases = [

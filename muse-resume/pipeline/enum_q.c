@@ -540,8 +540,19 @@ static inline a6_iv_t a6_iv_sqrt(a6_iv_t a) {
   return a6_iv_mk(lo, hi);
 }
 
-/* Exact 4 x 32-bit unsigned decomposition of signed __int128 (INT128_MIN-safe). */
+/*
+ * Enclosure of a signed __int128 (INT128_MIN-safe). x87 long double has a 64-bit significand
+ * (checked at compile time by A6_CERT_FP_OK), so a magnitude below 2^64 is an exact point.
+ * Larger magnitudes are hi * 2^64 + lo: both terms are exact and the sum is widened once.
+ * No intermediate interval is multiplied, so an exact zero is never widened to a subnormal.
+ */
+static long long a6c_calls_i128 = 0; /* diagnostic only */
 static inline a6_iv_t a6_iv_i128(__int128 v) {
+  a6c_calls_i128++;
+#if !A6_CERT_FP_OK
+  (void)v;
+  return a6_iv_bad();
+#else
   int neg = 0;
   unsigned __int128 u;
   if (v < 0) {
@@ -550,16 +561,13 @@ static inline a6_iv_t a6_iv_i128(__int128 v) {
   } else {
     u = (unsigned __int128)v;
   }
-  uint32_t w0 = (uint32_t)(u & 0xFFFFFFFFu);
-  uint32_t w1 = (uint32_t)((u >> 32) & 0xFFFFFFFFu);
-  uint32_t w2 = (uint32_t)((u >> 64) & 0xFFFFFFFFu);
-  uint32_t w3 = (uint32_t)((u >> 96) & 0xFFFFFFFFu);
-  const a6_iv_t s32 = a6_iv_pt(4294967296.0L); /* 2^32, exact */
-  a6_iv_t acc = a6_iv_pt((long double)w3);
-  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w2));
-  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w1));
-  acc = a6_iv_add(a6_iv_mul(acc, s32), a6_iv_pt((long double)w0));
+  uint64_t hi = (uint64_t)(u >> 64);
+  uint64_t lo = (uint64_t)u;
+  a6_iv_t acc = a6_iv_pt((long double)lo);
+  if (hi != 0)
+    acc = a6_iv_add(a6_iv_pt((long double)hi * 0x1p64L), acc);
   return neg ? a6_iv_neg(acc) : acc;
+#endif
 }
 
 static inline double a6_iv_to_d_lo(a6_iv_t a) {
@@ -9714,7 +9722,7 @@ int main(int argc,char**argv){
   fprintf(stderr," npre=%d",npre);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
-  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld a6c_e4_prunes=%lld a6c_e4_extra_dead=%lld a6c_e4_guard=%lld a6c_e5_cuts=%lld a6c_e5_guard=%lld a6c_slice_guard=%lld a6c_m1_prunes=%lld a6c_m1_guard=%lld a6c_m1_budget_hits=%lld a6c_m1_iv_fallback=%lld a6c_m1_psd_calls=%lld a6c_m1_psd_cuts=%lld a6c_m1_exact_steps=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch,a6c_e4_prunes,a6c_e4_extra_dead,a6c_e4_guard,a6c_e5_cuts,a6c_e5_guard,a6c_slice_guard,a6c_m1_prunes,a6c_m1_guard,a6c_m1_budget_hits,a6c_m1_iv_fallback,a6c_m1_psd_calls,a6c_m1_psd_cuts,a6c_m1_exact_steps);
+  if(a6c_on) fprintf(stderr," a6c_mode=1 a6c_vb_prep=%lld a6c_tp_prep=%lld a6c_lat_calls=%lld a6c_lat_rem_alive=%lld a6c_lat_rem_dead=%lld a6c_lat_rem_preneg=%lld a6c_lat_rem_und=%lld a6c_a8_calls=%lld a6c_a8_g1_ok=%lld a6c_a8_g1_ovf=%lld a6c_a8_horner_ok=%lld a6c_a8_horner_ovf=%lld a6c_a8_horner_mismatch=%lld a6c_e4_prunes=%lld a6c_e4_extra_dead=%lld a6c_e4_guard=%lld a6c_e5_cuts=%lld a6c_e5_guard=%lld a6c_slice_guard=%lld a6c_m1_prunes=%lld a6c_m1_guard=%lld a6c_m1_budget_hits=%lld a6c_m1_iv_fallback=%lld a6c_m1_psd_calls=%lld a6c_m1_psd_cuts=%lld a6c_m1_exact_steps=%lld a6c_calls_i128=%lld",a6c_vb_prep,a6c_tp_prep,a6c_lat_calls,a6c_lat_rem_alive,a6c_lat_rem_dead,a6c_lat_rem_preneg,a6c_lat_rem_und,a6c_a8_calls,a6c_a8_g1_ok,a6c_a8_g1_ovf,a6c_a8_horner_ok,a6c_a8_horner_ovf,a6c_a8_horner_mismatch,a6c_e4_prunes,a6c_e4_extra_dead,a6c_e4_guard,a6c_e5_cuts,a6c_e5_guard,a6c_slice_guard,a6c_m1_prunes,a6c_m1_guard,a6c_m1_budget_hits,a6c_m1_iv_fallback,a6c_m1_psd_calls,a6c_m1_psd_cuts,a6c_m1_exact_steps,a6c_calls_i128);
   if(a6c_on){ a6c_t_print_stats(); a6c_l_print_stats(); a6c_b_print_stats(); }
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
