@@ -892,6 +892,7 @@
 <script src="dashboard/feeds.js"></script>
 <script src="dashboard/heatmap.js"></script>
 <script src="dashboard/orchbar.js"></script>
+<script src="dashboard/heatprefix.js"></script>
 <script>
 // $, patchHtml and setText live in dashboard/pills.js (loaded above).
 const DEFAULT_GCP = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_gcs_cent1.json';
@@ -1292,30 +1293,14 @@ const HEAT_ROOT_COORD = {
 };
 const ROOT_COORD_SET = new Set();
 for (const [k, ls] of Object.entries(HEAT_ROOT_COORD)) for (const L of ls) ROOT_COORD_SET.add(`${k}|${L}`);
-const rootCoordClosed = (t, L, q) => ROOT_COORD_SET.has(`${t}|${q}|${L}`);
+// rootCoordClosed lives in dashboard/heatprefix.js (loaded above).
 const T13_NODES_BY_DEPTH = {
   A0: [31782304712, 30208495138, 19475084192, 7554452370, 0],
   A1: [171250884753, 170345829853, 113482998337, 42754797981, 8625931617],
   B0: [0, 0, 56185483690, 19770718022, 3946081909],
   B1: [30665764666, 38242984012, 32314947275, 16224380934, 0],
 };
-function proposedKeep(t) {
-  let all = 0, kept = 0, closed = 0;
-  for (const q of ['A0', 'A1', 'B0', 'B1']) {
-    const cap = HEAT_ASTRA_EXCL[`${t}|${q}`];
-    closed += (HEAT_ROOT_COORD[`${t}|${q}`] || []).length;
-    for (let d = 0; d < 5 && cap - 1 - d >= 2; d++) {
-      const w = T13_NODES_BY_DEPTH[q][d];
-      all += w;
-      if (!rootCoordClosed(t, cap - 1 - d, q)) kept += w;
-    }
-  }
-  return { keep: all ? kept / all : 1, closed };
-}
-function proposedRange(t, nodes) {
-  const k = proposedKeep(t).keep;
-  return [nodes[0] * k, nodes[1] * k];
-}
+// proposedKeep and proposedRange live in dashboard/heatprefix.js (loaded above).
 const ORA_MARK = { 'ORA-E5': { cls: 'active-ora', color: '#fb7185' },
   'ORA-E3': { cls: 'active-ora-e3', color: '#e879f9' },
   'ORA-S3': { cls: 'active-ora-s3', color: '#e11d48' },
@@ -1344,13 +1329,7 @@ const ACTION_TIPS = {
   release: 'Task released', complete: 'Task finished',
   recertify: 'Rechecking undecided survivors', fault: 'Error/quarantine',
 };
-function actionTip(ev) {
-  if (!ev) return 'Normal — no unusual action';
-  const task = ev.case != null && ev.L != null ? ` · ${ev.case}${ev.t} d${ev.delta} L${ev.L}` : '';
-  const ts = Date.parse(ev.ts || '');
-  const age = Number.isFinite(ts) ? ` · at ${new Date(ts).toISOString().slice(11, 23)} UTC` : '';
-  return `${ev.action}${task}${age}`;
-}
+// actionTip lives in dashboard/heatprefix.js (loaded above).
 const _selT = parseInt(params.get('t') || '', 10);
 const _selL = parseInt(params.get('L') || '', 10);
 let heatSelected = (_selT >= 8 && _selT <= 17 && _selL >= 2 && _selL <= 15)
@@ -1358,10 +1337,7 @@ let heatSelected = (_selT >= 8 && _selT <= 17 && _selL >= 2 && _selL <= 15)
 let certifiedRows = new Map();
 let undecidedRows = new Map();
 // heatActionSeen and heatActionActive live in dashboard/playback.js (loaded above).
-function heatFeedMode(data) {
-  const mode = String((data && data.run_mode) || 'proof').toLowerCase();
-  return mode === 'proof' || mode === 'production' ? 'proof' : 'test';
-}
+// heatFeedMode lives in dashboard/heatprefix.js (loaded above).
 const TEST_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TEST_CLEAR_MS = 30 * 1000;
 const testFinishedAt = new Map();
@@ -1375,10 +1351,7 @@ let testNotes = { runs: {}, self_tests: {} };
 // setTestNotes lives in dashboard/testruns.js (loaded above).
 const TEST_QUESTIONS = [['what', 'What is going on'], ['learn', 'What we will learn'], ['series', 'Part of something larger?']];
 // escHtml, testAnswers, noteOf, testRunOf and mergeTestRuns live in dashboard/testruns.js (loaded above).
-function testCellState(row, L, q) {
-  const c = ((row && row.cells[q]) || '')[L - 2];
-  return c === 'd' ? 'done' : c === 'f' ? 'failed' : c === 'p' ? 'pending' : 'excluded';
-}
+// testCellState lives in dashboard/heatprefix.js (loaded above).
 let heatLiveTags = new Set();
 // Heat action playback lives in dashboard/playback.js (loaded above): heatSlotLayout,
 // heatProviderOf, heatActionSlotHtml, updateHeatActionSlot, the TICK_BEHIND_MS, TICK_MS,
