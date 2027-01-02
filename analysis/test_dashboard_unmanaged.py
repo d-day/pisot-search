@@ -21,7 +21,8 @@ HTML = open(os.path.join(REPO, 'docs', 'dashboard.html'), encoding='utf-8').read
 def test_static_wiring():
     # the cost KPI, the sparkline legend, the Bench vCPUs and the merged feeds all use it
     assert 'liveSvcs.filter(d => !(d.active_nodes > 0) && (unmanagedOf(d) || cpuBusyOf(d))).length' in HTML
-    assert 'unmanaged: mergeUnmanaged(live.map(x => x.data))' in HTML
+    feeds = open(os.path.join(REPO, 'docs', 'dashboard', 'feeds.js'), encoding='utf-8').read()  # the merger moved out; the page loads both
+    assert 'unmanaged: mergeUnmanaged(live.map(x => x.data))' in HTML + feeds
     # the activity chart's legend never says "unmanaged" (it shows the CPU or throughput figure only)
     shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'spark.js'), encoding='utf-8').read()
     leg = re.search(r'function sparkLegendText\(n, pts\) \{.*?\n\}', shipped, re.S).group(0)

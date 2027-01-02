@@ -499,11 +499,12 @@ def test_queued_dashboard_decisions():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'format.js')).read()  # formatters moved out
     shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'found.js')).read()  # so did the found banner
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'feeds.js')).read()  # so did the feed merges
     # 4: coverage-by-t deleted entirely.
     assert 'covList' not in html and 'Coverage by Half-Degree' not in html
     # 1: shared-ledger totals take max, never sum across feeds.
     assert "sharedMax('completed_tasks')" in html
-    assert 'completed_tasks: Math.max(0,' in html
+    assert 'completed_tasks: Math.max(0,' in shipped
     assert 'valid.reduce((s, x) => s + (x.data.completed_tasks' not in html
     # 2: provider cards removed entirely (stale-throughput claim went with them).
     assert 'svc-card' not in html and 'svcGrid' not in html

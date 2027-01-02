@@ -59,8 +59,10 @@ def test_the_early_list_is_the_first_poll():
 
 
 def test_an_early_answer_is_used_once_and_only_while_fresh():
-    a = HTML.index('const EARLY_MAX_MS')
-    code = HTML[a:HTML.index('function mergeAwsFeeds', a)]
+    with open(os.path.join(tr.REPO, 'docs', 'dashboard', 'feeds.js'), encoding='utf-8') as f:
+        shipped = HTML + f.read()  # the fetch block moved out; the page loads both
+    a = shipped.index('const EARLY_MAX_MS')
+    code = shipped[a:shipped.index('function mergeAwsFeeds', a)]
     got = node('''let now = 1000, net = 0; const Date = { now: () => now };
 globalThis.fetch = async () => { net++; return { ok: true, json: async () => 'net' }; };
 const ans = v => Promise.resolve({ ok: true, json: async () => v });
