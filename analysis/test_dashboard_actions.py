@@ -376,6 +376,7 @@ console.log('[ok] dashboard certificate/action merge contract');
 
 def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+    shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'eta.js')).read()  # the ETA tab moved to eta.js
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
     assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
@@ -399,12 +400,12 @@ def test_dashboard_contract():
                 'Survivors / proven EMPTY; valid = FOUND',
                 'flat at 0 = offline',
                 'Assume a new cut halves remaining nodes',
-                'Calibrated nodes ÷ live speed/burn',
                 'Normal — no unusual action',
                 'Stale lease taken over',
                 'peak-cost band',
                 'Last publish'):
         assert tip in html, tip
+    assert 'Calibrated nodes ÷ live speed/burn' in shipped  # the ETA verdict title, now in eta.js
     # Cell tooltip: exact per-quadrant undecided, live vs committed max.
     assert 'quadUndecided' in html
     assert '⏱️ ${budget}' in html
