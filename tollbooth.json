@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T10:35:27Z",
+ "generated_at": "2027-01-02T10:45:50Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-heatprefix-extract",
-   "conclusion": "success",
-   "created": "2027-01-02T09:01:23Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53275627275,
-   "jobs": 21,
-   "longest_job": 92.0,
-   "longest_job_name": "analysis (analysis-6, 4)",
-   "pr": 1069,
-   "slowest_checkout": 5.0,
-   "start_spread": 103.0,
-   "suites": [
-    [
-     "analysis.test_fast_drain [3/3]",
-     71.7,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     64.6,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     63.6,
-     60.0
-    ],
-    [
-     "analysis/test_decouple_check.py",
-     61.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 38.8,
-    "changes": 3.5,
-    "checks": 6.0,
-    "cluster": 21.8,
-    "enum": 2.7,
-    "fleet": 11.9,
-    "gap": 2.0,
-    "rust": 16.3,
-    "turnstile": 4.0,
-    "wait": 2.0
-   },
-   "wall": 110.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/dashboard-renderall-extract",
    "conclusion": "success",
@@ -1486,6 +1436,64 @@
     "wait": 3.0
    },
    "wall": 139.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/step3b-inline",
+   "conclusion": "failure",
+   "created": "2027-01-02T10:43:28Z",
+   "event": "pull_request",
+   "failed_jobs": [
+    "analysis (analysis-4, 4)",
+    "analysis (analysis-6, 4)",
+    "turnstile"
+   ],
+   "id": 53286264625,
+   "jobs": 19,
+   "longest_job": 109.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1085,
+   "slowest_checkout": 6.0,
+   "start_spread": 118.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     100.0,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     77.0,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     66.8,
+     60.0
+    ],
+    [
+     "analysis.test_fast_drain [2/3]",
+     64.8,
+     60.0
+    ],
+    [
+     "analysis/test_sampler.py",
+     62.5,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 72.8,
+    "changes": 3.0,
+    "checks": 5.6,
+    "cluster": 17.9,
+    "enum": 4.3,
+    "fleet": 12.3,
+    "gap": 2.0,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 125.0,
    "warn_sec": 200.0
   }
  ],
