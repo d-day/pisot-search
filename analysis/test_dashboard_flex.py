@@ -191,6 +191,8 @@ def test_feed_text_is_data_not_markup():
 
 def test_page_source_wiring():
     html = open(HTML, encoding='utf-8').read()
+    with open(os.path.join(os.path.dirname(HTML), 'dashboard', 'flex.js'), encoding='utf-8') as f:
+        mod = f.read()  # the row builders moved out; the page loads both
     assert 'name="viewport" content="width=device-width, initial-scale=1' in html
     assert 'flexNodes' not in html, 'no panel above the heat map: flex nodes are rows of the Nodes list'
     assert re.search(r'max-width: 820px; margin: 0 auto', html) and not re.search(r'min-width: ?\d+px\) *\{ *body', html), 'one page width, on every screen'
@@ -199,7 +201,7 @@ def test_page_source_wiring():
     for width in ('768px', '640px'):
         assert f'{width})' in html, width
     assert 'min-height: 40px; min-width: 40px' in html, 'touch targets'
-    assert 'innerHTML' not in html[html.index('function flexShapeShort'):html.index('function renderAll(')], 'rows are built as escaped strings'
+    assert 'innerHTML' not in mod[mod.index('function flexShapeShort'):] + html[html.index('const FLEET_FETCH_MS'):html.index('function renderAll(')], 'rows are built as escaped strings'
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids)), 'duplicate id'
 
@@ -283,6 +285,8 @@ def test_fleet_file_never_blocks_the_other_feeds():
 
 def test_every_flex_node_has_its_own_colour():
     src = open(HTML, encoding='utf-8').read()
+    with open(os.path.join(os.path.dirname(HTML), 'dashboard', 'flex.js'), encoding='utf-8') as f:
+        src += f.read()  # the palette moved out; the page loads both
     pal = re.search(r'const FLEX_PALETTE = (\[[^\]]*\]);', src).group(1)
     pal = re.findall(r'#[0-9a-f]{6}', pal)
     css = dict(re.findall(r'\.hquad\.active-flex-(\d+)\{--ac:(#[0-9a-f]{6})\}', src))
