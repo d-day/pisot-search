@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T10:13:17Z",
+ "generated_at": "2027-01-02T10:14:29Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,56 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-heatgrid-extract",
-   "conclusion": "success",
-   "created": "2027-01-02T08:40:25Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53273526195,
-   "jobs": 21,
-   "longest_job": 106.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1065,
-   "slowest_checkout": 5.0,
-   "start_spread": 116.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     97.3,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     84.3,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     77.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     71.9,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 52.1,
-    "changes": 3.0,
-    "checks": 7.1,
-    "cluster": 20.6,
-    "enum": 1.7,
-    "fleet": 5.6,
-    "gap": 2.0,
-    "rust": 24.1,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 122.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/dashboard-orch-extract",
    "conclusion": "failure",
@@ -1499,6 +1449,31 @@
    },
    "wall": 230.0,
    "warn_sec": 320.0
+  },
+  {
+   "branch": "t3/ci-measure-probe",
+   "conclusion": "success",
+   "created": "2027-01-02T10:13:33Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53283136899,
+   "jobs": 10,
+   "longest_job": 28.0,
+   "longest_job_name": "pages",
+   "pr": 1082,
+   "slowest_checkout": 5.0,
+   "start_spread": 38.0,
+   "suites": [],
+   "tiers": {
+    "changes": 3.0,
+    "checks": 6.0,
+    "gap": 2.0,
+    "pages": 27.0,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 44.0,
+   "warn_sec": 200.0
   }
  ],
  "v": 1
