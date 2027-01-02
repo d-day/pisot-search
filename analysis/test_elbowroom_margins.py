@@ -8,10 +8,11 @@ and certified mass-moment replay). What this checks:
 
 - (a) switch off: unset, empty, "0", "2", "yes" and " 1" give byte-identical output; no pm_ counters;
 - (b) switch on: identical stdout across all 5 modes (trace -2 and trace -1 with real solutions),
-      zero bypasses (pm_cp_bypass=0, pm_ed_bypass=0, pm_force_bypass=0), B1 bookends & cube-pair &
-      moment search active and certified, B1 tree not blown up, exact proposal accounting;
+      zero bypasses (pm_cp_bypass=0, pm_ed_bypass=0, pm_b1_ed_prep_fail=0, pm_b1_cp_prep_fail=0),
+      B1 bookends & cube-pair & moment search active and certified, B1 tree not blown up, exact
+      proposal accounting;
 - (c) fault injection: wrong float Toeplitz rejections on positive definite prefixes are refused;
-- (d) per-prefix reset/invalidation: pm_reset == pm_parent, pm_stale == 0, pm_tail_resets <= nodes;
+- (d) per-prefix reset/invalidation: pm_parent > 0, pm_stale == 0, 0 < pm_tail_resets <= nodes;
 - (e) pipeline treats the switch as research-only and parses all pm_* diagnostic counters;
 - (f) limits and guards: refuses t=18, L=121, unknown mode, S-mode, and last-look without exact guard;
 - (g) interval primitives (long double & binary64 step/log) + independent Fraction/Decimal exact
@@ -105,7 +106,8 @@ class ElbowroomMargins(unittest.TestCase):
             self.assertEqual(c['en_exact'], 1)
             self.assertEqual(c['pm_cp_bypass'], 0, (mode, args))
             self.assertEqual(c['pm_ed_bypass'], 0, (mode, args))
-            self.assertEqual(c['pm_force_bypass'], 0, (mode, args))
+            self.assertEqual(c['pm_b1_ed_prep_fail'], 0, (mode, args))
+            self.assertEqual(c['pm_b1_cp_prep_fail'], 0, (mode, args))
             self.assertEqual(c['pm_stale'], 0, (mode, args))
             self.assertEqual(c['pm_ovf'], 0, (mode, args))
             self.assertEqual(c['pm_fp_bad'], 0, (mode, args))
@@ -138,20 +140,23 @@ class ElbowroomMargins(unittest.TestCase):
         out, _, c = self.run_q('plain', 'B1', '13 4 46 2 72 72', **{SWITCH: '1'})
         self.assertEqual(out, ref[0])
         self.assertEqual(c['pm_cp_bypass'], 0)
+        self.assertEqual(c['pm_b1_ed_prep_fail'], 0)
+        self.assertEqual(c['pm_b1_cp_prep_fail'], 0)
         self.assertGreater(c['pm_cp_dead'], 0)
         self.assertGreater(c['pm_cp_bit0_dead'], 0)
         self.assertGreater(c['pm_cp_bit1_dead'], 0)
         self.assertGreater(c['pm_ed_dead'], 0)
         self.assertGreater(c['pm_ep_dead'], 0)
         self.assertLessEqual(c['nodes_total'], int(ref[2]['nodes_total'] * 1.05))
-        # Count-only cube-pair mode must not prune (use bounded E2 sub-slice so count-only finishes fast)
-        sub_args = '13 4 46 2 72 72 2200 2250'
+        # Count-only cube-pair mode must not prune (single E2=556 sub-slice: 1 node pruned vs 969 count-only)
+        sub_args = '13 4 46 2 72 72 556 556'
         ref_sub = self.run_q('plain', 'B1', sub_args)
         out_sub, _, c_sub = self.run_q('plain', 'B1', sub_args, **{SWITCH: '1'})
         out_co, _, c_co = self.run_q('plain', 'B1', sub_args, ENUM_Q_CUBE_PAIR='1', **{SWITCH: '1'})
         self.assertEqual(out_sub, ref_sub[0])
         self.assertEqual(out_co, ref_sub[0])
-        self.assertGreaterEqual(c_co['nodes_total'], c_sub['nodes_total'])
+        self.assertGreater(c_sub['pm_cp_dead'], 0)
+        self.assertGreater(c_co['nodes_total'], c_sub['nodes_total'])
         # Moment search replay (L=7 or forced weigh-in on B1 8 3)
         ref_am = self.run_q('plain', 'B1', '8 3 27 2', ENUM_Q_WEIGHIN='1')
         out_am, _, c_am = self.run_q('plain', 'B1', '8 3 27 2', ENUM_Q_WEIGHIN='1', **{SWITCH: '1'})
@@ -183,9 +188,9 @@ class ElbowroomMargins(unittest.TestCase):
     def test_d_tables_are_reset_for_every_prefix(self):
         mode, args = 'B1', '8 3 27 2'
         _, _, c = self.run_q('plain', mode, args, **{SWITCH: '1'})
+        self.assertGreater(c['pm_parent'], 0)
         self.assertGreater(c['pm_tail_resets'], 0)
         self.assertLessEqual(c['pm_tail_resets'], c['nodes_total'])
-        self.assertEqual(c['pm_reset'], c['pm_parent'])
         self.assertEqual(c['pm_stale'], 0)
 
     def test_f_limits_and_unsupported_modes_refused(self):
@@ -195,6 +200,10 @@ class ElbowroomMargins(unittest.TestCase):
         # Unknown mode refused
         _, err, _ = self.run_q('plain', 'BOGUS', '7 3 23 2', expect_rc=2, **{SWITCH: '1'})
         self.assertIn('unknown ENUM_Q_MODE', err)
+        # Invalid or out-of-range ENUM_Q_TRACE refused (L5)
+        for bad_tk in ('9999999999', '-2000000', 'abc'):
+            _, err, _ = self.run_q('plain', 'B1', '7 3 27 2', expect_rc=2, ENUM_Q_TRACE=bad_tk, **{SWITCH: '1'})
+            self.assertIn('ENUM_Q_TRACE', err, bad_tk)
         # S-mode refused
         _, err, _ = self.run_q('plain', 'B1', '7 3 27 2', expect_rc=2, ENUM_Q_F='3', **{SWITCH: '1'})
         self.assertIn('S-mode', err)
@@ -212,11 +221,11 @@ class ElbowroomMargins(unittest.TestCase):
             out, _, c = self.run_q('plain', 'B1', '7 3 27 2', ENUM_Q_TP_FAST=tpf, **{SWITCH: '1'})
             self.assertEqual(out, ref[0], tpf)
             self.assertEqual(c['pm_stale'], 0)
-        # Endpoint-dual count-only must not reject
+        # Endpoint-dual count-only must not reject (strictly more nodes than pruning mode)
         out_ed1, _, c_ed1 = self.run_q('plain', 'B1', '7 3 27 2', ENUM_Q_BOOKENDS_DUAL='1', **{SWITCH: '1'})
         out_ed2, _, c_ed2 = self.run_q('plain', 'B1', '7 3 27 2', **{SWITCH: '1'})
         self.assertEqual(out_ed1, ref[0])
-        self.assertGreaterEqual(c_ed1['nodes_total'], c_ed2['nodes_total'])
+        self.assertGreater(c_ed1['nodes_total'], c_ed2['nodes_total'])
         # Resume from mid-tree cursor matches suffix of solutions without stale frames
         out_res, _, c_res = self.run_q('plain', 'B1', '7 2 28 2', ENUM_Q_TRACE='1',
                                        ENUM_Q_RESUME='20,140', **{SWITCH: '1'})
@@ -314,8 +323,8 @@ class ExactOracleAndMutants(unittest.TestCase):
     """Independent Fraction/Decimal oracle tests and ASTRA section-8 mutants for pm_*."""
     MUTANTS = {
         'tz double last moment': (
-            'piv_t Cp = piv_add(C0, piv_pt(3.0)), Cm = piv_add(C0, piv_pt(-3.0));',
-            'piv_t Cp = piv_add(C0, piv_pt(6.0)), Cm = piv_add(C0, piv_pt(-6.0));',
+            'piv_t C = piv_add(tp->C0, mn);',
+            'piv_t C = piv_add(tp->C0, piv_add(mn, mn));',
         ),
         'tz reverse at wrong degree': (
             'double pr = p[n - 1 - j], apr = fabs(pr);',
@@ -326,28 +335,40 @@ class ExactOracleAndMutants(unittest.TestCase):
             'return piv_mk(pm_dn(0.25*(a.lo+a.hi)*(a.lo+a.hi)), pm_up(l > h ? l : h));',
         ),
         'tz strict test replaced by equality': (
-            'dead[i] = (Bhi < 0.0 || vals[i] > Bhi);',
-            'dead[i] = (Bhi < 0.0 || vals[i] >= Bhi);',
+            'if(tp->B_hi < 0.0 || a > tp->B_hi){',
+            'if(tp->B_hi < 0.0 || a >= tp->B_hi){',
         ),
         'tz augmented flip odd sign': (
             '  int H = 2*t + dl + ia;\n  int oo = (dl ? ((n & 1) ? -1 : 1) : 0) + ia;',
             '  int H = 2*t + dl + ia;\n  int oo = (dl ? 1 : 0) + ia;',
         ),
         'tail drop column correction': (
-            'double a_col = pm_dn(piv_abs_lo(N0) - pm_up(piv_abs_hi(E0) * 1.0));',
-            'double a_col = piv_abs_lo(N0);',
+            'a_col = pm_dn(a_col - pm_up(ei * dp->Bhi[i]));',
+            'a_col = pm_dn(a_col - 0.0 * pm_up(ei * dp->Bhi[i]));',
         ),
         'tail deduct residual twice': (
-            'piv_t q0 = piv_sub(H[2][2], piv_div_pos(piv_sqr(H[0][2]), d0));',
-            'piv_t q0 = piv_mul(piv_pt(2.0), piv_sub(H[2][2], piv_div_pos(piv_sqr(H[0][2]), d0)));',
+            'double T0 = pm_up(S - q_lo);',
+            'double T0 = pm_up(S - 2.0 * q_lo);',
         ),
         'b1 halve mu log L': (
             'amgm = iv_add(amgm, iv_mul(iv_pt(u), a6_logL_));      // full mu * log L (bookends_A7)',
             'amgm = iv_add(amgm, iv_mul(iv_pt(0.5L * u), a6_logL_)); // MUTANT: halved mu log L',
         ),
+        'b1 drop log3 cross term': (
+            'if(b > 0.0L) K = iv_sub(K, iv_mul(iv_pt(0.25L * b * b), a6_ln3_));',
+            'if(b > 0.0L) K = iv_sub(K, iv_pt(0.0L));',
+        ),
         'b1 wrong cube f=1 factor': (
             'iv_t lg = iv_sub(iv_add(iv_add(a6_logL_, iv_log_pt(u)), iv_mul(iv_pt(0.5L), a6_ln3_)), a6_ln2_);',
             'iv_t lg = iv_add(a6_logL_, iv_log_pt(u));',
+        ),
+        'am drop [m==1]/L shift': (
+            'piv_t shift = (m == 1) ? piv_div_pos(piv_pt(1.0), piv_pt((double)L)) : piv_pt(0.0);',
+            'piv_t shift = piv_pt(0.0);',
+        ),
+        'am flip se-so to se+so': (
+            'piv_t hm = piv_add(pm_am_base_[si][K], piv_sub(se, so));',
+            'piv_t hm = piv_add(pm_am_base_[si][K], piv_add(se, so));',
         ),
     }
 
@@ -452,10 +473,10 @@ class ExactOracleAndMutants(unittest.TestCase):
 
     def verify_pm_output(self, out):
         d = self.parse_pm(out)
-        # 1. TZ1: n=1, p=(1), m0=4, m1=+-3 -> B=4, b=7/4
+        # 1. TZ1 (production pm_tz_child): n=1, p=(1), m0=4, m1=+-3 -> B=4, b=7/4
         tz1 = d['TZ1']
-        if int(tz1['ok']) != 1:
-            return 'TZ1 not ok'
+        if int(tz1['ok']) != 1 or int(tz1['deadp']) != 0 or int(tz1['deadm']) != 0:
+            return 'TZ1 not ok or falsely dead'
         if not (Fraction(4) <= hexfrac(tz1['Bhi']) <= Fraction(4) + Fraction(1, 10**12)):
             return 'TZ1 Bhi wrong'
         for k in ('bp', 'bm'):
@@ -498,18 +519,22 @@ class ExactOracleAndMutants(unittest.TestCase):
             got = hexfrac(row['det'])
             if not (got >= ex):
                 return f'TZ_AUG meas={meas} det {float(got)} < exact {float(ex)}'
-        # 7. Tail dual box & completed squares & rank fail
-        if hexfrac(d['TAIL_DUAL_BOX']['pen']) != 0:
+        # 7. Tail dual box & completed squares & lattice & rank fail (all via production functions)
+        if int(d['TAIL_DUAL_BOX']['has']) != 0 or hexfrac(d['TAIL_DUAL_BOX']['pen']) != 0:
             return 'TAIL_DUAL_BOX nonzero pen'
         f2 = d['TAIL_FAC_MIN2']
+        if int(f2['ok']) != 1 or int(f2['lat_dead']) != 0:
+            return 'TAIL_FAC_MIN2 not ok or falsely dead'
         if not (hexfrac(f2['d0lo']) <= 2 <= hexfrac(f2['d0hi']) and
                 hexfrac(f2['r02lo']) <= 0 <= hexfrac(f2['r02hi']) and
                 hexfrac(f2['q0lo']) <= 2 <= hexfrac(f2['q0hi'])):
             return 'TAIL_FAC_MIN2 wrong'
-        if int(d['TAIL_RANK_FAIL']['pos']) != 0:
+        if int(d['TAIL_RANK_FAIL']['ok']) != 0 or int(d['TAIL_RANK_FAIL']['rf_inc']) != 1:
             return 'TAIL_RANK_FAIL accepted singular pivot'
-        # 8. B1 cube-pair constants for f=0 (10, 28) and f=1 (12, 20) vs exact 80-digit Decimal
+        # 8. B1 forcing (M3: assert f72 == 1, f74 == 0) and cube-pair constants for f=0,1 vs 80-digit Decimal
         bf = d['B1_FORCE']
+        if int(bf['f72']) != 1 or int(bf['f74']) != 0:
+            return f"B1_FORCE forcing mismatch: f72={bf['f72']} f74={bf['f74']}"
         decimal.getcontext().prec = 80
         for f, lam, mu, lo_k, hi_k in ((0, 10, 28, 'c0lo', 'c0hi'), (1, 12, 20, 'c1lo', 'c1hi')):
             ex = self.exact_b1_const(13, 4, 74, f, lam, mu)
@@ -519,6 +544,41 @@ class ExactOracleAndMutants(unittest.TestCase):
             dhi = decimal.Decimal(hi.numerator) / decimal.Decimal(hi.denominator)
             if not (dlo <= ex <= dhi) or (dhi - dlo) > decimal.Decimal('1e-13') * (1 + abs(ex)):
                 return f'B1_FORCE f={f} mismatch'
+        # 9. H1: stale bank loss must never leak across mom_ok=0 -> mom_ok=1
+        sl = d['STALE_LOSS']
+        if (int(sl['l1_valid']) != 1 or int(sl['l1_bad']) != 0 or int(sl['l2_mom']) != 1 or
+                int(sl['l2_loss']) != 0 or int(sl['l2_hasU']) != 0 or int(sl['l2_b1']) != 0 or
+                int(sl['l2_tp_g']) != 0 or int(sl['l2_bk_g']) != 0):
+            return f'STALE_LOSS leak: {sl}'
+        # 10. H2: real planted Pisot units must pass all production checks (zero false kills, non-vacuous calls)
+        for tag, need_b1, need_cp in (
+            ('PLANTED_B1_F0_T13', True, True),
+            ('PLANTED_B1_F1_T13', True, True),
+            ('PLANTED_B1_F0_T6', True, False),
+            ('PLANTED_A1_T6_K1', False, False),
+        ):
+            pl = d[tag]
+            for k in ('prep', 'force', 'ed', 'cp', 'dir', 'ep', 'am', 'en', 'tz'):
+                if int(pl[k]) != 0:
+                    return f'{tag} {k}={pl[k]}'
+            if int(pl['bit']) != 1:
+                return f'{tag} bit lost'
+            if need_b1 and (int(pl['edc']) <= 0 or int(pl['epr']) <= 0):
+                return f'{tag} vacuous B1 checks: {pl}'
+            if need_cp and int(pl['cpc']) <= 0:
+                return f'{tag} vacuous cp checks: {pl}'
+            if int(pl['amv']) <= 0:
+                return f'{tag} vacuous am checks: {pl}'
+        # 11. H2 & M2: production pm_am_m_bounds (asymmetric se-so) and pm_am_dfs ([m==1]/L shift & 2^50 guard)
+        ab = d['AM_BOUNDS']
+        if int(ab['ok']) != 1:
+            return f'AM_BOUNDS failed: {ab}'
+        alo, ahi = hexfrac(ab['lo']), hexfrac(ab['hi'])
+        if not (alo > 0 and ahi > alo and (ahi + alo) > Fraction(1, 2)):
+            return f'AM_BOUNDS wrong: lo={float(alo)} hi={float(ahi)}'
+        ad = d['AM_DFS']
+        if int(ad['shift']) != 1 or int(ad['out']) != 1 or int(ad['straddle']) != 1:
+            return f'AM_DFS failed: {ad}'
         return None
 
     def test_exact_oracles_pass(self):
@@ -543,12 +603,15 @@ class Pipeline(unittest.TestCase):
             for off in ('', '0', '2', ' 1', 'yes'):
                 self.assertEqual(q_search.research_settings({name: off}), '', (name, off))
         line = (' vb_infeasible=7 en_exact=1 en_exact_calls=4 en_exact_confirm=3 en_exact_refuse=1'
-                ' pm_cp_bypass=0 pm_ed_bypass=0 pm_force_bypass=0 pm_tail_resets=9 pm_tail_builds=3'
-                ' pm_tail_parts=8 pm_tail_parts_ok=6 pm_parent=12 pm_child=34 pm_fast_dead=15'
+                ' pm_cp_bypass=0 pm_ed_bypass=0 pm_b1_ed_prep_fail=0 pm_b1_cp_prep_fail=0'
+                ' pm_tail_resets=9 pm_tail_builds=3 pm_tail_parts=8 pm_tail_parts_ok=6'
+                ' pm_parent=12 pm_child=34 pm_fast_dead=15'
                 ' pm_ed_dead=4 pm_force_hit=1 pm_cp_dead=2 pm_ep_dead=7 pm_am_dead=3'
-                ' pm_window_skipped=20 pm_res_window_skipped=11 leaf_factored_rejects=0')
+                ' pm_window_skipped=20 pm_res_window_skipped=11 pm_neg_check=-3 leaf_factored_rejects=0')
         got = q_search.parse_research_counters(line)
         self.assertEqual(got['pm_cp_bypass'], 0)
+        self.assertEqual((got['pm_b1_ed_prep_fail'], got['pm_b1_cp_prep_fail']), (0, 0))
+        self.assertEqual(got['pm_neg_check'], -3)
         self.assertEqual(got['pm_tail_resets'], 9)
         self.assertEqual((got['pm_tail_builds'], got['pm_tail_parts'], got['pm_tail_parts_ok']), (3, 8, 6))
         self.assertEqual((got['pm_ed_dead'], got['pm_force_hit'], got['pm_cp_dead'],

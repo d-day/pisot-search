@@ -149,7 +149,7 @@ def research_settings(env=None):
 # (ep_fast_* is not about ENUM_Q_TP_FAST), so what is printed does not say whether a research
 # switch was on.
 _RESEARCH_COUNTER_RE = re.compile(
-    r'(?<!\S)(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
+    r'(?<!\S)(?:(a1b0_(?:alive_mode|drop_(?:a1|b0)|nodes_(?:both|a1|b0)|par_b0_cuts)'
     r'|cube_pair_(?:mode|cuts|\d+)|cp_probe_(?:mode|m2|(?:hits|shadow)[0-2](?:_\d+)?)'
     r'|cpa_(?:mode|(?:kill|shadow|dead_(?:a1|b0)|hits_(?:a1|b0|a0)f[01])(?:_\d+)?)'
     r'|cpc_(?:mode|cuts(?:_\d+)?|cert_fail|ovf(?:_nodes)?|fp_unsupported)'
@@ -160,13 +160,14 @@ _RESEARCH_COUNTER_RE = re.compile(
     r'|en_exact(?:_(?:(?:pt_|rng_|tail_)?(?:calls|confirm)|refuse|guard|phi3_off))?'
     r'|tzp_exact(?:_(?:calls|confirm|refuse|guard|energy|split|joint))?'
     r'|lat_exact(?:_(?:calls|confirm|refuse|guard|budget|tail|ep_refuse|gram_max_ppm))?'
-    r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits|pm_[a-z0-9_]+'
-    r'|a14x(?:_[a-z0-9_]+)?)=(\d+)(?!\S)')
+    r'|am_exact(?:_(?:calls|confirm|refuse|guard))?|rec_sat_hits'
+    r'|a14x(?:_[a-z0-9_]+)?)=(\d+)|(pm_[a-z0-9_]+)=(-?\d+))(?!\S)')
 
 
 def parse_research_counters(stderr):
     """{name: int} of every research counter printed in an enum_q stderr ({} when none)."""
-    return {k: int(v) for k, v in _RESEARCH_COUNTER_RE.findall(stderr or '')}
+    return {m.group(1) or m.group(3): int(m.group(2) or m.group(4))
+            for m in _RESEARCH_COUNTER_RE.finditer(stderr or '')}
 
 
 def research_counter_fields(stderr, env=None):

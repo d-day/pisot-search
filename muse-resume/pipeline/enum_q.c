@@ -351,11 +351,8 @@ static void cp_prepare(double F){
   }
 }
 
-// ENUM_Q_ELBOWROOM_MARGINS (research, off by default): cp_cut and ed_cut reject on float bank sums with
-// 1e-5 / 1e-6 pads and have no certified form (proven-margins design, M3). Under the switch they keep the
-// branch; their hit counters still run so the loss is priced.
-static int em_bypass = 0;
-static long long pm_cp_bypass = 0, pm_ed_bypass = 0;
+// Certified B1 cube-pair and endpoint-dual stay ON under ENUM_Q_ELBOWROOM_MARGINS=1 (pm_cp_step / pm_ed_check);
+// these float routines run only when the switch is off (zero bypasses under pm_on).
 static inline int cp_cut(int n){
   if(!cp_mode || n>=t) return 0;
   int mask=cp_mask[n-1];
@@ -373,7 +370,6 @@ static inline int cp_cut(int n){
   cp_mask[n]=mask;
   if(cp_trace_f) cp_trace(n,cp_mask[n-1],mask,b0,diff,cross);
   if(mask==0 && cp_mask[n-1]!=0) cp_hits[n]++;
-  if(em_bypass && !mask && cp_mode==2){ pm_cp_bypass++; return 0; }
   return !mask && cp_mode==2;
 }
 // ENUM_Q_CUBE_PAIR_PROBE=1 (research switch, off by default): count what wider cube-pair tests
@@ -934,7 +930,7 @@ static inline int ed_cut(int n){
   double b1=ck_const_[1][0]+ck_s_[1][n][0];
   for(size_t i=0;i<ED_COUNT;i++){
     double val=b1+ed_lam[i]*(b1-b0)+ed_bias[n][i];
-    if(isfinite(val) && val < -1e-6){ ed_hits[n]++; if(em_bypass && ed_mode==2){ pm_ed_bypass++; return 0; } return ed_mode==2; }
+    if(isfinite(val) && val < -1e-6){ ed_hits[n]++; return ed_mode==2; }
   }
   return 0;
 }
@@ -1957,9 +1953,10 @@ static long long pm_row_build_cnt = 0, pm_dual_cnt = 0, pm_factor_cnt = 0, pm_ra
 static long long pm_lat_visit_cnt = 0, pm_leaf_cnt = 0, pm_old_walk_cnt = 0;
 static long long pm_ep_width_cnt = 0, pm_ep_dead_cnt = 0, pm_am_visit_cnt = 0, pm_am_dead_cnt = 0;
 static long long pm_ed_calls_cnt = 0, pm_ed_dead_cnt = 0, pm_ed_ld_cnt = 0;
-static long long pm_force_calls_cnt = 0, pm_force_hit_cnt = 0, pm_force_bypass_cnt = 0;
+static long long pm_force_calls_cnt = 0, pm_force_hit_cnt = 0;
 static long long pm_cp_calls_cnt = 0, pm_cp_bit0_dead_cnt = 0, pm_cp_bit1_dead_cnt = 0;
 static long long pm_cp_dead_cnt = 0, pm_cp_ld_cnt = 0;
+static long long pm_b1_ed_prep_fail_cnt = 0, pm_b1_cp_prep_fail_cnt = 0;
 static int pm_tz_direct_dead(int n);
 static int pm_en_case_dead(int n, int ia, int dl, int use_q);
 static int pm_en_range_dead(int n, int ia, int dl, long long Eb, int side);
@@ -3497,7 +3494,6 @@ static double pm_req0_lo_[2][2];
 static int pm_b1_ed_ok_ = 0, pm_b1_cp_ok_ = 0;
 static piv_t pm_ed_const_[ED_COUNT], pm_ed_qgrid_[ED_COUNT][PM_MAXN];
 static piv_t pm_cp_const_[2][4], pm_cp_qgrid_[2][4][PM_MAXN];
-static int pm_force_q1_ = 0;
 
 // ---- Frame structures (Section 1: per-depth ownership, prefix-keyed invalidation) ----
 typedef struct {
@@ -3562,7 +3558,7 @@ typedef struct {
   double tz_b[4], tz_C_mid[4], tz_hint[4][PM_MAXN];
   pm_norm_t tz_P[4], tz_det[4];
   // Interval Levinson state at level n
-  int lev_done, lev_dead, lev_child_ok;
+  int lev_done, lev_dead, lev_alpha_ok, lev_child_ok;
   piv_t lev_alpha, lev_phi[PM_MAXN], lev_beta;
   pm_norm_t lev_prod[2][2], lev_D[2][2];
   // Cached dual penalty [q][v]
@@ -3697,7 +3693,6 @@ static void pm_slice_begin(long long f0num){
   pm_F0_ok_ = 0;
   pm_b1_ed_ok_ = 0;
   pm_b1_cp_ok_ = 0;
-  pm_force_q1_ = 0;
   for(int d=0; d<PM_MAXN; d++){ pm_fr_[d].active = 0; pm_fr_[d].ch.valid = 0; }
   if(!pm_inited_ || f0num <= 0) return;
   pm_F0_ = piv_from_iv(a6_F0_);
@@ -3865,11 +3860,10 @@ static int pm_moment_eval(const pm_frame_t *fr, long long E, __int128 *A_out, __
   }
   if(ovf){ pm_ovf_cnt++; return 0; }
   *A_out = An; *S_out = Sn;
-  // Exact |S_n| > N L^n proves impossibility alone (ASTRA section 2)
+  // Exact |S_n| > N L^n proves impossibility alone (ASTRA section 2; avoid negating Sn to preclude INT128_MIN UB)
   __int128 lim;
   if(!__builtin_mul_overflow((__int128)(2*t), ipowL_[n], &lim)){
-    __int128 absS = (Sn < 0) ? -Sn : Sn;
-    if(absS > lim){ *c_out = piv_bad(); return 2; }
+    if(Sn > lim || Sn < -lim){ *c_out = piv_bad(); return 2; }
   }
   piv_t cn = piv_div_pos(piv_i128(Sn), pm_ipL_[n]);
   if(!piv_ok(cn)) return 0;
@@ -3915,12 +3909,13 @@ static void pm_ensure_tp_bank(pm_frame_t *fr, int v){
   pm_ensure_x2(fr, v);
   int anc_ok = pm_anc_valid(fr);
   const pm_frame_t *anc = &pm_fr_[fr->n - 1];
+  int anc_ready = anc_ok && anc->ch.mom_ok && (anc->ch.bank_done[v] || anc->ch.tp_bank_done[v]);
   const double min_norm2 = 2.0 * DBL_MIN;
   int n = fr->n;
   for(int q=0; q<tp_nm; q++){
     int b = tp_mem_[q];
     if(b < 0 || b >= ck_nb) continue;
-    if(!ch->x2_ok[v] || !anc_ok || !anc->ch.loss_ok[v][b] || !a6_mem_[b].ok){
+    if(!ch->x2_ok[v] || !anc_ready || !anc->ch.loss_ok[v][b] || !a6_mem_[b].ok){
       ch->loss_ok[v][b] = 0; continue;
     }
     double p = a6_mem_[b].w_loss[n] * ch->x2_lo[v];
@@ -3940,16 +3935,20 @@ static void pm_ensure_bank(pm_frame_t *fr, int v){
   ch->bank_done[v] = 1;
   ch->tp_bank_done[v] = 1;
   ch->has_U[v] = 0;
-  if(!vb_on || mode == MODE_RAW || ck_nb < 1 || !ch->mom_ok) return;
+  if(!vb_on || mode == MODE_RAW || ck_nb < 1 || !ch->mom_ok){
+    for(int b=0; b<ck_nb; b++){ ch->loss_ok[v][b] = 0; ch->loss[v][b] = 0.0; }
+    return;
+  }
   pm_ensure_x2(fr, v);
   int anc_ok = pm_anc_valid(fr);
   const pm_frame_t *anc = &pm_fr_[fr->n - 1];
+  int anc_ready = anc_ok && anc->ch.mom_ok && anc->ch.bank_done[v];
   int n = fr->n, dl = v ? pm_mode_dl() : 0, ia = v ? pm_mode_ia() : 0;
   const double min_norm2 = 2.0 * DBL_MIN;
   double best_U = DBL_MAX;
   int have_best = 0;
   for(int b=0; b<ck_nb; b++){
-    if(!ch->x2_ok[v] || !anc_ok || !anc->ch.loss_ok[v][b] || !a6_mem_[b].ok){
+    if(!ch->x2_ok[v] || !anc_ready || !anc->ch.loss_ok[v][b] || !a6_mem_[b].ok){
       ch->loss_ok[v][b] = 0;
       continue;
     }
@@ -3976,7 +3975,7 @@ static void pm_ensure_b1_sums(pm_frame_t *fr){
   if(mode != MODE_B1 || ck_nb < 1 || !a6_mem_[0].ok || !ch->mom_ok) return;
   if(!pm_anc_valid(fr)) return;
   const pm_frame_t *anc = &pm_fr_[fr->n - 1];
-  if(!anc->ch.b1_sums_ok) return;
+  if(!anc->ch.mom_ok || !anc->ch.b1_done || !anc->ch.b1_sums_ok) return;
   int n = fr->n;
   piv_t mj = (n & 1) ? piv_neg(ch->c_n) : ch->c_n;
   piv_t wj = a6_mem_[0].w_d[n];
@@ -4004,6 +4003,9 @@ static void pm_child_begin(int n, long long E){
   ch->tp_bank_done[0] = ch->tp_bank_done[1] = 0;
   ch->bank_done[0] = ch->bank_done[1] = 0;
   ch->has_U[0] = ch->has_U[1] = 0;
+  for(int v=0; v<2; v++){
+    for(int b=0; b<ck_nb; b++){ ch->loss_ok[v][b] = 0; ch->loss[v][b] = 0.0; }
+  }
   ch->b1_done = 0; ch->b1_sums_ok = 0;
   ch->q_done = ch->hq0 = ch->hq4 = 0;
   for(int ia=0; ia<2; ia++) for(int dl=0; dl<2; dl++){
@@ -4011,15 +4013,21 @@ static void pm_child_begin(int n, long long E){
     ch->req_dead[ia][dl] = 0;
     ch->has_logD[ia][dl] = 0;
     ch->has_logP[ia][dl] = 0;
+    ch->lev_prod[dl][ia] = pm_norm_bad();
+    ch->lev_D[dl][ia] = pm_norm_bad();
   }
   for(int m=0; m<4; m++){
     ch->tz_done[m] = ch->tz_dead[m] = ch->tz_b_ok[m] = ch->tz_P_ok[m] = ch->tz_has_hint[m] = 0;
+    ch->tz_b[m] = 0.0; ch->tz_C_mid[m] = 0.0;
+    ch->tz_P[m] = pm_norm_bad();
+    ch->tz_det[m] = pm_norm_bad();
   }
-  ch->lev_done = ch->lev_dead = ch->lev_child_ok = 0;
+  ch->lev_done = ch->lev_dead = ch->lev_alpha_ok = ch->lev_child_ok = 0;
+  ch->lev_alpha = piv_bad(); ch->lev_beta = piv_bad();
   for(int q=0; q<4; q++) for(int v=0; v<2; v++) ch->dual_done[q][v] = ch->dual_ok[q][v] = 0;
-  // Inherit certified B1 cube-pair mask from parent frame (or 3 if missing)
+  // Inherit certified B1 cube-pair mask from parent frame only when parent moments were valid (else safe 3)
   int anc_ok = pm_anc_valid(fr);
-  ch->cp_mask = anc_ok ? pm_fr_[n - 1].ch.cp_mask : 3;
+  ch->cp_mask = (anc_ok && pm_fr_[n - 1].ch.mom_ok) ? pm_fr_[n - 1].ch.cp_mask : 3;
 
   // Evaluate exact checked moments
   int mr = pm_moment_eval(fr, E, &ch->A_n, &ch->S_n, &ch->c_n);
@@ -4135,6 +4143,7 @@ static int pm_en_range_dead(int n, int ia, int dl, long long Eb, int side){
   double x2lo = 0.0;
   if(!pm_x2_lo(n, Sn, dl, ia, &x2lo)) return 0;
   int v = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
+  if(!anc->ch.mom_ok || !anc->ch.bank_done[v]) return 0;
   const double min_norm2 = 2.0 * DBL_MIN;
   double R0 = pm_req0_lo_[ia][dl];
   for(int b=0; b<ck_nb; b++){
@@ -4169,9 +4178,9 @@ static int pm_en_range_all_dead(int n, int ia, int dl, long long Emin, long long
   if(pm_en_range_dead(n, ia, dl, Emin, +1)) return 1;
   // Dead parent already (zero weight or earlier loss suffices)
   pm_frame_t *anc = &pm_fr_[n - 1];
-  if(n >= 2 && pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1]){
+  if(n >= 2 && pm_prefix_matches(anc, n - 1) && anc->ch.valid && anc->ch.E == E_[n - 1] && anc->ch.mom_ok){
     int v = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
-    if(anc->ch.has_U[v] && anc->ch.U_best[v] < pm_req0_lo_[ia][dl]) return 1;
+    if(anc->ch.bank_done[v] && anc->ch.has_U[v] && anc->ch.U_best[v] < pm_req0_lo_[ia][dl]) return 1;
   }
   if(Emax > Emin && pm_en_xdir(fr, ia, dl, Emin) <= 0 && pm_en_xdir(fr, ia, dl, Emax) < 2){
     long long a = Emin, b = Emax;
@@ -4191,7 +4200,7 @@ static int pm_en_range_all_dead(int n, int ia, int dl, long long Emin, long long
 // Uses the fast guarded RN quadratic path when all nonzero inputs lie in [2^-100, 2^100], else piv_t.
 static int pm_tz_pair_eval(int n, const double *p, const piv_t *m, double *B_hi_out, piv_t *C0_out){
   if(n < 1 || n >= PM_MAXN) return 0;
-  int fast_ok = 1;
+  int fast_ok = (n <= 17);
   double hd[PM_MAXN], rd[PM_MAXN], hr[PM_MAXN];
   for(int i=0; i<n; i++){
     if(!isfinite(p[i])) return 0;
@@ -4405,6 +4414,7 @@ static void pm_lev_child(int n){
   if(al.lo < -1.0) al.lo = -1.0;
   if(al.hi >  1.0) al.hi =  1.0;
   ch->lev_alpha = al;
+  ch->lev_alpha_ok = 1;
   int N = 2*t, j = n - 1, w = N - 1 - j;
   for(int dl=0; dl<2; dl++) for(int ia=0; ia<2; ia++){
     int p = w + ia + ((dl && (j & 1)) ? 1 : 0);
@@ -4441,7 +4451,7 @@ static void pm_on_descent(int n){
   // Interval Levinson descent update
   if(fr->lev_par_ok){
     if(!ch->lev_done) pm_lev_child(n);
-    if(!ch->lev_dead && !ch->lev_child_ok && ch->lev_done){
+    if(!ch->lev_dead && !ch->lev_child_ok && ch->lev_done && ch->lev_alpha_ok){
       pm_frame_t *anc = &pm_fr_[n - 1];
       if(anc->ch.lev_child_ok){
         piv_t al = ch->lev_alpha;
@@ -4550,7 +4560,7 @@ static int pm_toep_case_dead(int n, int ia, int dl){
   if(fr->lev_par_ok){
     pm_lev_child(n);
     if(ch->lev_dead){ pm_direct_cnt++; return 1; }
-    if(ch->lev_D[dl][ia].ok){
+    if(ch->lev_alpha_ok && ch->lev_D[dl][ia].ok){
       double lg = pm_norm_log_hi(ch->lev_D[dl][ia]);
       if(isfinite(lg)) pm_record_logD(ch, ia, dl, lg);
       if(pm_det_kills(ia, dl, ch->lev_D[dl][ia], ex)){ pm_joint_cnt++; return 1; }
@@ -4559,7 +4569,7 @@ static int pm_toep_case_dead(int n, int ia, int dl){
   // 2. Shared plain Toeplitz pair (direct + split)
   pm_tz_child(n, 0);
   if(ch->tz_dead[0]){ pm_direct_cnt++; return 1; }
-  if(ch->tz_det[0].ok){
+  if(ch->tz_b_ok[0] && ch->tz_det[0].ok){
     pm_norm_t Dsp = ch->tz_det[0];
     int sp_ok = 1;
     if(dl){
@@ -4581,7 +4591,7 @@ static int pm_toep_case_dead(int n, int ia, int dl){
     int meas = (ia << 1) | dl;
     pm_tz_child(n, meas);
     if(ch->tz_dead[meas]){ pm_aug_cnt++; return 1; }
-    if(ch->tz_det[0].ok && ch->tz_det[meas].ok){
+    if(ch->tz_b_ok[0] && ch->tz_det[0].ok && ch->tz_b_ok[meas] && ch->tz_det[meas].ok){
       // Record logD_hi = 0.5 * (log Delta + log det_aug) - (ia*dl)*ln2
       double l0 = pm_norm_log_hi(ch->tz_det[0]), l1 = pm_norm_log_hi(ch->tz_det[meas]);
       if(isfinite(l0) && isfinite(l1)){
@@ -4770,7 +4780,7 @@ static void pm_dual_parent(int n, int q, int v, int ia, int dl){
   if(m < 0 || m >= ck_nb || !a6_mem_[m].ok || u < 1 || u > TPU) return;
   a6t_rec_t *tr = &a6t_[n][q][v];
   if(!tr->have) return;
-  if(!pm_rows_ensure(n, fr->tail_E0, tr->x0)) return;
+  if(!fr->rows_built || !fr->rows_ok) return;
   dp->nr = tr->nr;
   for(int i=0; i<u; i++) dp->Bhi[i] = fr->tail_Bhi[i];
   piv_t z = piv_pt(0.0);
@@ -5112,7 +5122,7 @@ static int pm_parent_res_window(int n, int tp_nv, const int *tp_vA, const int *t
   if(Emax < Emin || (Emax - Emin + 1) < 6) return 0;
   pm_frame_t *fr = &pm_fr_[n];
   pm_frame_t *anc = &pm_fr_[n - 1];
-  if(!fr->rows_ok || !pm_prefix_matches(anc, n - 1) || !anc->ch.valid || anc->ch.E != E_[n - 1]) return 0;
+  if(!fr->rows_ok || !pm_prefix_matches(anc, n - 1) || !anc->ch.valid || anc->ch.E != E_[n - 1] || !anc->ch.mom_ok) return 0;
   int m = tp_mem_[0];
   if(m < 0 || m >= ck_nb || !a6_mem_[m].ok) return 0;
   long long hull_lo = Emax + 1, hull_hi = Emin - 1;
@@ -5120,7 +5130,7 @@ static int pm_parent_res_window(int n, int tp_nv, const int *tp_vA, const int *t
     if(mask_io && tp_bit && !(*mask_io & tp_bit[v])) continue;
     int ia = tp_vA[v], dl = tp_vD[v];
     int v_bank = (ck_nvar > 1 && (ia || dl)) ? 1 : 0;
-    if(!anc->ch.loss_ok[v_bank][m]){ hull_lo = Emin; hull_hi = Emax; break; }
+    if(!(anc->ch.bank_done[v_bank] || anc->ch.tp_bank_done[v_bank]) || !anc->ch.loss_ok[v_bank][m]){ hull_lo = Emin; hull_hi = Emax; break; }
     double U_par = pm_up(a6_mem_[m].c_hi_d[dl][ia] - anc->ch.loss[v_bank][m]);
     double S_par = pm_up(U_par - pm_req0_lo_[ia][dl]);
     if(!isfinite(S_par)){ hull_lo = Emin; hull_hi = Emax; break; }
@@ -5281,7 +5291,8 @@ static int pm_ep_check(int n, long long E){
   piv_t sb_a[4];
   long long blo = -(1LL << 52), bhi = (1LL << 52);
   __int128 href = 0; int have_href = 0;
-  pm_ensure_tp_bank(fr, 1);
+  int v_bank = (ck_nvar > 1) ? 1 : 0;
+  pm_ensure_tp_bank(fr, v_bank);
   for(int q=0; q<tp_nm; q++){
     pm_ep_parent(n, q);
     pm_ep_p_t *ep = &fr->ep_p[q];
@@ -5298,8 +5309,8 @@ static int pm_ep_check(int n, long long E){
       have_href = 1;
     }
     int m = ep->m;
-    if(!ch->loss_ok[1][m]) continue;
-    double U_m = pm_up(a6_mem_[m].c_hi_d[1][0] - ch->loss[1][m]);
+    if(!ch->loss_ok[v_bank][m]) continue;
+    double U_m = pm_up(a6_mem_[m].c_hi_d[1][0] - ch->loss[v_bank][m]);
     if(!isfinite(U_m)) continue;
     double S0 = pm_up(U_m - pm_req0_lo_[0][1]);              // fresh unpenalized slack against R(0)
     if(S0 < 0.0){ pm_ep_dead_cnt++; return 1; }
@@ -5430,8 +5441,13 @@ static int pm_b1_direct_ld(int n, int f, double lam, double mu){
 // Slice setup for certified B1 endpoint-dual and cube-pair tables (once per E_1 slice).
 static void pm_b1_slice_prepare(void){
   pm_b1_ed_ok_ = 0; pm_b1_cp_ok_ = 0;
-  if(!pm_inited_ || !pm_F0_ok_ || mode != MODE_B1 || trace_k != 2 || !ed_ready ||
-     ck_nb < 1 || ck_M_[0] != 2*t || !a6_mem_[0].ok) return;
+  if(mode != MODE_B1 || trace_k != 2 || !ed_ready) return;
+  int want_cp = (cp_mode && t >= 13 && t <= 17 && L >= 4 && L <= 7);
+  if(!pm_inited_ || !pm_F0_ok_ || ck_nb < 1 || ck_M_[0] != 2*t || !a6_mem_[0].ok){
+    pm_b1_ed_prep_fail_cnt++;
+    if(want_cp) pm_b1_cp_prep_fail_cnt++;
+    return;
+  }
   const a6_mem_t *mm = &a6_mem_[0];
   int ok_ed = 1;
   for(size_t i=0; i<ED_COUNT && ok_ed; i++){
@@ -5448,7 +5464,8 @@ static void pm_b1_slice_prepare(void){
     }
   }
   pm_b1_ed_ok_ = ok_ed;
-  if(cp_mode && t >= 13 && t <= 17 && L >= 4 && L <= 7){
+  if(!ok_ed) pm_b1_ed_prep_fail_cnt++;
+  if(want_cp){
     int ok_cp = 1;
     for(int f=0; f<2 && ok_cp; f++){
       for(int i=0; i<4 && ok_cp; i++){
@@ -5469,6 +5486,7 @@ static void pm_b1_slice_prepare(void){
       }
     }
     pm_b1_cp_ok_ = ok_cp;
+    if(!ok_cp) pm_b1_cp_prep_fail_cnt++;
   }
 }
 
@@ -5482,7 +5500,6 @@ static int pm_force_check(void){
     double lam = (li == 0) ? 0.0 : ed_lam[li - 1];
     for(size_t mi=0; mi<sizeof(mus)/sizeof(mus[0]); mi++){
       if(pm_b1_direct_ld(1, 0, lam, mus[mi])){
-        pm_force_q1_ = 1;
         pm_force_hit_cnt++;
         return 1;
       }
@@ -5525,12 +5542,19 @@ static int pm_ed_check(int n){
 // Section 5: Certified B1 cube-pair step at depth n (bit-level confirmation on both f=0,1 grids;
 // propagates only certified removals, keeps count-only mode nonrejecting).
 static int pm_cp_step(int n){
-  if(!cp_mode || !pm_b1_cp_ok_ || n < 1 || n >= t || n >= PM_MAXN) return 0;
+  if(n < 1 || n >= t || n >= PM_MAXN) return 0;
   pm_frame_t *fr = &pm_fr_[n];
   pm_child_t *ch = &fr->ch;
-  if(!ch->valid) return 0;
+  if(!cp_mode || !pm_b1_cp_ok_ || !ch->valid){
+    cp_mask[n] = cp_mask[n - 1];
+    if(ch->valid) ch->cp_mask = cp_mask[n];
+    return 0;
+  }
   pm_ensure_b1_sums(fr);
-  if(!ch->b1_sums_ok) return 0;
+  if(!ch->b1_sums_ok){
+    cp_mask[n] = ch->cp_mask;
+    return 0;
+  }
   pm_cp_calls_cnt++;
   int prev = ch->cp_mask;
   int mask = prev;
@@ -5720,8 +5744,12 @@ static int pm_am_dfs(pm_am_ctx_t *ctx, int m){
     if(!piv_ok(b)) return 1;
   }
   piv_t c_iv = piv_sub(b, piv_mul(piv_pt((double)L), g_allow));
+  // M2: [-2^50, 2^50] is a representability guard, not a mathematical bound on c;
+  // keep unless c_iv lies ENTIRELY inside [-2^50, 2^50] (never clip or reject outside).
+  const double c_lim = (double)(1LL << 50);
+  if(!piv_ok(c_iv) || !(c_iv.lo >= -c_lim) || !(c_iv.hi <= c_lim)) return 1;
   long long c_lo = 0, c_hi = -1;
-  int rbox = piv_ok(c_iv) ? pm_int_box(c_iv.lo, c_iv.hi, -(1LL << 50), (1LL << 50), &c_lo, &c_hi) : -1;
+  int rbox = pm_int_box(c_iv.lo, c_iv.hi, -(1LL << 50), (1LL << 50), &c_lo, &c_hi);
   if(rbox < 0) return 1;                                    // unbounded/guard -> keep
   if(rbox == 0) return 0;                                   // no integer c fits -> dead
   long long c_mid = c_lo + (c_hi - c_lo) / 2;
@@ -5783,7 +5811,7 @@ static int pm_am_replay(int n, int ia, int dl){
   if(!fr->parent_ok || !ch->valid || ch->E != E_[n] || !ch->mom_ok) return 0;
   // Ensure best proved logD_hi (energy + Toeplitz) is populated; if that already kills, done!
   if(pm_toep_case_dead(n, ia, dl)) return 1;
-  if(!ch->has_logD[ia][dl]) return 0;
+  if(!fr->parent_ok || !ch->valid || ch->E != E_[n] || !ch->mom_ok || !ch->has_logD[ia][dl]) return 0;
   pm_ensure_q(fr);
   double w_m1 = (dl && ch->hq0) ? pm_dn((ia ? 0.5 : 1.0) / ch->q0_hi) : 0.0;
   double w_p1 = (ia && ch->hq4) ? pm_dn((dl ? 0.5 : 1.0) / ch->q4_hi) : 0.0;
@@ -5857,7 +5885,8 @@ static int pm_am_confirm(int n, int ia, int dl){
 
 static void pm_print_counters(FILE *f){
   fprintf(f,
-    " pm_cp_bypass=%lld pm_ed_bypass=%lld pm_force_bypass=%lld"
+    " pm_cp_bypass=0 pm_ed_bypass=0"
+    " pm_b1_ed_prep_fail=%lld pm_b1_cp_prep_fail=%lld"
     " pm_tail_resets=%lld pm_tail_builds=%lld pm_tail_parts=%lld pm_tail_parts_ok=%lld"
     " pm_parent=%lld pm_child=%lld pm_reset=%lld pm_stale=%lld pm_unset=%lld"
     " pm_ovf=%lld pm_fp_bad=%lld pm_power_missing=%lld"
@@ -5873,7 +5902,7 @@ static void pm_print_counters(FILE *f){
     " pm_ed_calls=%lld pm_ed_dead=%lld pm_ed_ld=%lld"
     " pm_force_calls=%lld pm_force_hit=%lld"
     " pm_cp_calls=%lld pm_cp_bit0_dead=%lld pm_cp_bit1_dead=%lld pm_cp_dead=%lld pm_cp_ld=%lld",
-    pm_cp_bypass, pm_ed_bypass, pm_force_bypass_cnt,
+    pm_b1_ed_prep_fail_cnt, pm_b1_cp_prep_fail_cnt,
     pm_tail_resets, pm_tail_builds, pm_tail_parts, pm_tail_parts_ok,
     pm_parent_cnt, pm_child_cnt, pm_reset_cnt, pm_stale_cnt, pm_unset_cnt,
     pm_ovf_cnt, pm_fp_bad_cnt, pm_power_missing_cnt,
@@ -6389,7 +6418,7 @@ static inline int lat_prune(int n, int tp_nv, const int *tp_vars, const double *
     if(!isfinite(bnd_no_tp) || !isfinite(bnd) || !isfinite(S)){ dead = 0; break; }
     if(S >= lat_slack){ dead = 0; break; }
     int xia = 0, xdl = 0;
-    if(__builtin_expect(lat_exact_on,0)) a6_vcase(vv, &xia, &xdl);
+    if(__builtin_expect(lat_exact_on || pm_on, 0)) a6_vcase(vv, &xia, &xdl);
     if(__builtin_expect(pm_on,0)){
       // Section 6 speed path: try certified completed-squares elimination & DFS before float lat_dfs.
       if(pm_lat_case_dead(n, v, xia, xdl)){
@@ -8898,23 +8927,37 @@ static int eq_selftest(void){
   return (bad != 0) || (bad_d != 0);
 }
 
+static void eq_selftest_setup_pow(int Lv){
+  ipowL_[0] = 1;
+  for(int i=1; i<64; i++){
+    long double nx = (long double)ipowL_[i-1] * (long double)Lv;
+    ipowL_[i] = (ipowL_[i-1] != 0 && nx < 1e34L) ? (ipowL_[i-1] * (__int128)Lv) : 0;
+  }
+}
+
 static int eq_selftest_pm(void){
-  t = 4; L = 3; mode = MODE_B1; trace_k = 2; vb_on = 1;
   for(int i=0;i<64;i++){ ibinom_[i][0]=ibinom_[i][i]=1; for(int j=1;j<i;j++) ibinom_[i][j]=ibinom_[i-1][j-1]+ibinom_[i-1][j]; }
-  ipowL_[0]=1; for(int i=1;i<64;i++) ipowL_[i] = ipowL_[i-1] * (__int128)L;
   ipow4_[0]=1; for(int i=1;i<60;i++) ipow4_[i] = ipow4_[i-1] * 4;
-  ck_nb = 0;
-  if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
-  // 1. Fixture: n=1, p=(1), m0=4, m1=+-3 -> B=4, b=7/4
+
+  // 1. Fixture (H3): production pm_tz_child(1, 0) on t=2, L=1 (N=4), c_1 = +-3 (E1=7, E1=1) -> B=4, b=7/4
   {
-    double p[1] = {1.0}, Bhi = 0.0;
-    piv_t m[1] = {piv_pt(4.0)}, C0;
-    int ok = pm_tz_pair_eval(1, p, m, &Bhi, &C0);
-    piv_t Cp = piv_add(C0, piv_pt(3.0)), Cm = piv_add(C0, piv_pt(-3.0));
-    double ap = piv_abs_lo(Cp), am = piv_abs_lo(Cm);
-    double bp = pm_up(Bhi - pm_dn(pm_dn(ap*ap) / Bhi));
-    double bm = pm_up(Bhi - pm_dn(pm_dn(am*am) / Bhi));
-    printf("TZ1 ok=%d Bhi=%a C0lo=%a C0hi=%a bp=%a bm=%a\n", ok, Bhi, C0.lo, C0.hi, bp, bm);
+    t = 2; L = 1; mode = MODE_A0; trace_k = 0; vb_on = 1; ck_nb = 0; ck_nvar = 1;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    a6x_slice(100); pm_slice_begin(100);
+    E_[0] = 1;
+    pm_parent_begin(1);
+    E_[1] = 7; pm_child_begin(1, 7); pm_tz_child(1, 0);     // c_1 = +3
+    int ok = pm_fr_[1].tz_p[0].ok;
+    double Bhi = pm_fr_[1].tz_p[0].B_hi;
+    piv_t C0 = pm_fr_[1].tz_p[0].C0;
+    int deadp = pm_fr_[1].ch.tz_dead[0];
+    double bp = pm_fr_[1].ch.tz_b_ok[0] ? pm_fr_[1].ch.tz_b[0] : -1.0;
+    E_[1] = 1; pm_child_begin(1, 1); pm_tz_child(1, 0);     // c_1 = -3
+    int deadm = pm_fr_[1].ch.tz_dead[0];
+    double bm = pm_fr_[1].ch.tz_b_ok[0] ? pm_fr_[1].ch.tz_b[0] : -1.0;
+    printf("TZ1 ok=%d deadp=%d deadm=%d Bhi=%a C0lo=%a C0hi=%a bp=%a bm=%a\n",
+           ok, deadp, deadm, Bhi, C0.lo, C0.hi, bp, bm);
   }
   // 2. Fixture: n=2, p=(2,1), m=(6,1,-2) -> B=34, C0=28, C=26
   {
@@ -8931,20 +8974,33 @@ static int eq_selftest_pm(void){
     piv_t sq = piv_sqr(C);
     printf("TZ_STRADDLE a=%a sqlo=%a\n", a, sq.lo);
   }
-  // 4. Fixture: m=(4,4), +-1 ulp strict PSD test (equality must NOT kill, +1 ulp MUST kill)
+  // 4. Fixture (H3): production pm_tz_child(1, 0) strict inequality test (a = Bhi-1ulp, Bhi, Bhi+1ulp)
+  //    Note piv_add(0, mn) rounds lo down by 1 ulp, so mn = {Bhi, pm_up(Bhi), pm_up(pm_up(Bhi))}
+  //    yields a = {pm_dn(Bhi), Bhi, pm_up(Bhi)} inside pm_tz_child!
   {
-    double p[1] = {1.0}, Bhi = 0.0;
-    piv_t m[1] = {piv_pt(4.0)}, C0;
-    pm_tz_pair_eval(1, p, m, &Bhi, &C0);
-    double vals[3] = {pm_dn(Bhi), Bhi, pm_up(Bhi)};
-    int dead[3];
+    t = 2; L = 1; mode = MODE_A0; trace_k = 0; vb_on = 1; ck_nb = 0; ck_nvar = 1;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    a6x_slice(100); pm_slice_begin(100);
+    E_[0] = 1; pm_parent_begin(1); pm_tz_parent(1, 0);
+    double Bhi = pm_fr_[1].tz_p[0].B_hi;
+    double vals[3] = {Bhi, pm_up(Bhi), pm_up(pm_up(Bhi))};
+    int dead[3] = {-1, -1, -1};
     for(int i=0; i<3; i++){
-      dead[i] = (Bhi < 0.0 || vals[i] > Bhi);
+      E_[1] = 4; pm_child_begin(1, 4);
+      pm_fr_[1].ch.c_n = piv_pt(vals[i]);
+      pm_fr_[1].ch.mom_ok = 1;
+      pm_fr_[1].ch.tz_done[0] = 0;
+      pm_tz_child(1, 0);
+      dead[i] = pm_fr_[1].ch.tz_dead[0];
     }
     printf("TZ_STRICT dn=%d eq=%d up=%d\n", dead[0], dead[1], dead[2]);
   }
   // 5. Fixture: A(z) = z^{2t} + 1 -> c_0 = N = 8, c_1..c_4 = 0 -> Delta = N^N = 8^8 = 16777216
   {
+    t = 4; L = 3; mode = MODE_B1; trace_k = 2; vb_on = 1; ck_nb = 0; ck_nvar = 1;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
     int N = 2*t;
     pm_norm_t P = pm_norm_d((double)N);
     double p[PM_MAXN] = {0};
@@ -8967,8 +9023,8 @@ static int eq_selftest_pm(void){
   // 6. Fixture: Augmented vs plain determinant on asymmetric Q(y) = (y-1)(y-2)(2y-7) = 2y^3 - 13y^2 + 25y - 14
   //    (t=3, L=2, E1=13, E2=25, E3=14): U/L = 7, V/L = 3 (distinct -> detects odd-sign flip and factor 4!)
   {
-    t = 3; L = 2; mode = MODE_A1B0; trace_k = 0; vb_on = 1; ck_nb = 0;
-    ipowL_[0] = 1; for(int i=1;i<64;i++) ipowL_[i] = (i < 40) ? ipowL_[i-1] * (__int128)L : 0;
+    t = 3; L = 2; mode = MODE_A1B0; trace_k = 0; vb_on = 1; ck_nb = 0; ck_nvar = 1;
+    eq_selftest_setup_pow(L);
     if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
     a6x_slice(100);
     pm_slice_begin(100);
@@ -8987,56 +9043,77 @@ static int eq_selftest_pm(void){
       printf("TZ_AUG meas=%d dead=%d b1=%a det=%a\n", meas, ch->tz_dead[meas], b1_save[meas], det_d);
     }
   }
-  // 7. Fixture: Tail dual r = 1 + y with y in [-1, 1] -> zero possible loss (column correction mandatory!)
-  //    and completed squares on r = (1+y, 1-y), unit weights -> q0 = 2, d0 = 2, R = 0;
-  //    and duplicate columns -> rank fail (never divide through zero).
+  // 7. Fixture (H3): Production pm_dual_pen_lo, pm_factor_parent, and pm_lat_case_dead on exact tail systems.
   {
-    // Build synthetic 1-variable dual: N0 = 1, E0 = 1, Bhi = 1, D0 = 1 -> a = max(0, |1| - |1|*1) = 0
-    piv_t N0 = piv_pt(1.0), E0 = piv_pt(1.0);
-    double a_col = pm_dn(piv_abs_lo(N0) - pm_up(piv_abs_hi(E0) * 1.0));
-    double pen = (a_col > 0.0) ? pm_dn(pm_dn(a_col * a_col) / 1.0) : 0.0;
-    printf("TAIL_DUAL_BOX a=%a pen=%a\n", a_col, pen);
-    // Completed squares on r = (1+y, 1-y), unit weights -> H = [[2, 0, 0], [0, 0, 0], [0, 0, 2]]
-    piv_t H[3][3];
-    for(int i=0;i<3;i++) for(int j=0;j<3;j++) H[i][j] = piv_pt(0.0);
-    double Gv[2] = {1.0, -1.0}, bv[2] = {1.0, 1.0};
-    for(int r=0; r<2; r++){
-      piv_t col[3] = {piv_pt(Gv[r]), piv_pt(0.0), piv_pt(bv[r])};
-      for(int i=0;i<3;i++){
-        H[i][i] = piv_add(H[i][i], piv_sqr(col[i]));
-        for(int j=i+1;j<3;j++){ H[i][j] = piv_add(H[i][j], piv_mul(col[i], col[j])); H[j][i] = H[i][j]; }
-      }
-    }
-    piv_t d0 = H[0][0];
-    piv_t r02 = piv_div_pos(H[0][2], d0);
-    piv_t q0 = piv_sub(H[2][2], piv_div_pos(piv_sqr(H[0][2]), d0));
-    printf("TAIL_FAC_MIN2 d0lo=%a d0hi=%a r02lo=%a r02hi=%a q0lo=%a q0hi=%a\n",
-           d0.lo, d0.hi, r02.lo, r02.hi, q0.lo, q0.hi);
-    // Duplicate columns G = [[1, 1], [2, 2]] -> pivot 1 is zero (must rank fail, never divide by zero!)
-    piv_t Hd[4][4];
-    for(int i=0;i<4;i++) for(int j=0;j<4;j++) Hd[i][j] = piv_pt(0.0);
-    double Gd[2][2] = {{1.0, 1.0}, {2.0, 2.0}};
-    for(int r=0; r<2; r++){
-      piv_t col[4] = {piv_pt(Gd[r][0]), piv_pt(Gd[r][1]), piv_pt(0.0), piv_pt(1.0)};
-      for(int i=0;i<4;i++){
-        Hd[i][i] = piv_add(Hd[i][i], piv_sqr(col[i]));
-        for(int j=i+1;j<4;j++){ Hd[i][j] = piv_add(Hd[i][j], piv_mul(col[i], col[j])); Hd[j][i] = Hd[i][j]; }
-      }
-    }
-    piv_t dd0 = Hd[0][0];
-    piv_t h11 = piv_sub(Hd[1][1], piv_div_pos(piv_sqr(Hd[0][1]), dd0));
-    printf("TAIL_RANK_FAIL h11lo=%a pos=%d\n", h11.lo, (piv_ok(h11) && h11.lo > 0.0) ? 1 : 0);
-  }
-  // 8. Fixture: B1 forcing (full mu log L) and B1 cube-pair (f=0, 1) direct long-double evaluation
-  {
-    t = 13; L = 4; mode = MODE_B1; trace_k = 2; vb_on = 1;
-    for(int i=0;i<64;i++){
-      long double nx = (i==0) ? 1.0L : (long double)ipowL_[i-1]*(long double)L;
-      ipowL_[i] = (i==0) ? 1 : ((ipowL_[i-1]!=0 && nx < 1e34L) ? ipowL_[i-1]*(__int128)L : 0);
-    }
-    ck_nb = 1; ck_M_[0] = 2*t;
+    // 7a. pm_dual_pen_lo: r_3 = 1 + y with y in [-1, 1] -> zero possible loss (column correction mandatory!)
+    t = 3; L = 1; mode = MODE_A0; trace_k = 0; vb_on = 1; ck_nb = 1; ck_M_[0] = 6; ck_nvar = 1;
+    tp_nm = 1; tp_mem_[0] = 0;
+    eq_selftest_setup_pow(L);
     if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
-    // E1 = 72 at t=13, L=4 (one of the bookends_A7 slices: shipped 0.5*mu forced, corrected full mu does NOT!)
+    a6x_slice(100); pm_slice_begin(100);
+    a6_mem_[0].ok = 1;
+    for(int k=0; k<64; k++) a6_mem_[0].w_lo[k] = 0.0;
+    a6_mem_[0].w_lo[3] = 1.0;
+    pm_frame_t *fr = &pm_fr_[2];
+    memset(fr, 0, sizeof *fr);
+    fr->active = 1; fr->n = 2; fr->slice_id = pm_slice_seq_; fr->frame_id = ++pm_frame_seq_;
+    fr->cfg_t = t; fr->cfg_L = L; fr->cfg_mode = mode; fr->cfg_trace = trace_k;
+    fr->parent_ok = 1; fr->rows_built = 1; fr->rows_ok = 1;
+    fr->tail_x0 = 0; fr->tail_Bhi[0] = 1.0;
+    fr->tail_R.kok = 3; fr->tail_R.base[3] = 1; fr->tail_R.g[3][0] = 0; fr->tail_R.g[3][1] = 1;
+    a6t_rec_t *tr = &a6t_[2][0][0];
+    memset(tr, 0, sizeof *tr);
+    tr->have = 1; tr->nr = 1; tr->k[0] = 3; tr->x0 = 0; tr->lb[0] = 1.0; tr->lg[0] = 0.0;
+    E_[2] = 0; fr->ch.valid = 1; fr->ch.E = 0; fr->ch.mom_ok = 1; fr->ch.A_n = 0;
+    double pen = 0.0;
+    int has_pen = pm_dual_pen_lo(2, 0, 0, 0, 0, &pen);
+    printf("TAIL_DUAL_BOX has=%d pen=%a\n", has_pen, pen);
+
+    // 7b. Production pm_factor_parent & pm_lat_case_dead on r = (1+y, 1-y), unit weights -> d0=2, r02=0, q0=2,
+    //     and with slack S = 2.5 (between q0=2 and 2*q0=4), y=0 survives pm_lat_case_dead (lat_dead=0)!
+    a6_mem_[0].w_lo[3] = 1.0; a6_mem_[0].w_lo[4] = 1.0; a6_mem_[0].w_lo[5] = 0.0;
+    a6_mem_[0].c_hi_d[0][0] = 2.5;
+    fr->tail_Bhi[0] = 2.0;
+    fr->tail_R.kok = 4;
+    fr->tail_R.base[3] = 1; fr->tail_R.g[3][0] = 0; fr->tail_R.g[3][1] = 1;
+    fr->tail_R.base[4] = 1; fr->tail_R.g[4][0] = 0; fr->tail_R.g[4][1] = -1;
+    fr->fac_p[0][0].built = 0;
+    pm_factor_parent(2, 0, 0, 0, 0);
+    pm_fac_p_t *fc = &fr->fac_p[0][0];
+    tr->have = 0;                                           // disable dual so pm_lat_case_dead tests T0 = S - q_lo
+    fr->A_par[0] = 1; fr->S_par[0] = 6; fr->A_par[1] = 0; fr->S_par[1] = 0;
+    fr->ch.A_n = 0; fr->ch.S_n = 0;
+    fr->ch.tp_bank_done[0] = 1; fr->ch.bank_done[0] = 1;
+    fr->ch.loss_ok[0][0] = 1; fr->ch.loss[0][0] = 0.0;
+    fr->ch.q_done = 1; fr->ch.req_dead[0][0] = 0; fr->ch.req_lo[0][0] = 0.0;
+    int lat_dead = pm_lat_case_dead(2, 0, 0, 0);
+    printf("TAIL_FAC_MIN2 ok=%d d0lo=%a d0hi=%a r02lo=%a r02hi=%a q0lo=%a q0hi=%a lat_dead=%d\n",
+           fc->ok, fc->d[0].lo, fc->d[0].hi, fc->R[0][2].lo, fc->R[0][2].hi,
+           fc->q0.lo, fc->q0.hi, lat_dead);
+
+    // 7c. Production pm_factor_parent on duplicate columns G = [[1, 1], [2, 2]] -> rank fail (fc->ok == 0)!
+    t = 4; L = 1; mode = MODE_A0; trace_k = 0; vb_on = 1; ck_nb = 1; ck_M_[0] = 8; ck_nvar = 1;
+    tp_nm = 1; tp_mem_[0] = 0;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    a6_mem_[0].ok = 1;
+    for(int k=0; k<64; k++) a6_mem_[0].w_lo[k] = 0.0;
+    a6_mem_[0].w_lo[3] = 1.0; a6_mem_[0].w_lo[4] = 1.0;
+    fr = &pm_fr_[2]; memset(fr, 0, sizeof *fr);
+    fr->n = 2; fr->rows_built = 1; fr->rows_ok = 1; fr->tail_x0 = 0;
+    fr->tail_R.kok = 4;
+    fr->tail_R.base[3] = 1; fr->tail_R.g[3][0] = 0; fr->tail_R.g[3][1] = 1; fr->tail_R.g[3][2] = 1;
+    fr->tail_R.base[4] = 1; fr->tail_R.g[4][0] = 0; fr->tail_R.g[4][1] = 2; fr->tail_R.g[4][2] = 2;
+    long long rf0 = pm_rank_fail_cnt;
+    pm_factor_parent(2, 0, 0, 0, 0);
+    printf("TAIL_RANK_FAIL ok=%d rf_inc=%lld\n", fr->fac_p[0][0].ok, pm_rank_fail_cnt - rf0);
+  }
+  // 8. Fixture (M3): B1 forcing (full mu log L + -(b^2/4) log 3) and B1 cube-pair (f=0, 1) exact constants
+  {
+    t = 13; L = 4; mode = MODE_B1; trace_k = 2; vb_on = 1; ck_nb = 1; ck_M_[0] = 2*t; ck_nvar = 2;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    // E1 = 72 at t=13, L=4: WITH the proved -(b^2/4) log 3 cross term, E1=72 IS forced (f72=1);
     long long E1 = 72;
     long long a1 = 2LL*t*L - E1 + L;
     long long f0num = 2*a1 - 2LL*trace_k*L - (long long)L*L;
@@ -9047,7 +9124,7 @@ static int eq_selftest_pm(void){
     pm_parent_begin(1);
     pm_child_begin(1, E1);
     int force_72 = pm_force_check();
-    // E1 = 71 at t=13, L=4 (smaller E1 -> larger F0 -> even less forced; E1 = 74 -> smaller F0 -> forced!)
+    // E1 = 74 at t=13, L=4: smaller |c_1| -> NOT forced (f74=0)
     E1 = 74; a1 = 2LL*t*L - E1 + L; f0num = 2*a1 - 2LL*trace_k*L - (long long)L*L;
     a6x_slice(f0num); pm_slice_begin(f0num); E_[1] = E1;
     pm_parent_begin(1); pm_child_begin(1, E1);
@@ -9057,6 +9134,169 @@ static int eq_selftest_pm(void){
     pm_b1_const_iv(1, 12.0, 20.0, &c1);
     printf("B1_FORCE f72=%d f74=%d c0lo=%La c0hi=%La c1lo=%La c1hi=%La\n",
            force_72, force_74, c0.lo, c0.hi, c1.lo, c1.hi);
+  }
+  // 9. Fixture (H1): Stale bank loss must never leak across a mom_ok=0 level to a mom_ok=1 child
+  {
+    t = 4; L = 2; mode = MODE_B1; trace_k = 0; vb_on = 1; ck_nb = 1; ck_M_[0] = 8; ck_nvar = 2;
+    tp_nm = 1; tp_mem_[0] = 0;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    a6x_slice(100); pm_slice_begin(100);
+    E_[0] = L; E_[1] = 10;
+    pm_parent_begin(1); pm_child_begin(1, 10);
+    pm_ensure_bank(&pm_fr_[1], 0); pm_ensure_bank(&pm_fr_[1], 1); pm_ensure_b1_sums(&pm_fr_[1]);
+    int l1_valid = pm_fr_[1].ch.loss_ok[0][0] & pm_fr_[1].ch.loss_ok[1][0];
+    // Overwrite level 1 with mom_ok = 0: pm_child_begin + pm_ensure_bank must clear loss_ok!
+    E_[1] = 11; pm_fr_[1].has_mom_base = 0;
+    pm_child_begin(1, 11);
+    pm_ensure_bank(&pm_fr_[1], 0); pm_ensure_bank(&pm_fr_[1], 1); pm_ensure_b1_sums(&pm_fr_[1]);
+    int l1_bad = pm_fr_[1].ch.loss_ok[0][0] | pm_fr_[1].ch.loss_ok[1][0] | pm_fr_[1].ch.mom_ok;
+    // Descend to level 2 with mom_ok = 1 while level 1 has mom_ok = 0
+    E_[2] = 2;
+    pm_parent_begin(2);
+    pm_fr_[2].has_mom_base = 1; pm_fr_[2].A_par[0] = L; pm_fr_[2].S_par[0] = 2*t;
+    pm_fr_[2].A_par[1] = 0; pm_fr_[2].S_par[1] = 0; pm_fr_[2].azb = 0; pm_fr_[2].sb = 0;
+    pm_child_begin(2, 2);
+    int l2_mom = pm_fr_[2].ch.mom_ok;
+    pm_ensure_tp_bank(&pm_fr_[2], 0);
+    pm_ensure_bank(&pm_fr_[2], 0); pm_ensure_bank(&pm_fr_[2], 1); pm_ensure_b1_sums(&pm_fr_[2]);
+    int l2_loss = pm_fr_[2].ch.loss_ok[0][0] | pm_fr_[2].ch.loss_ok[1][0];
+    int l2_hasU = pm_fr_[2].ch.has_U[0] | pm_fr_[2].ch.has_U[1];
+    int l2_b1 = pm_fr_[2].ch.b1_sums_ok;
+    // Also inject dirty anc loss_ok=1 while anc->ch.mom_ok==0 to test reader guards directly!
+    pm_fr_[1].ch.loss_ok[0][0] = 1; pm_fr_[1].ch.loss[0][0] = 999.0;
+    pm_fr_[2].ch.tp_bank_done[0] = 0; pm_fr_[2].ch.bank_done[0] = 0;
+    pm_ensure_tp_bank(&pm_fr_[2], 0);
+    int l2_tp_g = pm_fr_[2].ch.loss_ok[0][0];
+    pm_ensure_bank(&pm_fr_[2], 0);
+    int l2_bk_g = pm_fr_[2].ch.loss_ok[0][0];
+    printf("STALE_LOSS l1_valid=%d l1_bad=%d l2_mom=%d l2_loss=%d l2_hasU=%d l2_b1=%d l2_tp_g=%d l2_bk_g=%d\n",
+           l1_valid, l1_bad, l2_mom, l2_loss, l2_hasU, l2_b1, l2_tp_g, l2_bk_g);
+  }
+  // 10. Fixture (H2): Real planted Pisot units (verified by exact Schur-Cohn in planted_check.py)
+  //     fed directly through pm_force_check, pm_ed_check, pm_cp_step, pm_b1_direct_ld, pm_ep_check, pm_am_replay.
+  {
+    typedef struct {
+      const char *name; int t_, L_, tk_, f_, mode_; long long E[16];
+    } planted_t;
+    static const planted_t units[] = {
+      // B1 t=13 L=4 trace_k=-3 Q(1)=-7 (f=0, odd t, odd m=107, inside cp_mode gate)
+      {"B1_F0_T13", 13, 4, -3, 0, MODE_B1,
+       {4, 107, 1273, 8877, 40250, 124431, 267444, 400044, 410176, 278850, 118547, 28483, 3198, 107}},
+      // B1 t=13 L=4 trace_k=-4 Q(1)=0 (f=1, odd t, even m=108, P(z)=z^29 - 4z^28 - 1, inside cp_mode gate)
+      {"B1_F1_T13", 13, 4, -4, 1, MODE_B1,
+       {4, 108, 1296, 9108, 41580, 129276, 279072, 418608, 429624, 291720, 123552, 29484, 3276, 108}},
+      // B1 t=6 L=2 trace_k=-2 Q(1)=5 (f=0, even t, even m=6)
+      {"B1_F0_T6", 6, 2, -2, 0, MODE_B1,
+       {2, 25, 118, 259, 260, 97, 6}},
+      // A1 t=6 L=1 trace_k=1 (exact trace -1 degree-16 Pisot unit P_1)
+      {"A1_T6_K1", 6, 1, 1, 0, MODE_A1,
+       {1, 9, 30, 46, 33, 10, 1}},
+    };
+    for(size_t ui=0; ui<sizeof(units)/sizeof(units[0]); ui++){
+      const planted_t *u = &units[ui];
+      t = u->t_; L = u->L_; mode = u->mode_; vb_on = 1;
+      ck_nb = 1; ck_M_[0] = 2*t; ck_nvar = 2; tp_nm = 1; tp_mem_[0] = 0;
+      eq_selftest_setup_pow(L);
+      if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+      int is_A = (mode == MODE_A1 || mode == MODE_A0 || mode == MODE_A1B0);
+      int is_dl = (mode == MODE_B1 || mode == MODE_A1);
+      long long a1 = 2LL*t*L - u->E[1] + (is_dl ? L : 0);
+      long long f0num = 2*a1 - 2LL*(u->tk_ + is_A)*L - (long long)L*L;
+      // Install real F0 for this unit's actual trace; set trace_k=2 only to open B1 bookends/cube-pair gates
+      trace_k = (mode == MODE_B1) ? 2 : u->tk_;
+      a6x_slice(f0num);
+      pm_slice_begin(f0num);
+      ed_ready = (mode == MODE_B1); ed_mode = 2; ep_on = 1;
+      cp_mode = (mode == MODE_B1 && t >= 13 && t <= 17 && L >= 4 && L <= 7) ? 2 : 0;
+      cp_mask[0] = 3;
+      long long epf0 = pm_b1_ed_prep_fail_cnt, cpf0 = pm_b1_cp_prep_fail_cnt;
+      long long edc0 = pm_ed_calls_cnt, cpc0 = pm_cp_calls_cnt, amv0 = pm_am_visit_cnt;
+      if(mode == MODE_B1) pm_b1_slice_prepare();
+      int prep_fail = (int)((pm_b1_ed_prep_fail_cnt - epf0) + (pm_b1_cp_prep_fail_cnt - cpf0));
+      int force_bad = 0, ed_bad = 0, cp_bad = 0, dir_bad = 0, ep_bad = 0, am_bad = 0, en_bad = 0, tz_bad = 0;
+      int bit_kept = 1, ep_ran = 0;
+      E_[0] = L;
+      for(int d=1; d<=t; d++){
+        E_[d] = u->E[d];
+        pm_parent_begin(d);
+        pm_child_begin(d, u->E[d]);
+        if(pm_en_case_dead(d, is_A, is_dl, 1)) en_bad++;
+        if(pm_toep_case_dead(d, is_A, is_dl)) tz_bad++;
+        if(mode == MODE_B1){
+          if(d == 1 && u->f_ == 0 && pm_force_check()) force_bad++;
+          if(d < t){
+            if(pm_ed_check(d)) ed_bad++;
+            if(cp_mode){
+              if(pm_cp_step(d)) cp_bad++;
+              if(!(cp_mask[d] & (1 << u->f_))) bit_kept = 0;
+              for(int gi=0; gi<4; gi++){
+                if(pm_b1_direct_ld(d, u->f_, (double)cp_grid[u->f_][gi][0], (double)cp_grid[u->f_][gi][1])) dir_bad++;
+              }
+            } else if(u->f_ == 0){
+              for(size_t ei=0; ei<ED_COUNT; ei++){
+                if(pm_b1_direct_ld(d, 0, ed_lam[ei], 0.0)) dir_bad++;
+              }
+            }
+          }
+          if(d >= 2 && t - d >= 2 && t - d <= 4){
+            if(pm_rows_ensure(d, u->E[d], pm_fr_[d].ch.A_n)){
+              ep_ran++;
+              if(pm_ep_check(d, u->E[d])) ep_bad++;
+            }
+          }
+        }
+        if(d >= 2){
+          if(pm_am_replay(d, is_A, is_dl)) am_bad++;
+        }
+        if(d < t) pm_on_descent(d);
+      }
+      printf("PLANTED_%s prep=%d force=%d ed=%d cp=%d bit=%d dir=%d ep=%d am=%d en=%d tz=%d edc=%lld cpc=%lld epr=%d amv=%lld\n",
+             u->name, prep_fail, force_bad, ed_bad, cp_bad, bit_kept, dir_bad, ep_bad, am_bad, en_bad, tz_bad,
+             pm_ed_calls_cnt - edc0, pm_cp_calls_cnt - cpc0, ep_ran, pm_am_visit_cnt - amv0);
+    }
+  }
+  // 11. Fixture (H2 & M2): Direct production tests of pm_am_m_bounds (asymmetric se-so vs se+so),
+  //     pm_am_dfs ([m==1]/L shift at L=2), and M2 representability guard (c_iv straddling 2^50 keeps!).
+  {
+    t = 6; L = 2; mode = MODE_B1; trace_k = 2; vb_on = 1; ck_nb = 0; ck_nvar = 1;
+    eq_selftest_setup_pow(L);
+    if(!pm_init()){ printf("PM_INIT_FAILED\n"); return 1; }
+    // 11a. pm_am_m_bounds with asymmetric c_1 = +4.0 (so > 0): nu_lo and nu_hi must differ and match exact formula
+    pm_am_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.n = 4; ctx.max_m = 2; ctx.ia = 0; ctx.dl = 1; ctx.budget = 256;
+    ctx.M = piv_pt(2.0); ctx.logA = piv_pt(0.65);
+    ctx.q0_fl = 1.0; ctx.q4_fl = 1.0;
+    ctx.c_iv[1] = piv_pt(4.0); ctx.c_iv[2] = piv_pt(0.0); ctx.c_iv[3] = piv_pt(0.0); ctx.c_iv[4] = piv_pt(0.0);
+    int mb_ok = pm_am_m_bounds(&ctx, 1);
+    printf("AM_BOUNDS ok=%d lo=%a hi=%a\n", mb_ok, ctx.nu_lo[1], ctx.nu_hi[1]);
+
+    // 11b. pm_am_dfs with L=2: exact shift [m==1]/L = 1/2 makes g_2 = 1/2 and b(2) = g_2*D_ser[2] = 0.5,
+    //      so integer c_2=0 fits iff shift == 1/L (mutant shift=0 gives g_2=0, c_2 in [-0.52,-0.48] -> dead!)
+    memset(&ctx, 0, sizeof ctx);
+    ctx.n = 3; ctx.max_m = 2; ctx.ia = 0; ctx.dl = 1; ctx.budget = 256;
+    ctx.M = piv_pt(10.0); ctx.logA = piv_pt(-10.0);
+    ctx.nu[0] = piv_pt(10.0);
+    ctx.g[0] = piv_pt(1.0); ctx.g[1] = piv_pt(0.0);
+    ctx.D_ser[2] = 1; ctx.D_ser[3] = 0; ctx.D_ser[4] = 0;
+    ctx.m_ready[1] = 1; ctx.nu_lo[1] = -0.01; ctx.nu_hi[1] = 0.01;
+    ctx.m_ready[2] = 1; ctx.nu_lo[2] = 0.24;  ctx.nu_hi[2] = 0.26;
+    int shift_alive = pm_am_dfs(&ctx, 1);
+
+    // 11c. M2 guard: c_iv straddling/outside [-2^50, 2^50] MUST keep (return 1), never reject or clip!
+    memset(&ctx, 0, sizeof ctx);
+    ctx.n = 3; ctx.max_m = 1; ctx.ia = 0; ctx.dl = 1; ctx.budget = 256;
+    ctx.M = piv_pt(100.0); ctx.logA = piv_pt(-10.0);
+    ctx.nu[0] = piv_pt(100.0);
+    ctx.g[0] = piv_pt(1.0); ctx.g[1] = piv_pt(0.0);
+    ctx.D_ser[3] = ((__int128)1 << 50) + 100;               // c_iv outside +2^50
+    ctx.m_ready[1] = 1; ctx.nu_lo[1] = 0.2; ctx.nu_hi[1] = 0.3;
+    int out_alive = pm_am_dfs(&ctx, 1);
+    ctx.D_ser[3] = ((__int128)1 << 50) - 1;                 // c_iv straddles +2^50
+    ctx.m_ready[1] = 1; ctx.nu_lo[1] = -5.0; ctx.nu_hi[1] = 5.0;
+    int straddle_alive = pm_am_dfs(&ctx, 1);
+    printf("AM_DFS shift=%d out=%d straddle=%d\n", shift_alive, out_alive, straddle_alive);
   }
   return 0;
 }
@@ -9119,7 +9359,13 @@ int main(int argc,char**argv){
       else { mode=MODE_RAW; mv_unknown=1; }
     }
     const char *tk=getenv("ENUM_Q_TRACE");
-    if(tk && tk[0]) trace_k = atoi(tk);
+    int tk_bad = 0;
+    if(tk && tk[0]){
+      char *tk_end = NULL;
+      long long tkv = strtoll(tk, &tk_end, 10);
+      if(!tk_end || *tk_end || tkv < -1000000LL || tkv > 1000000LL) tk_bad = 1;
+      trace_k = atoi(tk);
+    }
     const char *vb=eq_getenv("ENUM_Q_ELBOWROOM", "ENUM_Q_VB");
     if(vb && vb[0]=='0') vb_on = 0;
     const char *tpe=eq_getenv("ENUM_Q_ELBOWROOM_TAIL", "ENUM_Q_TAIL");
@@ -9173,6 +9419,10 @@ int main(int argc,char**argv){
       }
       if(mv_unknown){
         fprintf(stderr, "enum_q: ENUM_Q_ELBOWROOM_MARGINS refuses unknown ENUM_Q_MODE=%s\n", mv);
+        return 2;
+      }
+      if(tk_bad){
+        fprintf(stderr, "enum_q: ENUM_Q_ELBOWROOM_MARGINS refuses out-of-range/invalid ENUM_Q_TRACE=%s\n", tk);
         return 2;
       }
       pm_on = 1; en_exact_on = 1;
@@ -9561,7 +9811,7 @@ int main(int argc,char**argv){
       cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
       if(cur_F0 <= 0.0) continue;
       if(__builtin_expect(a6x_on,0)){
-        long long f0num = 2*a1 - 2LL*(trace_k + is_A)*L - (long long)L*L;
+        long long f0num = 2*a1 - 2LL*((long long)trace_k + is_A)*L - (long long)L*L;
         a6x_slice(f0num);
         if(__builtin_expect(pm_on,0)) pm_slice_begin(f0num);
       }
@@ -9742,7 +9992,6 @@ int main(int argc,char**argv){
   if(lat_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," lat_exact=1 lat_exact_calls=%lld lat_exact_confirm=%lld lat_exact_refuse=%lld lat_exact_guard=%lld lat_exact_budget=%lld lat_exact_tail=%lld lat_exact_ep_refuse=%lld lat_exact_gram_max_ppm=%lld", lat_exact_calls, lat_exact_confirm, lat_exact_refuse, lat_exact_guard, lat_exact_budget, lat_exact_tail, lat_exact_ep_refuse, (long long)ceil(fmin(lat_exact_gram_max, 9.0e12) * 1.0e6));
   if(rec_sat_hits) fprintf(stderr," rec_sat_hits=%lld", rec_sat_hits);
   if(pm_on) pm_print_counters(stderr);
-  else if(em_bypass) fprintf(stderr," pm_cp_bypass=%lld pm_ed_bypass=%lld pm_tail_resets=%lld pm_tail_builds=%lld pm_tail_parts=%lld pm_tail_parts_ok=%lld", pm_cp_bypass, pm_ed_bypass, pm_tail_resets, pm_tail_builds, pm_tail_parts, pm_tail_parts_ok);
   if(am_exact_on && astra_on && vb_on && mode!=MODE_RAW) fprintf(stderr," am_exact=1 am_exact_calls=%lld am_exact_confirm=%lld am_exact_refuse=%lld am_exact_guard=%lld", am_exact_calls, am_exact_confirm, am_exact_refuse, am_exact_guard);
   if(tz_exact_on && vb_on && mode!=MODE_RAW) fprintf(stderr," tz_exact=1 tz_exact_calls=%lld tz_exact_confirm=%lld tz_exact_keep=%lld tz_exact_nonneg=%lld tz_exact_guard=%lld tz_exact_mismatch=%lld",tz_exact_calls,tz_exact_confirm,tz_exact_keep,tz_exact_nonneg,tz_exact_guard,tz_exact_mismatch);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
