@@ -901,8 +901,9 @@ def test_dashboard_cadence_js():
         m = re.search(r'^function %s\(.*?^\}\n' % name, html, re.S | re.M)
         assert m, name
         funcs.append(m.group(0))
-    tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', html, re.S | re.M)
-    beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', html, re.S | re.M)
+    shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js'), encoding='utf-8').read()
+    tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', shipped, re.S | re.M)
+    beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', shipped, re.S | re.M)
     assert tick and beat
     beat_js = tick.group(0) + beat.group(0)
     script = (JS_TEST.replace('__CONSTS__', '\n  '.join(consts))

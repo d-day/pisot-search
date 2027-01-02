@@ -377,6 +377,7 @@ console.log('[ok] dashboard certificate/action merge contract');
 def test_dashboard_contract():
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'eta.js')).read()  # the ETA tab moved to eta.js
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js')).read()  # so did beat timing
     # Labels/layout invariants from the approved mockup.
     assert 'CERTIFIED <span class="emoji-fixed">🔒</span>' in html
     assert '<span class="undbox"></span>${fmtCount(undecidedCount)}' in html
@@ -388,9 +389,9 @@ def test_dashboard_contract():
     assert 'id="heartbeat" class="ping-ring"' in html
     assert 'id="heartbeat-age" class="heartbeat-age"' in html
     assert 'font-variant-numeric:tabular-nums' in html
-    assert 'setInterval(tickHeartbeatAge, 100)' in html
+    assert 'setInterval(tickHeartbeatAge, 100)' in shipped
     assert 'LIVE · poll' not in html and '>poll<' not in html
-    assert 'newest <= lastBeatTs' in html
+    assert 'newest <= lastBeatTs' in shipped
     assert 'pingRing' in html
     # Mouseovers: terse titles everywhere, no box-size changes.
     for tip in ('Enumerated; not yet certified',

@@ -69,17 +69,15 @@ console.log(JSON.stringify(out));
 '''
 
 
-def _fn(name):
-    return re.search(r'^function %s\(.*?^\}\n' % name, PAGE, re.S | re.M).group(0)
-
-
 def test_steady_beats():
     if not shutil.which('node'):
         print('[skip] node missing; beats not run')
         return
-    src = ''.join(re.search(r'^const %s = .*?;' % c, PAGE, re.M).group(0) + '\n' for c in ('BEAT_MS', 'dotBeats', 'beatFeeds', 'beatStats'))
-    src += 'const TICK_BEHIND_MS = %s;\n' % re.search(r'TICK_BEHIND_MS = (\d+)', PAGE).group(1)
-    src += ''.join(_fn(n) for n in ('feedMs', 'feedIdOf', 'beatPhase', 'tickHeartbeatAge', 'beatHeartbeat', 'beatKeyOf', 'paceBeat', 'playBeat'))
+    shipped = PAGE + open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js'), encoding='utf-8').read()
+    src = ''.join(re.search(r'^const %s = .*?;' % c, shipped, re.M).group(0) + '\n' for c in ('BEAT_MS', 'dotBeats', 'beatFeeds', 'beatStats'))
+    src += 'const TICK_BEHIND_MS = %s;\n' % re.search(r'TICK_BEHIND_MS = (\d+)', shipped).group(1)
+    live = lambda n: re.search(r'^function %s\(.*?^\}\n' % n, shipped, re.S | re.M).group(0)
+    src += ''.join(live(n) for n in ('feedMs', 'feedIdOf', 'beatPhase', 'tickHeartbeatAge', 'beatHeartbeat', 'beatKeyOf', 'paceBeat', 'playBeat'))
     js = ('const GAPS = %s;\n' % json.dumps(GAPS)) + JS.replace('__SRC__', src)
     r = subprocess.run(['node', '-'], input=js, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
