@@ -894,6 +894,7 @@
 <script src="dashboard/orchbar.js"></script>
 <script src="dashboard/renderall.js"></script>
 <script src="dashboard/heatprefix.js"></script>
+<script src="dashboard/testabout.js"></script>
 <script src="dashboard/capmath.js"></script>
 <script>
 // $, patchHtml and setText live in dashboard/pills.js (loaded above).
@@ -1204,50 +1205,8 @@ for (const [k, ls] of Object.entries(HEAT_ROOT_COORD)) {
 // lastSinceTs, lastSinceLabel, cellMapCache, feedCellMap, renderHeatmap and the grid
 // click, hover, copy and scroll listeners live in dashboard/heatmap.js (loaded above).
 let testAbout = new Map();
-let testAboutOpen = '';
-function hideTestAbout() {
-  if (!testAboutOpen) return;
-  testAboutOpen = '';
-  const tip = $('heatTooltip');
-  tip.classList.remove('about'); tip.style.opacity = 0; tip.style.maxWidth = '';
-}
-function showTestAbout(target) {
-  const id = target.dataset.testAbout, html = testAbout.get(id);
-  if (!html) return;
-  const tip = $('heatTooltip'), r = target.getBoundingClientRect();
-  testAboutOpen = id;
-  tip.classList.add('about');
-  tip.innerHTML = html;
-  const edge = document.body.getBoundingClientRect().left, room = edge - 16, beside = room >= 240;
-  tip.style.left = '8px';
-  tip.style.maxWidth = (beside ? Math.min(400, room) : Math.min(400, innerWidth - 16)) + 'px';
-  const w = tip.offsetWidth, h = tip.offsetHeight;
-  const top = beside ? Math.min(r.top, innerHeight - h - 8)
-    : r.bottom + 8 + h > innerHeight - 8 ? r.top - h - 8 : r.bottom + 8;
-  tip.style.left = (beside ? edge - 8 - w : Math.max(8, Math.min(r.left, innerWidth - w - 8))) + 'px';
-  tip.style.top = Math.max(8, top) + 'px';
-  tip.style.opacity = 1;
-}
-function refreshTestAbout() {
-  if (!testAboutOpen) return;
-  const html = testAbout.get(testAboutOpen);
-  if (html) $('heatTooltip').innerHTML = html; else hideTestAbout();
-}
-const testAboutTarget = e => e.target && e.target.closest ? e.target.closest('[data-test-about]') : null;
-document.addEventListener('mouseover', e => {
-  const target = testAboutTarget(e);
-  if (target) showTestAbout(target); else hideTestAbout();
-});
-document.addEventListener('mouseleave', hideTestAbout);
-document.addEventListener('focusin', e => {
-  const target = testAboutTarget(e);
-  if (target) showTestAbout(target); else hideTestAbout();
-});
-document.addEventListener('click', e => {
-  const target = testAboutTarget(e);
-  if (target) showTestAbout(target); else hideTestAbout();
-});
-document.addEventListener('keydown', e => { if (e.key === 'Escape') hideTestAbout(); });
+// testAboutOpen, hideTestAbout, showTestAbout, refreshTestAbout, testAboutTarget
+// and the tooltip document listeners live in dashboard/testabout.js (loaded above).
 const ROOT_CAP_KEEP = { 14: [0.62, 0.75], 15: [0.62, 0.75], 16: [0.76, 0.85], 17: [0.62, 0.75] };
 // rootKept lives in dashboard/capmath.js (loaded above).
 // Share of each row's nodes the root-coordinate closures leave, on top of the root-bound caps (estimates, not
