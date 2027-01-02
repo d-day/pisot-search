@@ -89,9 +89,25 @@ confirm_typed() {
 }
 
 # ---- cluster files ---------------------------------------------------------
-# PISOT_CLUSTERS_DIR points at the real cluster files when they are not beside this checkout
-# (they live in one ops clone, e.g. WSL ~/pisot-ops-main; the Windows checkout has only .example files).
-CLUSTERS_DIR="${PISOT_CLUSTERS_DIR:-$OPS_DIR/clusters}"
+# PISOT_CLUSTERS_DIR points at the real cluster files when they are not beside this checkout.
+# Otherwise fall back to the S3 cache ~/.config/pisot/clusters (auto-pulled once when jobs_uri exists).
+_has_env_files() { local f; for f in "$1"/*.env; do [ -e "$f" ] && return 0; done; return 1; }
+if [ -n "${PISOT_CLUSTERS_DIR:-}" ]; then
+  CLUSTERS_DIR="$PISOT_CLUSTERS_DIR"
+elif _has_env_files "$OPS_DIR/clusters"; then
+  CLUSTERS_DIR="$OPS_DIR/clusters"
+else
+  _cache="${HOME:-}/.config/pisot/clusters"
+  if [ -n "${HOME:-}" ] && ! _has_env_files "$_cache" && [ "${PISOT_CONFIG_AUTOPULL:-1}" != 0 ] && [ -r "$HOME/.config/pisot/jobs_uri" ]; then
+    python3 "$OPS_DIR/config_store.py" pull --out-dir "$_cache" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${HOME:-}" ] && _has_env_files "$_cache"; then
+    CLUSTERS_DIR="$_cache"
+  else
+    CLUSTERS_DIR="$OPS_DIR/clusters"
+  fi
+  unset _cache
+fi
 list_clusters() { local f; for f in "$CLUSTERS_DIR"/*.env; do [ -e "$f" ] && basename "$f" .env; done; }
 
 load_cluster() {
