@@ -74,9 +74,12 @@ def test_unmanaged_js():
     if not shutil.which('node'):
         print('[skip] node missing; unmanaged JS not run')
         return
-    m = re.search(r'function unmanagedOf\(d\) \{.*?const coresText = [^\n]*\n', HTML, re.S)
-    assert m, 'unmanaged functions not found in dashboard.html'
-    js = JS_TEST.replace('__FUNCS__', m.group(0))
+    shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'pills.js'), encoding='utf-8').read()
+    m = re.search(r'function unmanagedOf\(d\) \{.*?const coresText = [^\n]*\n', shipped, re.S)
+    assert m, 'unmanaged functions not found in the dashboard'
+    idle = re.search(r'^const IDLE_BELOW_CPU_PCT = .*?;$', HTML, re.M)
+    assert idle, 'IDLE_BELOW_CPU_PCT not found in dashboard.html'
+    js = JS_TEST.replace('__FUNCS__', idle.group(0) + '\n' + m.group(0))
     with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
         f.write(js)
         path = f.name

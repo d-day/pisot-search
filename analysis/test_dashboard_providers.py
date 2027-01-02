@@ -15,6 +15,7 @@ import subprocess
 REPO = os.environ.get('PISOT_REPO') or os.path.dirname(
     os.path.dirname(os.path.abspath(__file__)))
 HTML = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
+PILLS = open(os.path.join(REPO, 'docs', 'dashboard', 'pills.js')).read()
 
 
 def test_static_wiring():
@@ -26,7 +27,7 @@ def test_static_wiring():
     assert "const DEFAULT_OFF = ['ora'];" in HTML
     # No provider cards: the switches hide only the status pill.
     assert 'svc-card' not in HTML and 'svcGrid' not in HTML
-    assert "['pill' + p.prefix]" in HTML
+    assert "['pill' + p.prefix]" in HTML + PILLS
     # A switch hides, it does not subtract: no feed is skipped or dropped.
     assert not re.search(r"providerOn\('\w+'\)\s*\?\s*(await\s+)?(fetchOpt|merge|gcp\b|local\b)", HTML)
     for merged in ('renderAll(gcp,', 'mergeAwsFeeds(awsRes),', 'mergeOraFeeds(oraRes),'):
@@ -63,10 +64,13 @@ def test_parse_disabled():
     if not shutil.which('node'):
         print('[skip] node unavailable')
         return
-    m = re.search(r'const PROVIDERS = \[.*?\n\}\n(?=let disabledProviders)',
-                  HTML, re.S)
-    assert m, 'provider config / parser not found in dashboard.html'
-    js = JS_TEST.replace('__FUNCS__', m.group(0))
+    cfg = re.search(r'^const PROVIDERS = \[.*?\n\];\n', HTML, re.S | re.M)
+    assert cfg, 'PROVIDERS not found in dashboard.html'
+    als = re.search(r'^const PROVIDER_ALIASES = \{.*?\};\n', HTML, re.S | re.M)
+    assert als, 'PROVIDER_ALIASES not found in dashboard.html'
+    fn = re.search(r'function parseDisabledProviders\(raw\) \{.*?\n\}\n', PILLS, re.S)
+    assert fn, 'parseDisabledProviders not found in dashboard/pills.js'
+    js = JS_TEST.replace('__FUNCS__', cfg.group(0) + als.group(0) + fn.group(0))
     r = subprocess.run(['node', '-e', js], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     print(r.stdout.strip())

@@ -130,6 +130,7 @@ def test_heartbeat_js():
         print('[skip] node missing; heartbeat JS not run')
         return
     shipped = HTML + open(os.path.join(REPO, 'docs', 'dashboard', 'heartbeat.js'), encoding='utf-8').read()
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'pills.js'), encoding='utf-8').read()  # the liveness helpers moved out; the page loads both
     tick = re.search(r'^function tickHeartbeatAge\(.*?^\}\n', shipped, re.S | re.M)
     beat = re.search(r'^function beatHeartbeat\(.*?^\}\n', shipped, re.S | re.M)
     assert tick and beat, 'heartbeat functions not found in dashboard.html'

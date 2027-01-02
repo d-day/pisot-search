@@ -106,10 +106,11 @@ def test_dashboard_js():
         return
     html = open(os.path.join(REPO, 'docs', 'dashboard.html')).read()
     shipped = html + open(os.path.join(REPO, 'docs', 'dashboard', 'format.js'), encoding='utf-8').read()
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'pills.js'), encoding='utf-8').read()  # frozenMinsFor moved out; the page loads both
     funcs = []
     for name in ('frozenMinsFor', 'fmtCheckpointPct', 'classifyCheckpoint'):
         m = re.search(r'function %s\(.*?\n\}\n' % name, shipped, re.S)
-        assert m, f'{name} not found in dashboard.html'
+        assert m, f'{name} not found in the dashboard'
         funcs.append(m.group(0))
     script = JS_TEST.replace('__FUNCS__', '\n'.join(funcs))
     r = subprocess.run(['node', '-e', script], capture_output=True,
