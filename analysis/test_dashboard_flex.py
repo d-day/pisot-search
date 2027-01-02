@@ -279,7 +279,9 @@ def test_fleet_file_never_blocks_the_other_feeds():
     assert 'DEFAULT_AWS_LIST' not in body.split('const [gcp')[1] and 'DEFAULT_ORA_LIST' not in body.split('const [gcp')[1], 'only the snapshots after the fetch'
     assert body.index('lastFull = {') < body.index('setFleetFeed(fleet)'), 'adopted after the lists were used'
     assert "Promise.race([fetchOpt(FLEET_FEED), new Promise(done => setTimeout(() => done(null), FLEET_FETCH_MS))])" in body, 'its own limit, outside fetchOpt'
-    fo = src[src.index('async function fetchOpt'):]
+    with open(os.path.join(os.path.dirname(HTML), 'dashboard', 'feeds.js'), encoding='utf-8') as f:
+        shipped = src + f.read()  # fetchOpt moved out; the page loads both
+    fo = shipped[shipped.index('async function fetchOpt'):]
     assert "fetch(url, { cache: 'no-cache' })" in fo[:200] and 'limitMs' not in fo[:300], 'fetchOpt as on main'
 
 

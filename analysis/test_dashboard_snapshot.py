@@ -82,8 +82,10 @@ const localStorage = {getItem: () => '%s'}; const fetch = async u => { asked.pus
 
 
 def test_later_polls_ask_the_relay_only_when_it_helps():
-    a = HTML.index('function askRelay')
-    code = HTML[a:HTML.index('async function fetchOpt', a)]
+    with open(os.path.join(REPO, 'docs', 'dashboard', 'feeds.js'), encoding='utf-8') as f:
+        shipped = HTML + f.read()  # askRelay moved out; the page loads both
+    a = shipped.index('function askRelay')
+    code = shipped[a:shipped.index('async function fetchOpt', a)]
     r = subprocess.run(['node', '-'], capture_output=True, timeout=30, input=("""const JOBS_POLL_MS = 60000, JOBS_STATUS = 'jobs', out = [];
 let drawn, resuming, jobsAt, known = true, got;
 globalThis.__earlyFeeds = {map: new Map([['a', 1]]), relay: () => known ? 'r' : '', start: u => { got = u; }};
