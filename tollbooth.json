@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T07:08:38Z",
+ "generated_at": "2027-01-02T07:17:54Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,55 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-eta-extract",
-   "conclusion": "failure",
-   "created": "2027-01-02T04:15:20Z",
-   "event": "pull_request",
-   "failed_jobs": [
-    "analysis (analysis-2, 4)",
-    "analysis (analysis-6, 4)",
-    "turnstile"
-   ],
-   "id": 53246894032,
-   "jobs": 21,
-   "longest_job": 99.0,
-   "longest_job_name": "analysis (analysis-2, 4)",
-   "pr": 1036,
-   "slowest_checkout": 6.0,
-   "start_spread": 138.0,
-   "suites": [
-    [
-     "analysis/test_decouple_check.py",
-     90.8,
-     60.0
-    ],
-    [
-     "analysis/test_cube_pair_cut_a.py",
-     76.9,
-     60.0
-    ],
-    [
-     "analysis.test_share_long [2/3]",
-     72.3,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 56.0,
-    "changes": 2.0,
-    "checks": 7.7,
-    "cluster": 17.4,
-    "enum": 2.5,
-    "fleet": 13.4,
-    "gap": 2.0,
-    "rust": 37.0,
-    "turnstile": 2.0,
-    "wait": 2.0
-   },
-   "wall": 143.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "t3/dashboard-eta-extract",
    "conclusion": "success",
@@ -1340,6 +1291,51 @@
    },
    "wall": 122.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-02T07:14:29Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53264870301,
+   "jobs": 21,
+   "longest_job": 95.0,
+   "longest_job_name": "analysis (analysis-1, 4)",
+   "pr": 1051,
+   "slowest_checkout": 7.0,
+   "start_spread": 176.0,
+   "suites": [
+    [
+     "analysis.test_share_long [2/3]",
+     78.0,
+     60.0
+    ],
+    [
+     "analysis/test_decouple_check.py",
+     70.7,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_cut_a.py",
+     65.9,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 91.1,
+    "changes": 4.0,
+    "checks": 7.9,
+    "cluster": 29.1,
+    "enum": 1.5,
+    "fleet": 14.2,
+    "gap": 2.0,
+    "rust": 26.1,
+    "turnstile": 2.0,
+    "wait": 2.0
+   },
+   "wall": 181.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
