@@ -26,11 +26,11 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ### Where things are
 
-- INDEX: Project map, archive (`archive-2026-12`), cost docs, certificates, Fable review queue and cluster docs live in [README.md](README.md) and `docs/`.
+- INDEX: Project map, archive (git tag `archive-2026-12`), cost docs, certificates, Fable review queue and cluster docs live in [README.md](README.md) and `docs/`.
 - FLEET: A node is its own cluster file (`PRIVATE-CONFIG`); there is no other list to update. When you deploy, resize or delete a node, change that file. `bash cluster/ops/node.sh describe all` shows each node and its state.
 - FLEET-STATUS: Live node states and queued jobs are read via `python3 cluster/ops/job.py status` (`~0.7 s`, no cluster files or credentials needed) from `https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_fleet.json` and `.../status_jobs.json`. Use `job.py fleet --live` for a fresh cloud check.
 - STALE-WARNING: When `job.py status` or `job.py fleet` prints `WARNING: this checkout is N commits behind origin/main`, run `git fetch` and read `git show origin/main:AGENTS.md` before you propose or run anything. The tool fetches by itself once an hour, so with no warning you need no extra git.
-- TESTS: `analysis/`, `cluster/` and `checks/` (follow `TEN-SECOND-RULE`: single <=10s file locally, full suites in CI or on a node).
+- TESTS: `analysis/`, `cluster/` and `checks/` (follow `TEN-SECOND-RULE`).
 - JOBS: nodes with `PISOT_JOBS` set take work from a shared list ([docs/JOBS.md](docs/JOBS.md)); each job says whether it counts toward the proof. Off by default.
 - TEST-RUNS: try performance or fleet changes on real nodes without touching the proof via [docs/TEST_RUNS.md](docs/TEST_RUNS.md). Describe each run in plain English: what is happening, what we will learn and which larger set of tests it belongs to. For evaluating a new cut on reference cells, see [docs/EVALUATE.md](docs/EVALUATE.md).
 - CHECKS: `make check` runs the secret scan, results guard, survivor check and docs lint ([checks/README.md](checks/README.md)).
@@ -52,19 +52,18 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 - **DASHBOARD-TESTS:** Every test or benchmark the dashboard can show runs where the dashboard shows it — only Drew makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour. Jobs that touch cells also follow `CELL-VISIBLE`.
 - **HARNESS-ONLY:** Run tests via `cluster/ops/test.sh` or jobs via `cluster/ops/job.py`. Never use a one-off script or set test mode yourself (`test.env`, systemd drop-in, custom driver): that skips the answer check, `report.md` and result copy.
 - **CELL-VISIBLE:** Any job that enumerates, samples, verifies or cuts over cells must emit the dashboard cell feed (`run.json`, `ckpt/`, `results.jsonl`, `stages.json`) with distinct cell kinds (sampled vs searched vs verified). Declare `--cell-feed yes` or `--cell-feed no --cell-feed-reason "..."` on `job.py start --program`; if unsupported, treat as `MISSING-HARNESS`.
-- **MISSING-HARNESS:** If the harness cannot run a tool yet, stop, tell Drew what is missing and propose wiring as its own small PR. Do not fall back to a script.
+- **MISSING-HARNESS:** If the harness cannot run a tool yet, follow `NO-WORKAROUND` and propose wiring as its own small PR.
 
 ### Placement and proposals
 
 - **NODE-PLACEMENT:** The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing) and run with `--wake auto` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (`job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
-- **PROPOSE-FIRST:** Before running, give Drew one proposal with where the system will place it (`--pick-only`), time estimates, cost, what the result shows and a recommendation. His go approves that one test; a larger or longer one needs a new proposal.
+- **PROPOSE-FIRST:** Before running, show Drew the `--pick-only` placement and what the result shows (plus the `APPROVAL-GATE` / `CARDS-IN-HAND` details). Offer to expedite.
 - **NO-PROPOSAL:** `make check`, CI runs and node test runs under $0.10 need no proposal. Scripts that do not run over the grid need none either; they run on the laptop unless heavy (`HEAVY-COMPUTE`). Test runs follow `TEN-SECOND-RULE`.
 
 ### Timing and records
 
 - **TEN-SECOND-RULE:** Local test runs only for a single targeted test file, ≤10s wall time. Suites, `make test`, and anything slower run in CI or on a node — CI needs no proposal; node test runs under $0.10 need no proposal. Proposal otherwise.
 - **POLL-FAST:** A node that is on takes a job in about `13 s`. After `job.py start`, run `job.py wait <id> --poll 5` at once; never sleep minutes between looks. No sign after 2 minutes: run `job.py show <id>` ([docs/JOBS.md](docs/JOBS.md), "How fast a job starts").
-- **LONG-RUNS:** Runs over ~10 minutes report partial results as they go and state an abandon rule. Rows from an abandoned run count for nothing toward the proof.
 - **BENCH-RECORDS:** Record benchmarks in `analysis/bench_history.py`.
 
 > [!IMPORTANT]
@@ -72,7 +71,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Human approval
 
-- CLOUD-DEPLOY: Ask before launching, restarting or resizing any cloud machine. Show current costs first. For a new machine or a resize, also show available resources and let Drew choose where. When a job needs a machine that already exists, which one is not his question (`NODE-PLACEMENT`): show the pick and its price and ask go/defer.
+- CLOUD-DEPLOY: For a new machine or a resize, show available resources and let Drew choose where. When a job needs an existing machine, do not ask which one (`NODE-PLACEMENT`): show the pick and its price and ask go/defer.
 - PROOF-PATH: Ask before changing what the search excludes: caps and exclusions, enabling a new cut on proof nodes, `ENUM_Q_VERSION` and certificate rules.
 - PROOF-KEYS-LOCAL: Ordinary node settings may change through the bucket (`job.py config`) without case-by-case approval. Proof-path settings (and keys not on the inventory in `docs/NODE_SETTINGS.md`) stay in each node's `node.env`: change them only with Drew's explicit `PROOF-PATH` go, via `cluster/ops/set_env.sh` or a node update.
   Identity and secrets never go in the bucket ([docs/LIVE_SETTINGS.md](docs/LIVE_SETTINGS.md), "Proof-path keys stay local").
@@ -100,7 +99,7 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Cloud machines
 
-- STOP-ORDER: On a worker, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
+- STOP-ORDER: On legacy workers with `run_job.sh`, stop `run_job.sh` before `worker.py`, or the machine powers itself off.
 - PRIVATE-CONFIG: Real cluster files (`cluster/ops/clusters/*.env`) are gitignored. Back up and rebuild non-secret settings + IDs with `cluster/ops/config_store.py` (secrets stay local in `~/.config/pisot/cluster_secrets.env`).
 - PROCEDURES: Operating procedures (including node-agent ops and draining) are in [docs/CONTROL_SUMMARY.md](docs/CONTROL_SUMMARY.md).
 
@@ -108,11 +107,11 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 - TIER-MATRIX: Wizards: `fable` (fallback `opus-5-5`), `gpt-6.3-astra` `high`, no Gemini math substitute. Stewards: `opus-5-5`, `gpt-6.2-sol` `high`, `gemini-4-neon` `high`. Smiths: Sonnet 5.5, `gpt-6.1-terra` `medium`, `gemini-helium` `medium`. Squires: Haiku / flash / mini `low`. Cross-vendor delegation is pre-approved; details in [docs/MODEL_ROUTING.md](docs/MODEL_ROUTING.md).
 - SAFETY-FALLBACK: Claude 5.6 flags pisot math work; pin Claude 5.5 (`opus-5-5`, Sonnet 5.5) and include the vocabulary note in briefs.
-- NO-ROUTINE-CERT: Never certify a proof step or prune on a routine model; spot-check before relaying.
+- NO-ROUTINE-CERT: Never certify a proof step or prune on a routine model.
 
 ### Mathematical research triggers
 
 - MATH-ROLE: Use `fable` or `ASTRA` (never the author as independent reviewer) for anything that changes or judges what the search excludes.
-- CAPS-EXCLUSIONS: `ASTRA_EXCL_L`, `CLAIMED` and `range(2, 61)` in `worker.py`, and `analysis/root_caps/`.
+- CAPS-EXCLUSIONS: `ASTRA_EXCL_L`, `ROOT_EXCL_L`, `COORD_EXCL_L`, `CLAIMED`, `WEAKER` and `range(2, 61)` in `muse-resume/pipeline/worker.py`, and `analysis/root_caps/`.
 - ENUM-CUTS: Endpoint-dual, endpoint-first, Φ₃ forcing, ASTRA moment prune, lattice tail, energy-LP and Toeplitz bounds in `enum_q.c`.
-- VERIFIERS: `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and `astra_exact` in `pisot_solver.py`.
+- VERIFIERS: `analysis/astra/`, `certificates/`, and `decide_astra_candidates` and the `astra_exact` path in `muse-resume/pipeline/pisot_solver.py`.
