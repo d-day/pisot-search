@@ -114,7 +114,8 @@ def test_wiring():
         html = f.read()
     assert "const DEFAULT_ORCH_NODE = '" in html and 'status_oci_free_micro.json' in html.split('const DEFAULT_ORCH_NODE', 1)[1].split('\n', 1)[0], \
         'the page reads the micro\'s own feed'
-    assert 'fetchOpt(DEFAULT_ORCH_NODE)' in html
+    shipped = html + open(os.path.join(tr.REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # the poll loop moved out; the page loads both
+    assert 'fetchOpt(DEFAULT_ORCH_NODE)' in shipped
     print('[ok] ORCH: the page reads the feed of `oci-free-micro`')
 
 
