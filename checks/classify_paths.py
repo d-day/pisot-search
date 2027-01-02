@@ -100,12 +100,14 @@ def is_docs_only(path):
 #     test_watch_speed.py, the page-drawing tests of test_test_runs.py (PAGES_RUN_TESTS in the Makefile),
 #     and checks/test_nodes.py (the node check compares the page's node tags with their feeds).
 #   docs/dashboard_sim.js: its own analysis/test_dashboard_sim.py.
+#   docs/dashboard/eta.js: analysis/test_dashboard_eta_unit.py (node unit tests) plus every
+#     analysis/test_dashboard_*.py render test, which runs it through the page harness.
 #   docs/exclusion_library.html, docs/intro.html: test_exclusion_library.py and test_dashboard_tour.py.
 #   docs/tollbooth.html: test_dashboard_tollbooth.py (it is also opened by the dashboard's 🚧 button).
 # Not eligible: docs/disks.json, docs/certified_rows.json and docs/exclusion_library.json, which cluster
 # tests and frontier tests read too.
 PAGES_FILES = frozenset((
-    'docs/dashboard.html', 'docs/dashboard_sim.js',
+    'docs/dashboard.html', 'docs/dashboard_sim.js', 'docs/dashboard/eta.js',
     'docs/exclusion_library.html', 'docs/intro.html', 'docs/tollbooth.html', 'analysis/dashboard_page.js',
 ))
 PAGES_TESTS = ('analysis/test_dashboard_', 'analysis/test_exclusion_library.py', 'analysis/test_watch_speed.py')
