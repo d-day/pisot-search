@@ -8,7 +8,7 @@ and certified mass-moment replay). What this checks:
 
 - (a) switch off: unset, empty, "0", "2", "yes" and " 1" give byte-identical output; no pm_ counters;
 - (b) switch on: identical stdout across all 5 modes (trace -2 and trace -1 with real solutions),
-      zero bypasses (pm_cp_bypass=0, pm_ed_bypass=0, pm_b1_ed_prep_fail=0, pm_b1_cp_prep_fail=0),
+      zero prep failures (pm_b1_ed_prep_fail=0, pm_b1_cp_prep_fail=0),
       B1 bookends & cube-pair & moment search active and certified, B1 tree not blown up, exact
       proposal accounting;
 - (c) fault injection: wrong float Toeplitz rejections on positive definite prefixes are refused;
@@ -93,7 +93,8 @@ class ElbowroomMargins(unittest.TestCase):
     def test_a_switch_off(self):
         mode, args = 'B1', '8 3 27 2'
         ref = self.run_q('plain', mode, args)
-        self.assertNotIn('pm_cp_bypass', ref[1])
+        self.assertNotIn('pm_ed_calls=', ref[1])
+        self.assertNotIn('pm_cp_calls=', ref[1])
         self.assertNotIn('pm_parent=', ref[1])
         for val in ('', '0', '2', 'yes', ' 1'):
             self.assertEqual(self.run_q('plain', mode, args, **{SWITCH: val})[:2], ref[:2], repr(val))
@@ -104,8 +105,6 @@ class ElbowroomMargins(unittest.TestCase):
             out, err, c = self.run_q('plain', mode, args, **{SWITCH: '1'})
             self.assertEqual(out, ref[0], (mode, args))
             self.assertEqual(c['en_exact'], 1)
-            self.assertEqual(c['pm_cp_bypass'], 0, (mode, args))
-            self.assertEqual(c['pm_ed_bypass'], 0, (mode, args))
             self.assertEqual(c['pm_b1_ed_prep_fail'], 0, (mode, args))
             self.assertEqual(c['pm_b1_cp_prep_fail'], 0, (mode, args))
             self.assertEqual(c['pm_stale'], 0, (mode, args))
@@ -118,6 +117,7 @@ class ElbowroomMargins(unittest.TestCase):
                     self.assertEqual(c[fam + '_calls'], c[fam + '_confirm'] + c[fam + '_refuse'], (fam, mode))
             self.assertEqual(c['en_exact_guard'], 0, (mode, args))
             if mode == 'B1':
+                self.assertGreater(c['pm_ed_calls'], 0, args)
                 self.assertGreater(c['pm_ed_dead'], 0, args)
                 self.assertGreater(c['pm_force_hit'], 0, args)
                 self.assertGreater(c['pm_ep_dead'], 0, args)
@@ -139,9 +139,10 @@ class ElbowroomMargins(unittest.TestCase):
         ref = self.run_q('plain', 'B1', '13 4 46 2 72 72')
         out, _, c = self.run_q('plain', 'B1', '13 4 46 2 72 72', **{SWITCH: '1'})
         self.assertEqual(out, ref[0])
-        self.assertEqual(c['pm_cp_bypass'], 0)
         self.assertEqual(c['pm_b1_ed_prep_fail'], 0)
         self.assertEqual(c['pm_b1_cp_prep_fail'], 0)
+        self.assertGreater(c['pm_ed_calls'], 0)
+        self.assertGreater(c['pm_cp_calls'], 0)
         self.assertGreater(c['pm_cp_dead'], 0)
         self.assertGreater(c['pm_cp_bit0_dead'], 0)
         self.assertGreater(c['pm_cp_bit1_dead'], 0)
@@ -603,14 +604,15 @@ class Pipeline(unittest.TestCase):
             for off in ('', '0', '2', ' 1', 'yes'):
                 self.assertEqual(q_search.research_settings({name: off}), '', (name, off))
         line = (' vb_infeasible=7 en_exact=1 en_exact_calls=4 en_exact_confirm=3 en_exact_refuse=1'
-                ' pm_cp_bypass=0 pm_ed_bypass=0 pm_b1_ed_prep_fail=0 pm_b1_cp_prep_fail=0'
+                ' pm_b1_ed_prep_fail=0 pm_b1_cp_prep_fail=0'
+                ' pm_ed_calls=12 pm_cp_calls=5'
                 ' pm_tail_resets=9 pm_tail_builds=3 pm_tail_parts=8 pm_tail_parts_ok=6'
                 ' pm_parent=12 pm_child=34 pm_fast_dead=15'
                 ' pm_ed_dead=4 pm_force_hit=1 pm_cp_dead=2 pm_ep_dead=7 pm_am_dead=3'
                 ' pm_window_skipped=20 pm_res_window_skipped=11 pm_neg_check=-3 leaf_factored_rejects=0')
         got = q_search.parse_research_counters(line)
-        self.assertEqual(got['pm_cp_bypass'], 0)
         self.assertEqual((got['pm_b1_ed_prep_fail'], got['pm_b1_cp_prep_fail']), (0, 0))
+        self.assertEqual((got['pm_ed_calls'], got['pm_cp_calls']), (12, 5))
         self.assertEqual(got['pm_neg_check'], -3)
         self.assertEqual(got['pm_tail_resets'], 9)
         self.assertEqual((got['pm_tail_builds'], got['pm_tail_parts'], got['pm_tail_parts_ok']), (3, 8, 6))

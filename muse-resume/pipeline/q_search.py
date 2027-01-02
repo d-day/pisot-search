@@ -67,10 +67,10 @@ ENUM_Q_VERSION = 8
 # when integers certify it, and the candidate is kept otherwise (a14x_* counters). enum_q.c turns it on for
 # exact raw "1" only. It can keep candidates the default drops, so the tree differs and proof work refuses it
 # until it is reviewed. Research only.
-# ENUM_Q_ELBOWROOM_MARGINS=1 (default off; same design) turns on the certified re-checks of the energy/tail,
-# Toeplitz-product, lattice and moment-search rejections (ENUM_Q_EN_EXACT, _TZP_EXACT, _LAT_EXACT, _AM_EXACT:
-# any one of them turns on all four, and each also works alone) and keeps the branch where the cube-pair and
-# endpoint-dual float cuts (no certified form) would reject (pm_cp_bypass, pm_ed_bypass). Exact raw "1" only.
+# ENUM_Q_ELBOWROOM_MARGINS=1 (default off; same design) turns on shared parent proofs and certified
+# re-checks for energy/tail, Toeplitz-product, lattice, and moment replay (ENUM_Q_EN_EXACT, _TZP_EXACT,
+# _LAT_EXACT, _AM_EXACT: any one turns on all four, and each also works alone), plus certified B1 cube-pair,
+# endpoint-dual, Phi_3 forcing, and endpoint-first checks (pm_* counters). Exact raw "1" only.
 # It can keep nodes the default drops, so proof work refuses it. Research only.
 RESEARCH_ENV = ('ENUM_Q_A1B0_ALIVE', 'ENUM_Q_CUBE_PAIR', 'ENUM_Q_CUBE_PAIR_PROBE',
                 'ENUM_Q_CUBE_PAIR_PROBE_A', 'ENUM_Q_CUBE_PAIR_A', 'ENUM_Q_TP_FAST', 'ENUM_Q_LAT_U',
