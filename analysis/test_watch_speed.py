@@ -915,7 +915,8 @@ def test_dashboard_cadence_js():
     r = subprocess.run(['node', '-e', script], capture_output=True, text=True)
     sys.stdout.write(r.stdout)
     assert r.returncode == 0, r.stderr
-    assert 'setInterval(uiTick, POLL_MS)' in html and 'if (!polling &&' in html
+    shipped += open(os.path.join(REPO, 'docs', 'dashboard', 'bootloop.js'), encoding='utf-8').read()  # so did the poll loop
+    assert 'setInterval(uiTick, POLL_MS)' in html and 'if (!polling &&' in shipped
     assert 'if (document.hidden) return;' in html          # hidden tab: no polls
     assert "fetch(url, { cache: 'no-cache' })" in html      # 304s, no cache-buster
 
