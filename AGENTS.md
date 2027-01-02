@@ -49,14 +49,14 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ### Visibility and harness
 
-- **DASHBOARD-TESTS:** Every test or benchmark the dashboard can show runs where the dashboard shows it — only Drew makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour. Jobs that touch cells also follow `CELL-VISIBLE`.
+- **DASHBOARD-TESTS:** Every test or benchmark the dashboard can show runs where the dashboard shows it — only the user makes exceptions. This covers anything that searches, verifies or cuts over the Pisot search grid (`enum_q`, `worker.py`, new cuts, certificate searches, prototypes, ports), plus benchmarks, output comparisons and fleet behaviour. Jobs that touch cells also follow `CELL-VISIBLE`.
 - **HARNESS-ONLY:** Run tests via `cluster/ops/test.sh` or jobs via `cluster/ops/job.py`. Never use a one-off script or set test mode yourself (`test.env`, systemd drop-in, custom driver): that skips the answer check, `report.md` and result copy.
 - **CELL-VISIBLE:** Any job that enumerates, samples, verifies or cuts over cells must emit the dashboard cell feed (`run.json`, `ckpt/`, `results.jsonl`, `stages.json`) with distinct cell kinds (sampled vs searched vs verified). Declare `--cell-feed yes` or `--cell-feed no --cell-feed-reason "..."` on `job.py start --program`; if unsupported, treat as `MISSING-HARNESS`.
 - **MISSING-HARNESS:** If the harness cannot run a tool yet, follow `NO-WORKAROUND` and propose wiring as its own small PR.
 
 ### Placement and proposals
 
-- **NODE-PLACEMENT:** The node system chooses where work runs; never ask Drew which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing) and run with `--wake auto` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (`job.py where <job>`, then `--same-node-as` or `--node`) or Drew names one.
+- **NODE-PLACEMENT:** The node system chooses where work runs; never ask the user which node. Preview the pick with `job.py start ... --pick-only` (writes and starts nothing) and run with `--wake auto` ([docs/TEST_RUNS.md](docs/TEST_RUNS.md), "The system picks the node"). Name a node yourself only when the files are on one machine (`job.py where <job>`, then `--same-node-as` or `--node`) or the user names one.
 - **LINE-UP:** Queue a known, approved series before waking its node when later jobs can safely run without checking earlier results. Check node eligibility, priority, and tie-breaking; leave dependent jobs unqueued until their prerequisite is checked. See [docs/JOBS.md](docs/JOBS.md#queue-jobs-ahead).
 - **PROPOSE-FIRST:** Before running, show the user the `--pick-only` placement and what the result shows (plus the `APPROVAL-GATE` / `CARDS-IN-HAND` details). Offer both the slow option (`--pick-only`) and the fast option (`--pick-only --expedite`).
 - **NO-PROPOSAL:** `make check`, CI runs and node test runs under $0.10 need no proposal. Scripts that do not run over the grid need none either; they run on the laptop unless heavy (`HEAVY-COMPUTE`). Test runs follow `TEN-SECOND-RULE`.
@@ -72,9 +72,9 @@ This follows Smyth, Boyd, Dubickas and others. The outputs are mathematical stat
 
 ## Human approval
 
-- CLOUD-DEPLOY: For a new machine or a resize, show available resources and let Drew choose where. When a job needs an existing machine, do not ask which one (`NODE-PLACEMENT`): show the pick and its price and ask go/defer.
+- CLOUD-DEPLOY: For a new machine or a resize, show available resources and let the user choose where. When a job needs an existing machine, do not ask which one (`NODE-PLACEMENT`): show the pick and its price and ask go/defer.
 - PROOF-PATH: Ask before changing what the search excludes: caps and exclusions, enabling a new cut on proof nodes, `ENUM_Q_VERSION` and certificate rules.
-- PROOF-KEYS-LOCAL: Ordinary node settings may change through the bucket (`job.py config`) without case-by-case approval. Proof-path settings (and keys not on the inventory in `docs/NODE_SETTINGS.md`) stay in each node's `node.env`: change them only with Drew's explicit `PROOF-PATH` go, via `cluster/ops/set_env.sh` or a node update.
+- PROOF-KEYS-LOCAL: Ordinary node settings may change through the bucket (`job.py config`) without case-by-case approval. Proof-path settings (and keys not on the inventory in `docs/NODE_SETTINGS.md`) stay in each node's `node.env`: change them only with the user's explicit `PROOF-PATH` go, via `cluster/ops/set_env.sh` or a node update.
   Identity and secrets never go in the bucket ([docs/LIVE_SETTINGS.md](docs/LIVE_SETTINGS.md), "Proof-path keys stay local").
 
 ## Writing
