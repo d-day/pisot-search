@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T08:04:22Z",
+ "generated_at": "2027-01-02T08:07:25Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,31 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/dashboard-cost-require",
-   "conclusion": "success",
-   "created": "2027-01-02T05:52:40Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53256617433,
-   "jobs": 10,
-   "longest_job": 30.0,
-   "longest_job_name": "pages",
-   "pr": 1042,
-   "slowest_checkout": 4.0,
-   "start_spread": 46.0,
-   "suites": [],
-   "tiers": {
-    "changes": 4.0,
-    "checks": 5.5,
-    "gap": 12.0,
-    "pages": 24.5,
-    "turnstile": 5.0,
-    "wait": 2.0
-   },
-   "wall": 53.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1408,6 +1383,41 @@
     "wait": 2.0
    },
    "wall": 114.0,
+   "warn_sec": 200.0
+  },
+  {
+   "branch": "t3/dashboard-certs-extract",
+   "conclusion": "success",
+   "created": "2027-01-02T08:05:02Z",
+   "event": "pull_request",
+   "failed_jobs": [],
+   "id": 53269898559,
+   "jobs": 21,
+   "longest_job": 83.0,
+   "longest_job_name": "analysis (analysis-6, 4)",
+   "pr": 1058,
+   "slowest_checkout": 5.0,
+   "start_spread": 115.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     69.2,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 33.6,
+    "changes": 2.5,
+    "checks": 5.8,
+    "cluster": 19.6,
+    "enum": 1.7,
+    "fleet": 8.3,
+    "gap": 22.0,
+    "rust": 21.6,
+    "turnstile": 4.0,
+    "wait": 3.0
+   },
+   "wall": 122.0,
    "warn_sec": 200.0
   }
  ],
