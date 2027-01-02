@@ -644,6 +644,9 @@ class ExactOracleAndMutants(unittest.TestCase):
             return 'missing WINDOW_DIR'
         if not (int(wd['odd_lo']) <= int(wd['odd_hi']) and int(wd['even_lo']) <= int(wd['even_hi'])):
             return f'WINDOW_DIR inverted: {wd}'
+        if not ( -500 < int(wd['odd_lo']) <= 259 <= int(wd['odd_hi']) < 500 and
+                 -500 < int(wd['even_lo']) <= 118 <= int(wd['even_hi']) < 500):
+            return f'WINDOW_DIR lost planted value or did not narrow: {wd}'
         if int(wd['res_lo_dead']) != 1 or int(wd['res_hi_dead']) != 1:
             return f'WINDOW_DIR residual endpoints not killed: {wd}'
         # 15. M3: A1B0 hull covers union of A1 and B0 windows
