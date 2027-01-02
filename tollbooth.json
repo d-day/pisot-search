@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T02:04:42Z",
+ "generated_at": "2027-01-02T02:09:08Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 325.0,
@@ -9,44 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "t3/docs-pr-proof-path-changes-need-ping",
-   "conclusion": "success",
-   "created": "2027-01-01T10:00:56Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53122761590,
-   "jobs": 19,
-   "longest_job": 91.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 1022,
-   "slowest_checkout": 6.0,
-   "start_spread": 118.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     76.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     71.4,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 57.0,
-    "changes": 7.0,
-    "checks": 11.0,
-    "cluster": 25.0,
-    "fleet": 9.0,
-    "gap": 9.0,
-    "turnstile": 2.0,
-    "wait": 2.0
-   },
-   "wall": 123.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "main",
    "conclusion": "success",
@@ -1324,6 +1286,79 @@
    },
    "wall": 123.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "failure",
+   "created": "2027-01-02T02:04:58Z",
+   "event": "push",
+   "failed_jobs": [
+    "analysis (analysis-4, 4)",
+    "turnstile"
+   ],
+   "id": 53233414578,
+   "jobs": 21,
+   "longest_job": 187.0,
+   "longest_job_name": "analysis (analysis-4, 4)",
+   "pr": 1032,
+   "slowest_checkout": 120.0,
+   "start_spread": 216.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     91.3,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [4/8]",
+     72.6,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [8/8]",
+     70.0,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [2/8]",
+     69.1,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [5/8]",
+     65.7,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [1/8]",
+     62.0,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [7/8]",
+     60.7,
+     60.0
+    ],
+    [
+     "cluster.node.test_jobs [6/8]",
+     60.6,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 124.4,
+    "changes": 6.0,
+    "checks": 3.8,
+    "cluster": 44.4,
+    "enum": 2.8,
+    "fleet": 12.1,
+    "gap": 3.0,
+    "rust": 19.4,
+    "turnstile": 3.0,
+    "wait": 2.0
+   },
+   "wall": 221.0,
+   "warn_sec": 320.0
   }
  ],
  "v": 1
