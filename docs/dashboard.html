@@ -895,6 +895,7 @@
 <script src="dashboard/renderall.js"></script>
 <script src="dashboard/heatprefix.js"></script>
 <script src="dashboard/testabout.js"></script>
+<script src="dashboard/capmath.js"></script>
 <script>
 // $, patchHtml and setText live in dashboard/pills.js (loaded above).
 const DEFAULT_GCP = 'https://pisot-search-status-773643949985.s3.us-east-2.amazonaws.com/status_gcs_cent1.json';
@@ -1207,12 +1208,12 @@ let testAbout = new Map();
 // testAboutOpen, hideTestAbout, showTestAbout, refreshTestAbout, testAboutTarget
 // and the tooltip document listeners live in dashboard/testabout.js (loaded above).
 const ROOT_CAP_KEEP = { 14: [0.62, 0.75], 15: [0.62, 0.75], 16: [0.76, 0.85], 17: [0.62, 0.75] };
-const rootKept = (t, nodes, i) => nodes * ((ROOT_CAP_KEEP[t] || [1, 1])[i]);
+// rootKept lives in dashboard/capmath.js (loaded above).
 // Share of each row's nodes the root-coordinate closures leave, on top of the root-bound caps (estimates, not
 // measured). t=14: the 0.37-1.7e12 bracket of the proposal. t=15: a ceiling, each closed cell credited at what
 // the cell at the same depth below its cap cost at t=13.
 const COORD_CAP_KEEP = { 14: [0.24, 0.41], 15: [0.62, 0.62] };
-const coordKept = (t, nodes, i) => nodes * ((COORD_CAP_KEEP[t] || [1, 1])[i]);
+// coordKept lives in dashboard/capmath.js (loaded above).
 const ETA_ROWS = [
   { t:12, totalTasks:26, nodes:[25e9, 55e9],   verdict:'On track',            cls:'v-ok' },
   { t:13, totalTasks:28, nodes:[250e9, 550e9], verdict:'Feasible',            cls:'v-mid' },
@@ -1222,12 +1223,8 @@ const ETA_ROWS = [
   { t:17, totalTasks:26, nodes:[rootKept(17, 2.5e15, 0), rootKept(17, 5.5e15, 1)], verdict:'⚠ Infeasible as-is',cls:'v-bad' },
 ];
 // ETA state lives in dashboard/eta.js (loaded above).
-// fmtDays and fmtCost live in dashboard/eta.js (loaded above). searchDone and
-// remainingFrac stay here because the bench block above uses them too.
-function searchDone(row) { return !!row && row.total > 0 && row.done >= row.total; }
-function remainingFrac(done, total) {
-  return done >= total ? 0 : Math.max(0.05, 1 - done / total);
-}
+// fmtDays and fmtCost live in dashboard/eta.js (loaded above).
+// searchDone and remainingFrac live in dashboard/capmath.js (loaded above).
 // renderEta lives in dashboard/eta.js (loaded above); the tab's wiring below stays here.
 document.querySelectorAll('.seg button[data-fleet]').forEach(b => b.addEventListener('click', () => {
   etaFleet = parseInt(b.dataset.fleet, 10);
