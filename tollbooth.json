@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T05:54:06Z",
+ "generated_at": "2027-01-02T05:55:20Z",
  "limits": {
   "checkout_stall": 60.0,
   "full": 250.0,
@@ -9,49 +9,6 @@
   "suite_warn": 60.0
  },
  "runs": [
-  {
-   "branch": "cleanup/stale-pr-salvage",
-   "conclusion": "success",
-   "created": "2027-01-01T20:51:49Z",
-   "event": "pull_request",
-   "failed_jobs": [],
-   "id": 53197942358,
-   "jobs": 19,
-   "longest_job": 96.0,
-   "longest_job_name": "analysis (analysis-1, 4)",
-   "pr": 1026,
-   "slowest_checkout": 4.0,
-   "start_spread": 105.0,
-   "suites": [
-    [
-     "analysis.test_share_long [2/3]",
-     80.6,
-     60.0
-    ],
-    [
-     "analysis.test_certsearch_claims [1/3]",
-     70.6,
-     60.0
-    ],
-    [
-     "analysis.test_fast_drain [2/3]",
-     67.1,
-     60.0
-    ]
-   ],
-   "tiers": {
-    "analysis": 62.0,
-    "changes": 2.5,
-    "checks": 5.5,
-    "cluster": 23.0,
-    "fleet": 10.0,
-    "gap": 2.0,
-    "turnstile": 3.0,
-    "wait": 2.0
-   },
-   "wall": 111.0,
-   "warn_sec": 200.0
-  },
   {
    "branch": "fix/ipad-top-row",
    "conclusion": "success",
@@ -1254,6 +1211,51 @@
    },
    "wall": 127.0,
    "warn_sec": 200.0
+  },
+  {
+   "branch": "main",
+   "conclusion": "success",
+   "created": "2027-01-02T05:51:42Z",
+   "event": "push",
+   "failed_jobs": [],
+   "id": 53256525803,
+   "jobs": 21,
+   "longest_job": 103.0,
+   "longest_job_name": "analysis (analysis-2, 4)",
+   "pr": 1040,
+   "slowest_checkout": 6.0,
+   "start_spread": 190.0,
+   "suites": [
+    [
+     "analysis/test_decouple_check.py",
+     95.2,
+     60.0
+    ],
+    [
+     "analysis.test_share_long [2/3]",
+     65.3,
+     60.0
+    ],
+    [
+     "analysis/test_cube_pair_replay_job.py",
+     61.3,
+     60.0
+    ]
+   ],
+   "tiers": {
+    "analysis": 101.3,
+    "changes": 2.5,
+    "checks": 7.2,
+    "cluster": 29.5,
+    "enum": 5.7,
+    "fleet": 13.5,
+    "gap": 2.0,
+    "rust": 28.3,
+    "turnstile": 3.0,
+    "wait": 3.0
+   },
+   "wall": 197.0,
+   "warn_sec": 320.0
   },
   {
    "branch": "t3/dashboard-cost-require",
