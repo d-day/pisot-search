@@ -74,7 +74,8 @@ static inline int a6_cert_fpenv_ok(void) {
 #pragma GCC push_options
 #pragma GCC optimize("fp-contract=off")
 
-/* Runtime volatile probes: ties-to-even, no double-rounding, gradual underflow (no FTZ/DAZ). */
+/* Runtime volatile probes: ties-to-even and gradual underflow (no FTZ/DAZ).
+ * Double-rounding prevention is enforced by the compile-time FLT_EVAL_METHOD check. */
 static inline int a6_cert_fe64_ok(void) {
 #if !A6_CERT_FP_OK
   return 0;
@@ -102,9 +103,9 @@ static inline int a6_cert_fe64_ok(void) {
 
 /* Round integer up to an even integer in [4, 256], or return -1 if out of range. */
 static inline int a6_cert_even_k(int k) {
+  if (k > 256) return -1;
   if (k < 4) k = 4;
   if (k & 1) k++;
-  if (k > 256) return -1;
   return k;
 }
 
@@ -264,7 +265,8 @@ static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
   long double ln2_lo = ln2_ld - 0x1p-62L;
   long double ln2_hi = ln2_ld + 0x1p-62L;
 
-  /* Verify LN2_HI + LN2_LO split agrees with ln2_ld within 2^-62. */
+  /* Verify LN2_HI + LN2_LO split agrees with the 80-bit approximation within 2^-62
+   * (exact split error is ~2^-86.15; runtime check catches gross constant errors). */
   long double split_ld = (long double)A6_CERT_LN2_HI + (long double)A6_CERT_LN2_LO;
   if (!(fabsl(split_ld - ln2_ld) < 0x1p-62L)) return 0;
 
@@ -280,6 +282,7 @@ static inline int a6_cert_log_init(a6_cert_logtab_t *tab) {
     long double lj = 2.0L * a6_cert_atanh_ld(z);
     double ld = (double)lj;
     if (!isfinite(ld)) return 0;
+    /* Sanity check against 80-bit approximation (exact anchors are within 0.489u). */
     if (fabsl((long double)ld - lj) > 2.0L * (long double)A6_CERT_U53) return 0;
     tab->loga_d[j] = ld;
   }
@@ -423,8 +426,9 @@ static inline a6_cert_outcome_t a6_cert_lat_rem_hi(
  */
 static inline int a6_cert_a8_g1(
     int64_t a1, int64_t trace_k, int is_A, int64_t L, __int128 *g1_out) {
+  __int128 tk = (__int128)trace_k + (__int128)(is_A ? 1 : 0);
   __int128 prod = 0, out = 0;
-  if (__builtin_mul_overflow((__int128)(trace_k + (int64_t)(is_A ? 1 : 0)), (__int128)L, &prod))
+  if (__builtin_mul_overflow(tk, (__int128)L, &prod))
     return 0;
   if (__builtin_sub_overflow((__int128)a1, prod, &out))
     return 0;
